@@ -341,6 +341,8 @@ final class ChatViewModel: ObservableObject {
                     let idle = Date().timeIntervalSince(self.lastStreamActivity)
                     guard idle > Self.streamStallTimeout else { continue }
                     Diagnostics.log("transform: 看门狗超时 \(Int(idle))s 无响应，中止本次请求")
+                    // 连接很可能已经死了：清空连接池，免得后续每个请求都复用它继续挂
+                    LLMClient.resetConnections()
                     self.errorMessage = "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。"
                     self.markTransformFailed(cardId: cardId, message: "超时中止")
                     self.transformTask?.cancel()
@@ -1091,6 +1093,8 @@ final class ChatViewModel: ObservableObject {
                 let idle = Date().timeIntervalSince(self.lastStreamActivity)
                 guard idle > Self.streamStallTimeout else { continue }
                 Diagnostics.log("stream: 看门狗超时 \(Int(idle))s 无响应，中止本次请求")
+                // 同上：连接可能已经死了，清空连接池
+                LLMClient.resetConnections()
                 self.errorMessage = "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。"
                 self.streamTask?.cancel()
                 return

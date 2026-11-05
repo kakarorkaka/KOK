@@ -109,15 +109,51 @@ class LLMClient {
     /// 机器睡一觉醒来后 socket 其实已经死了、URLSession 却未必察觉，
     /// 请求会一直挂着——面板永远停在「Thinking…」、`isStreaming` 一直是 true，
     /// 发送按钮就再也点不动了。这里显式设超时兜底（App 侧另有看门狗）。
-    private let session: URLSession = {
+    /// 全局共用一条会话：所有请求共享同一个连接池，
+    /// 重置时才能一次把死连接清干净（看门狗中止后必须这样做，
+    /// 否则下一次请求还会复用那条已经死掉的连接，永远「不返回结果」）。
+    private static var sharedSession = LLMClient.makeSession()
+    
+    private var session: URLSession { LLMClient.sharedSession }
+    
+    private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
-        // 等「下一份数据」的上限：流式输出期间每来一段就重新计时
-        config.timeoutIntervalForRequest = 180
+        // 等「下一份数据」的上限：流式输出期间每来一段就重新计时。
+        // 正常首字节 <1s，45 秒一个字节都没有基本可以断定这条连接已经死了。
+        config.timeoutIntervalForRequest = 45
         // 整个请求的上限：留足长回答的余量
-        config.timeoutIntervalForResource = 900
+        config.timeoutIntervalForResource = 600
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
-    }()
+    }
+    
+    /// 丢掉当前连接池、换一条全新会话。
+    ///
+    /// 进程长期运行（几天）+ 睡眠 / 换网之后，keep-alive 池里可能全是死连接，
+    /// URLSession 却仍然优先复用它们 —— 请求会挂在复用上一直没响应，
+    /// 表现就是「点了没结果」，最后被 App 的看门狗砍掉。
+    private func resetSession() {
+        LLMClient.resetConnections()
+    }
+    
+    /// 丢掉连接池里的所有连接，下次请求重新建连。
+    /// 看门狗中止、或请求挂在复用连接上时调用。
+    static func resetConnections() {
+        sharedSession.invalidateAndCancel()
+        sharedSession = makeSession()
+    }
+    
+    /// 值得「换新连接重试一次」的错误：超时、连接被对端丢弃、连不上。
+    private static func isStaleConnectionError(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .notConnectedToInternet, .dnsLookupFailed:
+            return true
+        default:
+            return false
+        }
+    }
     
     /// 流式请求：逐段产出模型回复。翻译与对话共用。
     ///
@@ -127,29 +163,50 @@ class LLMClient {
         AsyncThrowingStream { continuation in
             let task = Task {
                 var didYield = false
+                let emit: (String) -> Void = { chunk in
+                    didYield = true
+                    continuation.yield(chunk)
+                }
                 
                 do {
-                    try await performStream(messages: messages, config: config) { chunk in
-                        didYield = true
-                        continuation.yield(chunk)
-                    }
+                    try await performStream(messages: messages, config: config, onChunk: emit)
                     continuation.finish()
+                    return
                 } catch is CancellationError {
                     continuation.finish()
+                    return
                 } catch {
                     // 已经吐出过内容就不能重来，否则会重复
                     guard !didYield, !Task.isCancelled else {
                         continuation.finish(throwing: didYield ? nil : error)
                         return
                     }
-                    
-                    do {
-                        let full = try await complete(messages: messages, using: config)
-                        continuation.yield(full)
-                        continuation.finish()
-                    } catch {
-                        continuation.finish(throwing: error)
+                }
+                
+                // 一个字都还没出就失败了：先怀疑是长期运行后复用的死连接。
+                // 换一条全新会话重试一次，用户不必看到这次失败。
+                resetSession()
+                do {
+                    try await performStream(messages: messages, config: config, onChunk: emit)
+                    continuation.finish()
+                    return
+                } catch is CancellationError {
+                    continuation.finish()
+                    return
+                } catch {
+                    guard !didYield, !Task.isCancelled else {
+                        continuation.finish(throwing: didYield ? nil : error)
+                        return
                     }
+                }
+                
+                // 还不行：降级成一次性请求（也覆盖服务端不支持 stream 的情况）
+                do {
+                    let full = try await complete(messages: messages, using: config)
+                    continuation.yield(full)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
             }
             
@@ -383,7 +440,16 @@ class LLMClient {
     // MARK: - 响应解析
     
     private func send(_ request: URLRequest, engine: String) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            // 死连接：换新会话重试一次
+            guard Self.isStaleConnectionError(error) else { throw error }
+            resetSession()
+            (data, response) = try await session.data(for: request)
+        }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             let detail = String(data: data, encoding: .utf8) ?? "未知错误"
             throw ServiceError.apiError(engine, String(detail.prefix(300)))

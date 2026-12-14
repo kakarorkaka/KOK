@@ -18,14 +18,21 @@ final class TransformCardTests: XCTestCase {
     private var tempDirectory: URL!
     private var store: ResultStore!
     private var viewModel: ChatViewModel!
-
+    /// 独立的命名剪贴板：即使断言回归，也不会写进用户正在用的通用剪贴板
+    private var pasteboard: NSPasteboard!
+    
     override func setUp() async throws {
         try await super.setUp()
-
+        
         tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("kok-tests-\(UUID().uuidString)", isDirectory: true)
         store = ResultStore(directory: tempDirectory)
-        viewModel = ChatViewModel(resultStore: store)
+        viewModel = ChatViewModel(
+            resultStore: store,
+            conversationStore: ConversationStore(directory: tempDirectory.appendingPathComponent("conversation", isDirectory: true))
+        )
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("KoKTests-transform-\(UUID().uuidString)"))
+        viewModel.pasteboard = pasteboard
 
         // 给一个可用引擎。请求不会真的发出去：流来源在每个测试里被替换。
         let model = ProviderModel(id: UUID(), name: "测试模型", modelName: "test-model", isEnabled: true)
@@ -68,7 +75,7 @@ final class TransformCardTests: XCTestCase {
             }
         }
 
-        let pasteboardBefore = NSPasteboard.general.changeCount
+        let pasteboardBefore = pasteboard.changeCount
 
         viewModel.runTransform(text: "hello", action: .translate)
         try await waitUntil { self.lastCard?.transformState != nil }
@@ -81,7 +88,7 @@ final class TransformCardTests: XCTestCase {
         // ⌘↩ 与 ⌘C 都必须什么都不做：原文不变、剪贴板不变
         viewModel.replaceSelection()
         viewModel.copyLastResult()
-        XCTAssertEqual(NSPasteboard.general.changeCount, pasteboardBefore, "剪贴板不能被动到")
+        XCTAssertEqual(pasteboard.changeCount, pasteboardBefore, "剪贴板不能被动到")
         XCTAssertNotNil(viewModel.notice, "按了没反应要有一句提示")
 
         XCTAssertTrue(viewModel.history.isEmpty, "失败的结果不该进历史")

@@ -79,6 +79,10 @@ final class ChatViewModel: ObservableObject {
     @Published var notice: String?
     private var noticeTask: Task<Void, Never>?
     
+    /// 复制 / 替换用的剪贴板。生产路径是通用剪贴板；
+    /// 单元测试注入一个独立命名的剪贴板，回归时也不会污染用户正在用的那个。
+    var pasteboard: NSPasteboard = .general
+    
     /// 每次面板弹出时自增，视图据此把焦点交给输入框
     @Published var focusRequest: Int = 0
     
@@ -577,7 +581,7 @@ final class ChatViewModel: ObservableObject {
             return
         }
         
-        let pasteboard = NSPasteboard.general
+        let pasteboard = self.pasteboard
         let snapshot = ClipboardSnapshot(pasteboard)
         pasteboard.clearContents()
         pasteboard.setString(result, forType: .string)
@@ -600,6 +604,8 @@ final class ChatViewModel: ObservableObject {
         resultChangeCount: Int,
         attempts: Int = 0
     ) {
+        let pasteboard = self.pasteboard
+        
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceApp.processIdentifier {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 SelectionProvider.simulatePaste()
@@ -607,7 +613,7 @@ final class ChatViewModel: ObservableObject {
                 // 给目标 App 一点时间消费剪贴板，再恢复用户原来的内容；
                 // 若这期间用户又复制了别的东西，就不覆盖。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    snapshot.restoreIfUnchanged(expected: resultChangeCount)
+                    snapshot.restoreIfUnchanged(expected: resultChangeCount, to: pasteboard)
                 }
             }
             return
@@ -1131,7 +1137,7 @@ final class ChatViewModel: ObservableObject {
     func copy(_ text: String) {
         guard !text.isEmpty else { return }
         
-        let pasteboard = NSPasteboard.general
+        let pasteboard = self.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         

@@ -65,6 +65,9 @@ struct ChatMessage: Identifiable, Equatable {
     var transformActionId: String?
     /// 卡片是怎么收尾的；nil 表示完整完成
     var transformState: TransformState?
+    /// 这条回答不完整（流式中途退出 / 中断）。
+    /// 独立于 transformState：transformState 只描述变换卡片，普通问答回答没有它。
+    var incomplete: Bool = false
     
     var transformAction: ChatAction? {
         transformActionId.flatMap { ChatAction(rawValue: $0) }
@@ -78,10 +81,11 @@ struct ChatMessage: Identifiable, Equatable {
     }
     
     /// 能不能复制：失败卡片上只有一句错误说明，复制它没有意义；
-    /// 「存档时还在跑」的卡片没人告诉过用户它被截断，复制出来容易被当成完整译文。
+    /// 「存档时还在跑」的卡片、不完整的回答都没人告诉过用户它被截断，复制出来容易被当成完整内容。
     var canCopyContent: Bool {
         transformState != .failed
             && transformState != .interrupted
+            && !incomplete
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     
@@ -116,7 +120,8 @@ struct ChatMessage: Identifiable, Equatable {
         hidden: Bool = false,
         transformSource: String? = nil,
         transformActionId: String? = nil,
-        transformState: TransformState? = nil
+        transformState: TransformState? = nil,
+        incomplete: Bool = false
     ) {
         self.id = id
         self.role = role
@@ -125,6 +130,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.transformSource = transformSource
         self.transformActionId = transformActionId
         self.transformState = transformState
+        self.incomplete = incomplete
     }
     
     /// 纯文本便捷构造（翻译、连通性测试、系统提示词都走这里）

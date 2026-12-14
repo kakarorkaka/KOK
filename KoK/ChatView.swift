@@ -818,7 +818,15 @@ struct MessageRow: View {
                     if !message.content.isEmpty {
                         MarkdownText(raw: message.content)
                         
-                        if !isStreaming {
+                        if message.incomplete {
+                            // 流式中途退出 / 中断的回答：必须写出来，
+                            // 否则用户会把半截内容当成完整答案
+                            Label("内容不完整", systemImage: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(.orange)
+                        }
+                        
+                        if !isStreaming && message.canCopyContent {
                             copyButton(message.content)
                         }
                     }

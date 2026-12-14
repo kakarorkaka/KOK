@@ -63,6 +63,10 @@ final class ConversationStore {
         /// 变换卡片的收尾状态。完整完成也会显式写成 "complete"；
         /// 只有旧版存档才会缺这个字段（解码为 nil）。
         var transformState: StoredTransformState?
+        /// 这条回答不完整（流式中途退出 / 中断）。
+        /// 独立字段：transformState 只描述变换卡片，普通问答回答没有它。
+        /// 旧版存档缺这个字段，解码为 nil。
+        var incomplete: Bool?
         /// 生成结果的图片文件名（images/ 下）
         var generatedImageFile: String?
     }
@@ -146,6 +150,7 @@ extension ConversationStore.StoredMessage {
             ConversationStore.StoredTransformState.self,
             forKey: .transformState
         )
+        incomplete = try? container.decodeIfPresent(Bool.self, forKey: .incomplete)
         generatedImageFile = try container.decodeIfPresent(String.self, forKey: .generatedImageFile)
     }
 }

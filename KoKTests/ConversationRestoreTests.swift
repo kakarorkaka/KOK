@@ -333,6 +333,61 @@ final class ConversationRestoreTests: XCTestCase {
         try await waitForArchiveState("complete")
     }
 
+    // MARK: - 问答流式中途退出：标「内容不完整」，不能复制、不能带进下一次请求
+
+    func testRestoredIncompleteAnswerIsMarkedAndNotCopyable() async throws {
+        try writeArchive("""
+        [
+          {"role":"user","text":"上一个问题","hidden":false},
+          {"role":"assistant","text":"半截回答","hidden":false,"incomplete":true},
+          {"role":"user","text":"下一个问题","hidden":false}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        let answer = try XCTUnwrap(restored.messages.first { $0.role == .assistant })
+        XCTAssertTrue(answer.incomplete, "流式中途退出的回答恢复后必须标成不完整")
+        XCTAssertFalse(answer.canCopyContent, "不完整的回答不能当成完整内容复制")
+
+        let before = pasteboard.changeCount
+        restored.copyLastResult()
+        XCTAssertNotNil(restored.notice, "最新那条不完整时要给提示，而不是悄悄复制别的")
+        XCTAssertEqual(pasteboard.changeCount, before, "剪贴板不能被动到")
+    }
+
+    func testIncompleteAnswerIsNotCarriedIntoTheNextRequest() async throws {
+        try writeArchive("""
+        [
+          {"role":"user","text":"上一个问题","hidden":false},
+          {"role":"assistant","text":"半截回答","hidden":false,"incomplete":true},
+          {"role":"user","text":"下一个问题","hidden":false}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        let payload = restored.buildPayload()
+
+        XCTAssertFalse(payload.contains { $0.incomplete }, "不完整的回答不能带进下一次请求的上下文")
+        XCTAssertTrue(payload.contains { $0.content == "下一个问题" }, "其它消息照常带上")
+    }
+
+    func testMessageStillStreamingIsArchivedAsIncomplete() {
+        let running = UUID()
+        let streaming = ChatMessage(id: running, role: .assistant, parts: [.text("半截回答")])
+        XCTAssertEqual(
+            ChatViewModel.storableMessage(streaming, runningCardId: nil, runningChatId: running)?.incomplete,
+            true,
+            "还在流式输出就落盘时必须写成不完整"
+        )
+
+        let settled = ChatMessage(id: UUID(), role: .assistant, parts: [.text("完整回答")])
+        XCTAssertEqual(
+            ChatViewModel.storableMessage(settled, runningCardId: nil, runningChatId: running)?.incomplete,
+            false,
+            "已经收尾的回答不受影响"
+        )
+    }
+
     // MARK: - 辅助
 
     /// 轮询等存档里变换卡片的状态变成期望值

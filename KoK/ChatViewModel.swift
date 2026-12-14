@@ -200,6 +200,16 @@ final class ChatViewModel: ObservableObject {
     /// 用来验证失败 / 中止 / 中断三种收尾。
     var transformStreamProvider: ((ChatAction, EngineConfig, String) -> AsyncThrowingStream<String, Error>)?
     private var transformTask: Task<Void, Never>?
+    /// 正在流式输出的那条问答回答（变换卡片用 runningTransformCardId）
+    private var runningChatMessageId: UUID?
+    
+    /// 流式已经出了一部分内容才断：这条回答标成不完整。
+    /// 恢复后要显示「内容不完整」，也不能当成完整内容复制或带进下一次请求。
+    private func markChatIncomplete(_ id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[index].incomplete = true
+    }
+    
     /// 正在流式输出、还没出结果的那张变换卡片。
     /// 换动作 / 停止时要把这张卡收尾，否则会留一张永远「正在处理…」的僵尸卡片。
     private var runningTransformCardId: UUID?
@@ -275,8 +285,9 @@ final class ChatViewModel: ObservableObject {
     /// ⌘C：复制最近一条回答/译文
     func copyLastResult() {
         guard !isStreaming else { return }
-        if let state = lastVisibleAssistant?.transformState, state == .failed || state == .interrupted {
-            showNotice("这次没有可复制的译文")
+        if let last = lastVisibleAssistant,
+           last.transformState == .failed || last.transformState == .interrupted || last.incomplete {
+            showNotice("这次没有可复制的内容")
             return
         }
         guard let message = lastCopyableMessage else { return }
@@ -794,16 +805,27 @@ final class ChatViewModel: ObservableObject {
         conversationSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled, let self else { return }
-            // 落盘时把「还在跑的那张卡」一起算进去：它不能写成 complete
-            let running = self.runningTransformCardId
-            self.conversationStore.save(self.messages.compactMap { Self.storableMessage($0, runningCardId: running) })
+            // 落盘时把「还在跑的那张卡 / 那条回答」一起算进去：它们不能写成完整
+            let runningCard = self.runningTransformCardId
+            let runningChat = self.runningChatMessageId
+            self.conversationStore.save(
+                self.messages.compactMap {
+                    Self.storableMessage($0, runningCardId: runningCard, runningChatId: runningChat)
+                }
+            )
         }
     }
     
     /// ChatMessage → 可落盘的形态。刻意丢掉输入图片（截图/参考图）
     ///
-    /// - Parameter runningCardId: 此刻还在流式输出的那张卡（没有则为 nil）
-    private static func storableMessage(_ message: ChatMessage, runningCardId: UUID?) -> ConversationStore.StoredMessage? {
+    /// - Parameters:
+    ///   - runningCardId: 此刻还在流式输出的那张变换卡片（没有则为 nil）
+    ///   - runningChatId: 此刻还在流式输出的那条问答回答（没有则为 nil）
+    static func storableMessage(
+        _ message: ChatMessage,
+        runningCardId: UUID?,
+        runningChatId: UUID?
+    ) -> ConversationStore.StoredMessage? {
         let text = message.content
         let imageFile = message.parts.compactMap { part -> String? in
             if case .generatedImage(let image) = part { return image.fileURL.lastPathComponent }
@@ -827,6 +849,8 @@ final class ChatViewModel: ObservableObject {
             transformState: message.id == runningCardId
                 ? .interrupted
                 : ConversationStore.StoredTransformState(message.transformState),
+            // 问答回答还在流式输出就落盘（退出 / 强退 / 崩溃）：恢复后要标「内容不完整」
+            incomplete: message.incomplete || message.id == runningChatId,
             generatedImageFile: imageFile
         )
     }
@@ -878,7 +902,8 @@ final class ChatViewModel: ObservableObject {
                 hidden: item.hidden,
                 transformSource: item.transformSource,
                 transformActionId: item.transformActionId,
-                transformState: Self.restoredTransformState(for: item)
+                transformState: Self.restoredTransformState(for: item),
+                incomplete: item.incomplete ?? false
             )
         }
         Diagnostics.log("conversation: 已恢复 \(messages.count) 条消息")
@@ -1238,6 +1263,12 @@ final class ChatViewModel: ObservableObject {
         // 停止翻译要留住已经流出的半截译文（标「已中止」），
         // 不能再像以前那样整张卡连同内容一起删掉。
         settleRunningTransformCard()
+        
+        // 问答同理：已经出来的半截回答标成不完整
+        if let id = runningChatMessageId {
+            markChatIncomplete(id)
+            runningChatMessageId = nil
+        }
         streamTask?.cancel()
         streamTask = nil
         imageGenTask?.cancel()
@@ -1284,6 +1315,7 @@ final class ChatViewModel: ObservableObject {
         let payload = buildPayload()
         messages.append(ChatMessage(role: .assistant, content: ""))
         let placeholderId = messages[messages.count - 1].id
+        runningChatMessageId = placeholderId
         isStreaming = true
         streamFinished = false
         lastStreamActivity = Date()
@@ -1394,6 +1426,9 @@ final class ChatViewModel: ObservableObject {
                 }
                 self.streamFinished = true
                 self.flushPendingIfReady()
+                self.runningChatMessageId = nil
+                // 收尾不会再改 messages，$messages 的防抖不会自己落盘；补一次
+                self.scheduleConversationSave()
             } catch {
                 guard self.activeStreamId == streamId else {
                     self.discardEmptyPlaceholder(placeholderId)
@@ -1405,9 +1440,13 @@ final class ChatViewModel: ObservableObject {
                     let needsSettings = (error as? ServiceError)?.needsEngineSettings == true
                     self.setError(error.localizedDescription, action: needsSettings ? .openEngineSettings : .retry)
                     self.retryable = .chat
+                    // 已经出了一部分内容才断：这条回答不完整
+                    if received { self.markChatIncomplete(placeholderId) }
                 }
                 self.streamFinished = true
                 self.flushPendingIfReady()
+                self.runningChatMessageId = nil
+                self.scheduleConversationSave()
             }
         }
     }
@@ -1533,8 +1572,9 @@ final class ChatViewModel: ObservableObject {
         return activeAction.systemPrompt
     }
     
-    /// 请求体 = 动作提示词 + 最近若干轮，且保证以 user 开头
-    private func buildPayload() -> [ChatMessage] {
+    /// 请求体 = 动作提示词 + 最近若干轮，且保证以 user 开头。
+    /// 内部可见：单元测试用它验证「不完整的回答不会带进下一次请求」。
+    func buildPayload() -> [ChatMessage] {
         var payload: [ChatMessage] = []
         
         let systemPrompt = activeSystemPrompt().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1542,9 +1582,10 @@ final class ChatViewModel: ObservableObject {
             payload.append(ChatMessage(role: .system, content: systemPrompt))
         }
         
-        var recent = messages.suffix(maxContextMessages)
+        // 不完整的回答不带进上下文：把半截内容当完整答案发给模型会误导它
+        var recent: [ChatMessage] = messages.suffix(maxContextMessages).filter { !$0.incomplete }
         while let first = recent.first, first.role != .user {
-            recent = recent.dropFirst()
+            recent.removeFirst()
         }
         payload.append(contentsOf: recent)
         

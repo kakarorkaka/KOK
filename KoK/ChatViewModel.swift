@@ -669,22 +669,37 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 换方向：把最后一张翻译卡片重跑一遍
+    /// 按当前方向算出目标语言（内部可见：单元测试用它验证方向真的生效）
+    func translationTarget(for text: String) -> TranslationTarget {
+        makeTarget(for: text)
+    }
+    
+    /// 切换方向后的提示：没有卡片可重译时，明确告诉用户「下次翻译会怎样」
+    static func directionNotice(_ direction: TranslateDirection) -> String {
+        switch direction {
+        case .auto:
+            return "下次翻译会自动判断方向（中文译成英文，其余译成中文）"
+        default:
+            return "下次翻译将译成 \(direction.title)"
+        }
+    }
+    
+    /// 换方向：有最后一张翻译卡片就按新方向重译；没有就只提示下次生效。
+    /// 两种情况都给一条明确反馈——原先切完方向界面上什么都不变，只有菜单标题里
+    /// 几个灰色小字跟着换。
     func selectDirection(_ newDirection: TranslateDirection) {
         guard direction != newDirection else { return }
         direction = newDirection
         UserDefaults.standard.set(newDirection.rawValue, forKey: directionKey)
         
-        guard let index = messages.lastIndex(where: { $0.transformAction == .translate }),
-              let source = messages[index].transformSource
-        else { return }
-        
-        messages.remove(at: index)
-        // 连带丢掉它前面那条隐藏的原文消息
-        if index > 0, messages[index - 1].hidden {
-            messages.remove(at: index - 1)
+        guard let source = messages.last(where: { $0.transformAction == .translate })?.transformSource else {
+            showNotice(Self.directionNotice(newDirection))
+            return
         }
+        
+        // 收起旧卡片并按新方向重译
         runTransform(text: source, action: .translate)
+        showNotice(newDirection == .auto ? "已切换为自动方向，正在重译…" : "正在译成 \(newDirection.title)…")
     }
     
     /// 替换选中文本：切回来源 App，用结果覆盖原文。

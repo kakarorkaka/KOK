@@ -173,6 +173,9 @@ struct ChatView: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             engineMenu
+            if viewModel.activeAction.supportsDirection {
+                directionMenu
+            }
             
             Spacer()
             
@@ -236,26 +239,9 @@ struct ChatView: View {
     
     // MARK: - 工具栏菜单
     
-    /// 一个菜单同时管引擎和翻译方向，工具栏不再并排两个下拉。
+    /// 引擎菜单：只管引擎。
     private var engineMenu: some View {
         Menu {
-            if viewModel.activeAction.supportsDirection {
-                Section("翻译方向") {
-                    ForEach(TranslateDirection.allCases) { dir in
-                        Button {
-                            viewModel.selectDirection(dir)
-                        } label: {
-                            HStack {
-                                Text(dir.title)
-                                if dir == viewModel.direction {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            
             Section("引擎") {
                 EngineMenuContent(
                     groups: viewModel.engineManager.engineGroups(chatOnly: !viewModel.activeAction.usesTranslationPath),
@@ -267,21 +253,46 @@ struct ChatView: View {
                 }
             }
         } label: {
-            Text(toolbarMenuTitle)
+            Text(viewModel.selectedEngineName)
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.vertical, 3)
-                .frame(maxWidth: 240, alignment: .leading)
+                .frame(maxWidth: 200, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
+        .help("切换引擎")
     }
     
-    private var toolbarMenuTitle: String {
-        viewModel.activeAction.supportsDirection
-            ? "\(viewModel.selectedEngineName) · \(viewModel.direction.title)"
-            : viewModel.selectedEngineName
+    /// 翻译方向单独一个菜单：当前方向一眼看得见，不用点开引擎菜单去找。
+    private var directionMenu: some View {
+        Menu {
+            ForEach(TranslateDirection.allCases) { dir in
+                Button {
+                    viewModel.selectDirection(dir)
+                } label: {
+                    HStack {
+                        Text(dir.title)
+                        if dir == viewModel.direction {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 10))
+                Text(viewModel.direction.title)
+                    .font(.system(size: 12))
+            }
+            .foregroundColor(.secondary)
+            .padding(.vertical, 3)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("翻译方向：\(viewModel.direction.title)")
     }
     
     // MARK: - 消息区
@@ -382,7 +393,9 @@ struct ChatView: View {
             } else {
                 Text("选中文字，按 \(translateShortcutText) 翻译")
                     .font(.system(size: 14, weight: .medium))
-                Text("译文可 ⌘↩ 替换回原处")
+                Text(viewModel.direction == .auto
+                     ? "译文可 ⌘↩ 替换回原处"
+                     : "将译成 \(viewModel.direction.title) · 译文可 ⌘↩ 替换回原处")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
             }

@@ -236,16 +236,67 @@ final class ChatPanelController: PanelController {
     func captureScreenshot() {
         Task { @MainActor in
             do {
-                try await ScreenshotCapture.copyInteractiveToPasteboard()
+                let result = try await ScreenshotCapture.copyInteractiveToPasteboard()
+                showScreenshotSuccess(result)
             } catch ScreenshotCapture.CaptureError.cancelled {
                 // 用户按 Esc / 取消，不打扰
             } catch ScreenshotCapture.CaptureError.permissionDenied {
-                // requestPermission 已经弹了系统引导
+                showScreenshotPermissionHint()
             } catch {
                 NSSound.beep()
                 Diagnostics.log("screenshot: 失败 \(error.localizedDescription)")
+                StatusToast.shared.show(
+                    message: "截图没有成功：\(error.localizedDescription)",
+                    systemImage: "exclamationmark.triangle.fill",
+                    tint: .orange
+                )
             }
         }
+    }
+
+    /// 截图成功：状态栏图标闪一下 + 一条写明尺寸的提示，并给一个恢复剪贴板的出口。
+    private func showScreenshotSuccess(_ result: ScreenshotCapture.CopyResult) {
+        StatusToast.shared.flashStatusIcon()
+        StatusToast.shared.show(
+            message: "已复制截图 \(result.width)×\(result.height)，可以直接粘贴。",
+            actions: [
+                StatusToast.Action(title: "恢复原剪贴板") {
+                    if result.snapshot.restoreIfUnchanged(expected: result.changeCount) {
+                        StatusToast.shared.show(
+                            message: "已恢复原来的剪贴板内容",
+                            systemImage: "arrow.uturn.backward.circle.fill"
+                        )
+                    } else {
+                        StatusToast.shared.show(
+                            message: "剪贴板之后被改过，没有恢复",
+                            systemImage: "exclamationmark.triangle.fill",
+                            tint: .orange
+                        )
+                    }
+                }
+            ]
+        )
+    }
+
+    /// 缺屏幕录制权限：每次启动只提示一次，带「去授权」。
+    /// （系统弹窗被拒之后不会再弹，所以直接给一个跳系统设置的按钮。）
+    private static var didShowScreenshotPermissionHint = false
+
+    private func showScreenshotPermissionHint() {
+        guard !Self.didShowScreenshotPermissionHint else { return }
+        Self.didShowScreenshotPermissionHint = true
+
+        StatusToast.shared.show(
+            message: "截图需要「屏幕录制」权限。授权之后要退出 KoK 再打开才生效。",
+            systemImage: "exclamationmark.triangle.fill",
+            tint: .orange,
+            actions: [
+                StatusToast.Action(title: "去授权") {
+                    guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+                    NSWorkspace.shared.open(url)
+                }
+            ]
+        )
     }
     
     #if DEBUG

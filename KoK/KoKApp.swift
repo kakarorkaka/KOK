@@ -62,6 +62,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         // 3. 初始化状态栏
         setupStatusBar()
+        // 状态栏轻提示（截图成功 / 缺权限）挂在状态栏按钮下面
+        StatusToast.shared.anchor = { [weak self] in self?.statusItem?.button }
         
         // 3.5 首次启动引导
         showOnboardingIfNeeded()

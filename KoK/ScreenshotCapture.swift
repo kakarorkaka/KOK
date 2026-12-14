@@ -82,27 +82,51 @@ enum ScreenshotCapture {
         return data
     }
     
+    /// 截图并复制到剪贴板的结果：界面层用它写提示，并提供「恢复原剪贴板」。
+    struct CopyResult {
+        let width: Int
+        let height: Int
+        let byteCount: Int
+        /// 截图写进剪贴板之后的 changeCount：只有剪贴板还停在这一版时，
+        /// 才恢复用户原来的内容（否则会把用户之后复制的东西冲掉）
+        let changeCount: Int
+        /// 截图之前用户剪贴板里的内容
+        let snapshot: ClipboardSnapshot
+    }
+
     /// 框选后直接复制到剪贴板：不打开面板、不进入对话。
-    static func copyInteractiveToPasteboard() async throws {
+    /// 覆盖剪贴板之前先留一份快照——「截图」不该顺手清掉用户刚复制的东西。
+    @discardableResult
+    static func copyInteractiveToPasteboard() async throws -> CopyResult {
+        let pasteboard = NSPasteboard.general
+        let snapshot = ClipboardSnapshot(pasteboard)
+
         let data = try await captureInteractivePNG()
-        
+
         guard let image = NSImage(data: data) else {
             throw CaptureError.failed("无法解析截到的图")
         }
-        
+
         // 同时给 PNG 和 TIFF：大多数 App 吃 PNG，少数老 App / 设计工具认 TIFF。
         let item = NSPasteboardItem()
         item.setData(data, forType: .png)
         if let tiff = image.tiffRepresentation {
             item.setData(tiff, forType: .tiff)
         }
-        
-        let pasteboard = NSPasteboard.general
+
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else {
             throw CaptureError.failed("写入剪贴板失败")
         }
-        
-        Diagnostics.log("screenshot: 已复制到剪贴板  \(Int(image.size.width))×\(Int(image.size.height))")
+
+        let size = image.size
+        Diagnostics.log("screenshot: 已复制到剪贴板  \(Int(size.width))×\(Int(size.height))")
+        return CopyResult(
+            width: Int(size.width),
+            height: Int(size.height),
+            byteCount: data.count,
+            changeCount: pasteboard.changeCount,
+            snapshot: snapshot
+        )
     }
 }

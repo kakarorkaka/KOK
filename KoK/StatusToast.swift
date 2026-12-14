@@ -1,0 +1,132 @@
+//
+//  StatusToast.swift
+//  KoK
+//
+//  状态栏下方的轻提示。
+//
+//  截图这类动作发生在别的 App 里：KoK 没有窗口、没有焦点，做完如果什么都不显示，
+//  用户只能去别的 App 里粘贴一次才知道成没成功。这里给它一个明确的反馈，
+//  并带上可点的下一步（恢复剪贴板 / 去授权）。
+//
+
+import AppKit
+import SwiftUI
+
+@MainActor
+final class StatusToast {
+    static let shared = StatusToast()
+
+    struct Action: Identifiable {
+        let id = UUID()
+        let title: String
+        let perform: () -> Void
+    }
+
+    /// 由 AppDelegate 提供：状态栏按钮（提示挂在它下面）
+    var anchor: (() -> NSView?)?
+
+    private var popover: NSPopover?
+    private var dismissTask: Task<Void, Never>?
+    private var iconFlashToken = 0
+
+    private init() {}
+
+    /// 显示一条提示。带按钮时停留更久，留给用户点的时间。
+    func show(
+        message: String,
+        systemImage: String = "checkmark.circle.fill",
+        tint: Color = .green,
+        actions: [Action] = []
+    ) {
+        guard let anchorView = anchor?() else { return }
+
+        dismiss()
+
+        let popover = NSPopover()
+        // 截图时 KoK 不在前台，.transient 会被系统立刻收掉，所以自己管关闭
+        popover.behavior = .applicationDefined
+        popover.animates = true
+
+        let view = StatusToastView(
+            message: message,
+            systemImage: systemImage,
+            tint: tint,
+            actions: actions,
+            onClose: { [weak self] in self?.dismiss() }
+        )
+        popover.contentViewController = NSHostingController(rootView: view)
+        popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
+        self.popover = popover
+
+        let seconds: TimeInterval = actions.isEmpty ? 3.5 : 6
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.dismiss()
+        }
+    }
+
+    func dismiss() {
+        dismissTask?.cancel()
+        dismissTask = nil
+        popover?.performClose(nil)
+        popover = nil
+    }
+
+    /// 状态栏图标短暂换成一个符号，给一个不抢焦点的视觉反馈。
+    func flashStatusIcon(
+        symbol: String = "checkmark.circle.fill",
+        restore: String = "character.book.closed.fill",
+        seconds: TimeInterval = 1.2
+    ) {
+        guard let button = anchor?() as? NSStatusBarButton else { return }
+        iconFlashToken += 1
+        let token = iconFlashToken
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "KoK")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.iconFlashToken == token else { return }
+            (self.anchor?() as? NSStatusBarButton)?.image = NSImage(
+                systemSymbolName: restore,
+                accessibilityDescription: "KoK Translator"
+            )
+        }
+    }
+}
+
+private struct StatusToastView: View {
+    let message: String
+    let systemImage: String
+    let tint: Color
+    let actions: [StatusToast.Action]
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: systemImage)
+                    .foregroundColor(tint)
+                Text(message)
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(actions) { action in
+                    Button(action.title) {
+                        // 先关掉这条，再执行动作：动作里可能又要弹一条新的
+                        onClose()
+                        action.perform()
+                    }
+                    .controlSize(.small)
+                }
+
+                Spacer(minLength: 0)
+
+                Button("知道了") { onClose() }
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 280, alignment: .leading)
+    }
+}

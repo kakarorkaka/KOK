@@ -80,6 +80,9 @@ final class ChatViewModel: ObservableObject {
     /// 用在「按了快捷键但这次没有可用结果」上，避免按了之后屏幕上什么都没发生。
     @Published var notice: String?
     private var noticeTask: Task<Void, Never>?
+    /// 结果历史里正在看详情的那一条（nil = 显示列表）。
+    /// 点历史条目只打开它，不触发任何模型调用。
+    @Published var historyDetail: ResultStore.Record?
     
     /// 复制 / 替换用的剪贴板。生产路径是通用剪贴板；
     /// 单元测试注入一个独立命名的剪贴板，回归时也不会污染用户正在用的那个。
@@ -796,8 +799,18 @@ final class ChatViewModel: ObservableObject {
         resultStore.delete(id)
     }
     
-    /// 点击历史条目：文字结果重新跑一遍对应动作
-    func reuseHistoryRecord(_ record: ResultStore.Record) {
+    /// 点历史条目：先看详情，不触发任何模型调用（原先一点就直接重跑一遍，要花钱）。
+    func openHistoryRecord(_ record: ResultStore.Record) {
+        historyDetail = record
+    }
+    
+    func closeHistoryRecord() {
+        historyDetail = nil
+    }
+    
+    /// 在详情里点「重新生成」：用同一段原文重新跑一遍对应动作（会再调用一次模型）
+    func regenerateHistoryRecord(_ record: ResultStore.Record) {
+        historyDetail = nil
         guard !record.sourceText.isEmpty else { return }
         runTransform(text: record.sourceText, action: action(for: record.kind))
     }

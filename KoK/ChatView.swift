@@ -1250,6 +1250,22 @@ struct HistoryPopover: View {
     private var imageCount: Int { viewModel.history.filter(\.isImage).count }
     
     var body: some View {
+        Group {
+            if let detail = viewModel.historyDetail {
+                // 点了一条先看详情：原文、译文、引擎、时间都在这里；
+                // 复制 / 重新生成是详情里的显式按钮，不会一点就自动跑
+                HistoryDetailView(record: detail, viewModel: viewModel) {
+                    isPresented = false
+                }
+            } else {
+                listView
+            }
+        }
+        .frame(width: 340, height: 320)
+        .onDisappear { viewModel.closeHistoryRecord() }
+    }
+    
+    private var listView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("结果历史")
@@ -1327,24 +1343,20 @@ struct HistoryPopover: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(viewModel.history) { record in
-                            HistoryRow(record: record, viewModel: viewModel) {
-                                isPresented = false
-                            }
+                            HistoryRow(record: record, viewModel: viewModel)
                             Divider().padding(.leading, 12)
                         }
                     }
                 }
             }
         }
-        .frame(width: 340, height: 320)
     }
 }
 
-/// 一条结果：点一下「重用」（文字结果重新跑一遍）；右键或按钮可复制 / 删除
+/// 一条结果：点一下先看详情（不触发模型调用）；右侧按钮可复制 / 删除
 struct HistoryRow: View {
     let record: ResultStore.Record
     @ObservedObject var viewModel: ChatViewModel
-    let onDismiss: () -> Void
     
     @State private var copied = false
     
@@ -1418,14 +1430,119 @@ struct HistoryRow: View {
         .padding(.vertical, 8)
     }
     
-    /// 文字结果：重新跑一遍；生图结果：打开原图
+    /// 文字结果：先看详情（不触发模型调用，也不会自动替换 / 复制）；生图结果：打开原图
     private func openRecord() {
         if record.isImage {
             guard let url = viewModel.resultStore.imageURL(for: record) else { return }
             NSWorkspace.shared.open(url)
         } else {
-            viewModel.reuseHistoryRecord(record)
-            onDismiss()
+            viewModel.openHistoryRecord(record)
+        }
+    }
+}
+
+/// 历史条目详情：完整原文 + 完整译文 + 引擎 + 时间。
+/// 只有显式点了「复制结果」或「重新生成」才会执行对应动作。
+struct HistoryDetailView: View {
+    let record: ResultStore.Record
+    @ObservedObject var viewModel: ChatViewModel
+    let onDismissAfterRegenerate: () -> Void
+    
+    @State private var copied = false
+    
+    private var outputTitle: String {
+        record.kind == .translate ? "译文" : "结果"
+    }
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    viewModel.closeHistoryRecord()
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.accentColor)
+                .help("回到结果历史列表")
+                
+                Spacer()
+                
+                Text(record.kind.title)
+                    .font(.caption2)
+                    .foregroundColor(.accentColor)
+                Text(record.engineName)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Text(record.timestamp, style: .relative)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            
+            Divider()
+            
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("原文")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Text(record.sourceText.isEmpty ? "（无原文）" : record.sourceText)
+                            .font(.system(size: 12))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(outputTitle)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Text(record.outputText.isEmpty ? "（无结果）" : record.outputText)
+                            .font(.system(size: 13))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(12)
+            }
+            
+            Divider()
+            
+            HStack(spacing: 12) {
+                Button {
+                    viewModel.copyHistoryRecord(record)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                } label: {
+                    Label(copied ? "已复制" : "复制结果", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(IconButtonStyle())
+                .foregroundColor(copied ? .green : .secondary)
+                
+                Spacer(minLength: 0)
+                
+                Button {
+                    viewModel.regenerateHistoryRecord(record)
+                    onDismissAfterRegenerate()
+                } label: {
+                    Label("重新生成", systemImage: "arrow.clockwise")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(IconButtonStyle())
+                .foregroundColor(.accentColor)
+                .disabled(record.sourceText.isEmpty)
+                .help("用同一段原文重新调用模型（会再消耗一次额度）")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
     }
 }

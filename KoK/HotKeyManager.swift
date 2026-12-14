@@ -106,10 +106,15 @@ class HotKeyManager: ObservableObject {
     private var hotKeys: [HotKeyAction: HotKeyHandle] = [:]
     
     /// 正在录制哪个动作的快捷键（nil = 没在录）
-    private(set) var recordingAction: HotKeyAction?
+    @Published private(set) var recordingAction: HotKeyAction?
     
     /// 录制多久没有输入就自动放弃（别让三个全局快捷键一直处于注销状态）
     static let recordingAutoAbandonSeconds: TimeInterval = 15
+    
+    private var autoAbandonTask: Task<Void, Never>?
+    
+    /// 是不是正在录制
+    var isRecording: Bool { recordingAction != nil }
     
     struct Shortcut {
         let key: Key
@@ -225,17 +230,42 @@ class HotKeyManager: ObservableObject {
         }
     }
     
-    /// 开始录制：先暂停所有热键，避免录到的组合触发真实动作。
-    func beginRecording(_ action: HotKeyAction) {
+    /// 开始录制：先结束掉别的录制器，暂停所有热键，并在超时后自动放弃。
+    /// - Parameters:
+    ///   - seconds: 多久没有输入就自动放弃
+    ///   - onAbandon: 超时放弃时回调（视图据此退出录制态）
+    func beginRecording(
+        _ action: HotKeyAction,
+        autoAbandonAfter seconds: TimeInterval = recordingAutoAbandonSeconds,
+        onAbandon: (() -> Void)? = nil
+    ) {
+        // 同一时刻只允许一个录制器：否则两个监视器都装着，按一个组合会被注册两次
+        if let current = recordingAction, current != action {
+            endRecording(current)
+        }
+        
         recordingAction = action
         pause()
+        
+        autoAbandonTask?.cancel()
+        autoAbandonTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard let self, self.endRecording(action) else { return }
+            onAbandon?()
+        }
     }
     
-    /// 结束录制（提交 / Esc / 取消按钮 / 超时 / 视图消失都走这里）：
-    /// 恢复所有热键。没在录制时什么都不做，返回 false。
+    /// 结束录制（提交 / Esc / 取消按钮 / 超时 / 视图消失都走这里）：恢复所有热键。
+    /// 传入 action 时，只有正在录制的确实是它才会结束——别的录制器接管后不要误伤。
+    /// 没在录制时什么都不做，返回 false。
     @discardableResult
-    func endRecording() -> Bool {
-        guard recordingAction != nil else { return false }
+    func endRecording(_ action: HotKeyAction? = nil) -> Bool {
+        guard let current = recordingAction else { return false }
+        if let action, action != current { return false }
+        
+        autoAbandonTask?.cancel()
+        autoAbandonTask = nil
         recordingAction = nil
         resume()
         return true

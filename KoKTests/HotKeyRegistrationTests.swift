@@ -90,10 +90,42 @@ final class HotKeyRegistrationTests: XCTestCase {
         XCTAssertFalse(manager.endRecording(), "没在录制时是空操作")
     }
 
-    // MARK: - 超时窗口
+    // MARK: - 超时自动放弃：真的跑一遍「超时 → 结束录制 → 恢复热键」这条链
 
-    func testRecordingAutoAbandonWindow() {
-        XCTAssertEqual(HotKeyManager.recordingAutoAbandonSeconds, 15)
+    func testRecordingIsAbandonedAfterTheTimeoutAndRestoresHotKeys() async throws {
+        XCTAssertEqual(HotKeyManager.recordingAutoAbandonSeconds, 15, "默认超时 15 秒")
+
+        let system = FakeSystem()
+        let manager = makeManager(system)
+
+        manager.beginRecording(.translate, autoAbandonAfter: 0.05)
+        XCTAssertTrue(manager.isRecording)
+        XCTAssertTrue(system.made.allSatisfy { $0.isPaused }, "录制期间全部注销")
+
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertFalse(manager.isRecording, "超时后应当自动放弃录制")
+        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "超时放弃后三个热键都要恢复")
+        XCTAssertEqual(system.made.count, 3, "放弃不会新建热键——恢复的是原键")
+    }
+
+    // MARK: - 同一时刻只允许一个录制器
+
+    func testStartingAnotherRecordingEndsThePreviousOne() {
+        let system = FakeSystem()
+        let manager = makeManager(system)
+
+        manager.beginRecording(.translate)
+        manager.beginRecording(.chat)
+        XCTAssertEqual(manager.recordingAction, .chat)
+        XCTAssertTrue(system.made.allSatisfy { $0.isPaused })
+
+        // 旧录制器收尾时不能误伤已经接管的新录制器
+        XCTAssertFalse(manager.endRecording(.translate), "已经轮到别的动作录制，旧录制器收尾应当是空操作")
+        XCTAssertEqual(manager.recordingAction, .chat)
+
+        XCTAssertTrue(manager.endRecording(.chat))
+        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused })
     }
 
     // MARK: - 暂停 / 恢复本身

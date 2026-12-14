@@ -334,8 +334,8 @@ final class ChatViewModel: ObservableObject {
             return
         }
         
-        // 上一张还没出结果：直接撤掉，别留一张转圈的僵尸卡片
-        discardRunningTransformCard()
+        // 上一张还在跑：已经出了内容就保留并标「已中止」，一个字没出才撤掉
+        settleRunningTransformCard()
         // 正在流式输出的对话也让位：用户已经切去用动作处理了
         streamTask?.cancel()
         streamTask = nil
@@ -458,8 +458,11 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 撤掉正在跑但还没出结果的那张卡片（连带它前面那条隐藏的原文消息）
-    private func discardRunningTransformCard() {
+    /// 收尾一张还在跑的变换卡片：
+    /// - 已经流出内容的：保留半截并标「已中止」——用户已经看到的东西不该凭空消失，
+    ///   行为与问答一致（问答停止时半截回答是留着的）
+    /// - 一个字都还没出的：直接撤掉，别留一张空转的卡
+    private func settleRunningTransformCard(as state: ChatMessage.TransformState = .aborted) {
         transformTask?.cancel()
         transformTask = nil
         
@@ -470,9 +473,13 @@ final class ChatViewModel: ObservableObject {
             return
         }
         
-        messages.remove(at: index)
-        if index > 0, messages[index - 1].hidden {
-            messages.remove(at: index - 1)
+        if messages[index].content.isEmpty {
+            messages.remove(at: index)
+            if index > 0, messages[index - 1].hidden {
+                messages.remove(at: index - 1)
+            }
+        } else {
+            messages[index].transformState = state
         }
         runningTransformCardId = nil
     }
@@ -1073,7 +1080,9 @@ final class ChatViewModel: ObservableObject {
     }
     
     func stop() {
-        discardRunningTransformCard()
+        // 停止翻译要留住已经流出的半截译文（标「已中止」），
+        // 不能再像以前那样整张卡连同内容一起删掉。
+        settleRunningTransformCard()
         streamTask?.cancel()
         streamTask = nil
         imageGenTask?.cancel()

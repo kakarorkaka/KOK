@@ -34,11 +34,12 @@ final class HotKeyRegistrationTests: XCTestCase {
         }
     }
 
-    /// 回调里改的标记：闭包按值捕获局部变量，用引用类型才看得见改动。
+    /// 回调里改的计数：闭包按值捕获局部变量，用引用类型才看得见改动。
     /// 标 nonisolated：默认 MainActor 隔离的类在同步测试方法结束时释放，
     /// 会撞上隔离析构的运行时问题（同 HotKeyManager）。
-    nonisolated final class Flag {
-        var value = false
+    nonisolated final class CallCounter {
+        private(set) var count = 0
+        func fire() { count += 1 }
     }
 
     final class FakeSystem: HotKeySystem {
@@ -122,22 +123,24 @@ final class HotKeyRegistrationTests: XCTestCase {
         let system = FakeSystem()
         let manager = makeManager(system)
 
-        let oldEnded = Flag()
-        manager.beginRecording(.translate, autoAbandonAfter: 5) { oldEnded.value = true }
-        XCTAssertFalse(oldEnded.value)
+        let oldEnded = CallCounter()
+        manager.beginRecording(.translate, autoAbandonAfter: 5) { oldEnded.fire() }
+        XCTAssertEqual(oldEnded.count, 0)
 
         manager.beginRecording(.chat, autoAbandonAfter: 5)
 
-        XCTAssertTrue(oldEnded.value, "进入新的录制必须先结束掉上一个，并通知它退出录制态")
+        XCTAssertEqual(oldEnded.count, 1, "进入新的录制必须先结束掉上一个，并通知它退出录制态")
         XCTAssertEqual(manager.recordingAction, .chat)
         XCTAssertTrue(system.made.allSatisfy { $0.isPaused })
 
         // 旧录制器收尾时不能误伤已经接管的新录制器
         XCTAssertFalse(manager.endRecording(.translate), "已经轮到别的动作录制，旧录制器收尾应当是空操作")
         XCTAssertEqual(manager.recordingAction, .chat)
+        XCTAssertEqual(oldEnded.count, 1, "旧录制器的结束回调只能触发一次")
 
         XCTAssertTrue(manager.endRecording(.chat))
         XCTAssertTrue(system.made.allSatisfy { !$0.isPaused })
+        XCTAssertEqual(oldEnded.count, 1, "新录制收尾不该再触发旧录制器的回调")
     }
 
     // MARK: - 暂停 / 恢复本身

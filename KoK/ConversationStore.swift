@@ -31,12 +31,17 @@ final class ConversationStore {
     private let directory: URL
     private let fileURL: URL
     
-    private init() {
+    private convenience init() {
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support")
-        directory = base.appendingPathComponent("KoK", isDirectory: true)
+        self.init(directory: base.appendingPathComponent("KoK", isDirectory: true))
+    }
+    
+    /// 指定目录。单元测试用它指向临时目录，不会碰到用户真实保存的对话。
+    init(directory: URL) {
+        self.directory = directory
         fileURL = directory.appendingPathComponent("conversation.json")
     }
     

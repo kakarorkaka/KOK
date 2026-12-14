@@ -116,8 +116,12 @@ final class ChatViewModel: ObservableObject {
     var onRequestHide: (() -> Void)?
     private var cancellables = Set<AnyCancellable>()
     
-    init(resultStore: ResultStore = .shared) {
-        self.resultStore = resultStore
+    /// 两个存储都可以注入（单元测试用临时目录）；不传就用生产环境的单例。
+    /// 默认参数写成 nil 而不是 .shared：.shared 是 @MainActor 的静态属性，
+    /// 在非隔离上下文里当默认参数会触发 Swift 6 的并发检查错误。
+    init(resultStore: ResultStore? = nil, conversationStore: ConversationStore? = nil) {
+        self.resultStore = resultStore ?? .shared
+        self.conversationStore = conversationStore ?? .shared
         // voice 是内层 ObservableObject，它自己的变化不会触发外层视图刷新，
         // 这里把它的变更转发出去，聆听时的实时转写才能显示出来。
         voice.objectWillChange
@@ -125,7 +129,8 @@ final class ChatViewModel: ObservableObject {
             .store(in: &cancellables)
         
         // 结果历史的变化同样要转发给视图（工具栏的历史按钮、弹窗）
-        resultStore.objectWillChange
+        // 注意用 self.：init 的参数 resultStore 会遮蔽同名属性
+        self.resultStore.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
         
@@ -197,7 +202,7 @@ final class ChatViewModel: ObservableObject {
     private let directionKey = "translation_direction"
     
     /// 可选的对话持久化（默认关；开关在设置 ▸ 通用）
-    private let conversationStore = ConversationStore.shared
+    private let conversationStore: ConversationStore
     private static let keepConversationKey = "keep_conversation"
     private var conversationSaveTask: Task<Void, Never>?
     

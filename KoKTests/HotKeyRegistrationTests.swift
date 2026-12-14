@@ -1,0 +1,111 @@
+//
+//  HotKeyRegistrationTests.swift
+//  KoKTests
+//
+//  快捷键「录制 → 暂停全部 → 只重建一个」这条链路，
+//  原先会让另外两个全局快捷键在本次运行内静默失效。
+//
+//  系统侧用假的 HotKeySystem：只记账，不真的去抢系统的 ⌘2 / ⌘3 / ⌥C
+// （用户正在运行的 KoK 已经占着它们）。
+//
+
+import XCTest
+import AppKit
+import HotKey
+
+/// 标 @MainActor：工程开了 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor，
+/// HotKeyManager 因此是 MainActor 隔离的；在非隔离的测试方法里创建并释放它，
+/// 会在隔离析构时撞上运行时问题。
+@MainActor
+final class HotKeyRegistrationTests: XCTestCase {
+
+    /// 假的已注册热键：只记录自己是不是被注销了
+    final class FakeHotKey: HotKeyHandle {
+        var keyDownHandler: (() -> Void)?
+        var keyUpHandler: (() -> Void)?
+        var isPaused = false
+
+        let key: Key
+        let modifiers: NSEvent.ModifierFlags
+
+        init(key: Key, modifiers: NSEvent.ModifierFlags) {
+            self.key = key
+            self.modifiers = modifiers
+        }
+    }
+
+    final class FakeSystem: HotKeySystem {
+        private(set) var made: [FakeHotKey] = []
+
+        func makeHotKey(key: Key, modifiers: NSEvent.ModifierFlags) -> HotKeyHandle {
+            let handle = FakeHotKey(key: key, modifiers: modifiers)
+            made.append(handle)
+            return handle
+        }
+    }
+
+    /// HotKeyManager 是默认 MainActor 隔离的类。XCTest 的同步方法里没有 task 上下文，
+    /// 方法结束时释放它会撞上隔离析构的运行时问题（swift_task_deinitOnExecutorImpl）。
+    /// 这些测试只需要一个活着的实例，所以让它们活到进程结束。
+    private static var retainedManagers: [HotKeyManager] = []
+
+    private func makeManager(_ system: FakeSystem) -> HotKeyManager {
+        let manager = HotKeyManager(system: system)
+        Self.retainedManagers.append(manager)
+        return manager
+    }
+
+    // MARK: - 改完一个键，另外两个立即可用
+
+    func testRecordingOneShortcutRestoresTheOtherTwo() {
+        let system = FakeSystem()
+        let manager = makeManager(system)
+
+        XCTAssertEqual(system.made.count, 3, "三个动作各注册一次")
+        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "初始都应该在册")
+
+        manager.beginRecording(.translate)
+        XCTAssertTrue(system.made.allSatisfy { $0.isPaused }, "录制期间全部注销")
+
+        manager.register(.translate, key: .t, modifiers: [.option])
+
+        let live = system.made.filter { !$0.isPaused }
+        XCTAssertEqual(live.count, 3, "改完一个键，另外两个必须立即恢复可用")
+        XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, "⌥T")
+    }
+
+    // MARK: - 取消录制：三个键全部恢复，而且恢复的是原键
+
+    func testCancellingRecordingRestoresEveryShortcut() {
+        let system = FakeSystem()
+        let manager = makeManager(system)
+
+        manager.beginRecording(.chat)
+        XCTAssertTrue(system.made.allSatisfy { $0.isPaused })
+
+        XCTAssertTrue(manager.endRecording(), "正在录制时结束录制应当返回 true")
+        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "取消后三个键都要恢复")
+        XCTAssertEqual(system.made.count, 3, "取消不会新建热键——恢复的是原键")
+
+        XCTAssertFalse(manager.endRecording(), "没在录制时是空操作")
+    }
+
+    // MARK: - 超时窗口
+
+    func testRecordingAutoAbandonWindow() {
+        XCTAssertEqual(HotKeyManager.recordingAutoAbandonSeconds, 15)
+    }
+
+    // MARK: - 暂停 / 恢复本身
+
+    func testPauseAndResumeCoverEveryAction() {
+        let system = FakeSystem()
+        let manager = makeManager(system)
+
+        manager.pause()
+        XCTAssertEqual(system.made.filter(\.isPaused).count, 3)
+
+        manager.resume()
+        XCTAssertEqual(system.made.filter(\.isPaused).count, 0)
+    }
+}

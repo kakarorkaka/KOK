@@ -92,18 +92,24 @@ final class ResultStore: ObservableObject {
     private let storeURL: URL
     private let legacyHistoryKey = "translation_history"
     
-    private init() {
+    private convenience init() {
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support")
-        directory = base.appendingPathComponent("KoK", isDirectory: true)
+        self.init(directory: base.appendingPathComponent("KoK", isDirectory: true), migrateLegacy: true)
+    }
+    
+    /// 指定目录。单元测试用它指向临时目录，不会碰到用户真实的结果历史；
+    /// 默认也不迁移旧版 UserDefaults 里的翻译历史（测试不该动用户的偏好设置）。
+    init(directory: URL, migrateLegacy: Bool = false) {
+        self.directory = directory
         imagesDirectory = directory.appendingPathComponent("images", isDirectory: true)
         storeURL = directory.appendingPathComponent("results.json")
         
         try? FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
         load()
-        migrateLegacyHistoryIfNeeded()
+        if migrateLegacy { migrateLegacyHistoryIfNeeded() }
     }
     
     // MARK: - 增删查

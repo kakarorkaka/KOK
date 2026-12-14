@@ -116,7 +116,8 @@ final class ChatViewModel: ObservableObject {
     var onRequestHide: (() -> Void)?
     private var cancellables = Set<AnyCancellable>()
     
-    init() {
+    init(resultStore: ResultStore = .shared) {
+        self.resultStore = resultStore
         // voice 是内层 ObservableObject，它自己的变化不会触发外层视图刷新，
         // 这里把它的变更转发出去，聆听时的实时转写才能显示出来。
         voice.objectWillChange
@@ -180,10 +181,13 @@ final class ChatViewModel: ObservableObject {
     @Published var direction: TranslateDirection = .auto
     
     /// 结果历史（翻译 / 总结 / 润色 / 生图）。真正的存储与淘汰策略在 ResultStore。
-    let resultStore = ResultStore.shared
+    let resultStore: ResultStore
     var history: [ResultStore.Record] { resultStore.records }
     
     private let translationService = UnifiedTranslationService()
+    /// 变换卡片的流来源。生产路径为 nil（走真实服务）；单元测试注入一个不联网的流，
+    /// 用来验证失败 / 中止 / 中断三种收尾。
+    var transformStreamProvider: ((ChatAction, EngineConfig, String) -> AsyncThrowingStream<String, Error>)?
     private var transformTask: Task<Void, Never>?
     /// 正在流式输出、还没出结果的那张变换卡片。
     /// 换动作 / 停止时要把这张卡收尾，否则会留一张永远「正在处理…」的僵尸卡片。
@@ -386,7 +390,9 @@ final class ChatViewModel: ObservableObject {
             
             do {
                 let chunks: AsyncThrowingStream<String, Error>
-                if action.usesTranslationPath {
+                if let provider = transformStreamProvider {
+                    chunks = provider(action, config, text)
+                } else if action.usesTranslationPath {
                     chunks = self.translationService.translateStream(
                         text: text,
                         to: self.makeTarget(for: text),

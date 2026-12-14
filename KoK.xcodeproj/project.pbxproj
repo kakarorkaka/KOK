@@ -8,10 +8,12 @@
 
 /* Begin PBXBuildFile section */
 		333B827D2EE054AF00C7607A /* HotKey in Frameworks */ = {isa = PBXBuildFile; productRef = 333B827C2EE054AF00C7607A /* HotKey */; };
+		A11CE00B2EE054AF00C7607A /* HotKey in Frameworks */ = {isa = PBXBuildFile; productRef = 333B827C2EE054AF00C7607A /* HotKey */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		333B826D2EE0548500C7607A /* KoK.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KoK.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A11CE0022EE0548500C7607A /* KoKTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KoKTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -22,6 +24,14 @@
 			);
 			target = 333B826C2EE0548500C7607A /* KoK */;
 		};
+		A11CE00A2EEA65BA00379065 /* Exceptions for "KoK" folder in "KoKTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				KoKApp.swift,
+			);
+			target = A11CE0012EE0548500C7607A /* KoKTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -29,8 +39,14 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				33341D492EEA65BA00379065 /* Exceptions for "KoK" folder in "KoK" target */,
+				A11CE00A2EEA65BA00379065 /* Exceptions for "KoK" folder in "KoKTests" target */,
 			);
 			path = KoK;
+			sourceTree = "<group>";
+		};
+		A11CE0032EE0548500C7607A /* KoKTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = KoKTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -44,6 +60,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A11CE0052EE0548500C7607A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A11CE00B2EE054AF00C7607A /* HotKey in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -51,6 +75,7 @@
 			isa = PBXGroup;
 			children = (
 				333B826F2EE0548500C7607A /* KoK */,
+				A11CE0032EE0548500C7607A /* KoKTests */,
 				333B826E2EE0548500C7607A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -59,6 +84,7 @@
 			isa = PBXGroup;
 			children = (
 				333B826D2EE0548500C7607A /* KoK.app */,
+				A11CE0022EE0548500C7607A /* KoKTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -66,6 +92,30 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		A11CE0012EE0548500C7607A /* KoKTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A11CE0072EE0548500C7607A /* Build configuration list for PBXNativeTarget "KoKTests" */;
+			buildPhases = (
+				A11CE0042EE0548500C7607A /* Sources */,
+				A11CE0052EE0548500C7607A /* Frameworks */,
+				A11CE0062EE0548500C7607A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				333B826F2EE0548500C7607A /* KoK */,
+				A11CE0032EE0548500C7607A /* KoKTests */,
+			);
+			name = KoKTests;
+			packageProductDependencies = (
+				333B827C2EE054AF00C7607A /* HotKey */,
+			);
+			productName = KoKTests;
+			productReference = A11CE0022EE0548500C7607A /* KoKTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		333B826C2EE0548500C7607A /* KoK */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 333B82782EE0548600C7607A /* Build configuration list for PBXNativeTarget "KoK" */;
@@ -122,6 +172,7 @@
 			projectRoot = "";
 			targets = (
 				333B826C2EE0548500C7607A /* KoK */,
+				A11CE0012EE0548500C7607A /* KoKTests */,
 			);
 		};
 /* End PBXProject section */
@@ -134,10 +185,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A11CE0062EE0548500C7607A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		333B82692EE0548500C7607A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A11CE0042EE0548500C7607A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -265,6 +330,31 @@
 			};
 			name = Release;
 		};
+		A11CE0082EE0548600C7607A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Translator-App.KoKTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		333B82792EE0548600C7607A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -296,6 +386,31 @@
 				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
+		};
+		A11CE0092EE0548600C7607A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Translator-App.KoKTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
 		};
 		333B827A2EE0548600C7607A /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -337,6 +452,15 @@
 			buildConfigurations = (
 				333B82762EE0548600C7607A /* Debug */,
 				333B82772EE0548600C7607A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A11CE0072EE0548500C7607A /* Build configuration list for PBXNativeTarget "KoKTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A11CE0082EE0548600C7607A /* Debug */,
+				A11CE0092EE0548600C7607A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

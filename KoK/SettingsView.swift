@@ -198,6 +198,8 @@ struct ShortcutRecorder: View {
     @ObservedObject var manager = HotKeyManager.shared
     @State private var isRecording = false
     @State private var testState: TestState = .idle
+    /// 录制超过 15 秒没有任何输入就自动放弃
+    @State private var abandonTask: Task<Void, Never>?
     
     private enum TestState: Equatable {
         case idle
@@ -225,9 +227,14 @@ struct ShortcutRecorder: View {
             .tint(isRecording ? .blue : .primary)
             .background(KeyMonitor(isRecording: $isRecording, action: action))
             
-            Button("测试") { startTest() }
-                .font(.caption)
-                .disabled(isRecording || testState == .waiting)
+            if isRecording {
+                Button("取消") { cancelRecording() }
+                    .font(.caption)
+            } else {
+                Button("测试") { startTest() }
+                    .font(.caption)
+                    .disabled(testState == .waiting)
+            }
             
             Group {
                 switch testState {
@@ -246,6 +253,14 @@ struct ShortcutRecorder: View {
                 }
             }
             .font(.caption)
+        }
+        .onChange(of: isRecording) { _, recording in
+            // 提交 / Esc / 取消 / 超时都把 isRecording 置成 false，统一在这里收尾
+            if !recording { finishRecording() }
+        }
+        .onDisappear {
+            // 视图消失时还在录：必须收尾，否则三个全局快捷键会一直注销着
+            if isRecording { cancelRecording() }
         }
     }
     
@@ -269,8 +284,30 @@ struct ShortcutRecorder: View {
     }
     
     func startRecording() {
+        guard !isRecording else { return }
+        testState = .idle
         isRecording = true
-        manager.pause()
+        manager.beginRecording(action)
+        
+        abandonTask?.cancel()
+        abandonTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(HotKeyManager.recordingAutoAbandonSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            cancelRecording()
+        }
+    }
+    
+    /// 退出录制并恢复原键：Esc、取消按钮、超时、视图消失都走这里。
+    private func cancelRecording() {
+        isRecording = false
+        finishRecording()
+    }
+    
+    /// 收尾：停掉超时计时，并把所有热键恢复回系统。
+    private func finishRecording() {
+        abandonTask?.cancel()
+        abandonTask = nil
+        manager.endRecording()
     }
 }
 
@@ -298,6 +335,14 @@ struct KeyMonitor: NSViewRepresentable {
             }
             
             context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                // Esc：退出录制并恢复原键（原先没有取消路径，点了就只能录一个组合）
+                if event.keyCode == 53 {
+                    DispatchQueue.main.async {
+                        self.isRecording = false
+                    }
+                    return nil
+                }
+                
                 if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
                     return event
                 }

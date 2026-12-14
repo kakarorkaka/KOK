@@ -10,6 +10,33 @@ import HotKey
 import Carbon
 import Combine
 
+// MARK: - 系统侧抽象
+
+/// 一个已注册的全局热键。
+///
+/// 抽成协议是为了让「注册 / 暂停 / 恢复」这套逻辑能在单元测试里跑：
+/// 测试进程不能真的去抢系统的 ⌘2 / ⌘3 / ⌥C（用户正在运行的 KoK 已经占着它们）。
+protocol HotKeyHandle: AnyObject {
+    var keyDownHandler: (() -> Void)? { get set }
+    var keyUpHandler: (() -> Void)? { get set }
+    /// true = 已从系统注销；false = 在册
+    var isPaused: Bool { get set }
+}
+
+extension HotKey: HotKeyHandle {}
+
+/// 创建全局热键的系统侧。
+protocol HotKeySystem: AnyObject {
+    func makeHotKey(key: Key, modifiers: NSEvent.ModifierFlags) -> HotKeyHandle
+}
+
+/// 生产实现：包一层 soffes/HotKey（Carbon RegisterEventHotKey）。
+final class LiveHotKeySystem: HotKeySystem {
+    func makeHotKey(key: Key, modifiers: NSEvent.ModifierFlags) -> HotKeyHandle {
+        HotKey(key: key, modifiers: modifiers)
+    }
+}
+
 // MARK: - 快捷键动作
 
 /// 一个动作对应一个全局快捷键。新增功能只需在这里加一个 case。
@@ -75,7 +102,14 @@ class HotKeyManager: ObservableObject {
     
     @Published private(set) var shortcuts: [HotKeyAction: Shortcut] = [:]
     
-    private var hotKeys: [HotKeyAction: HotKey] = [:]
+    private let system: HotKeySystem
+    private var hotKeys: [HotKeyAction: HotKeyHandle] = [:]
+    
+    /// 正在录制哪个动作的快捷键（nil = 没在录）
+    private(set) var recordingAction: HotKeyAction?
+    
+    /// 录制多久没有输入就自动放弃（别让三个全局快捷键一直处于注销状态）
+    static let recordingAutoAbandonSeconds: TimeInterval = 15
     
     struct Shortcut {
         let key: Key
@@ -123,7 +157,8 @@ class HotKeyManager: ObservableObject {
         }
     }
     
-    private init() {
+    init(system: HotKeySystem = LiveHotKeySystem()) {
+        self.system = system
         HotKeyAction.allCases.forEach { loadShortcut(for: $0) }
         // 完成迁移后再落版本号，保证迁移只发生一次
         UserDefaults.standard.set(Self.defaultsVersion, forKey: Self.defaultsVersionKey)
@@ -156,7 +191,7 @@ class HotKeyManager: ObservableObject {
     func register(_ action: HotKeyAction, key: Key, modifiers: NSEvent.ModifierFlags) {
         let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
         
-        let hotKey = HotKey(key: key, modifiers: modifiers)
+        let hotKey = system.makeHotKey(key: key, modifiers: modifiers)
         
         hotKey.keyDownHandler = { [weak self] in
             guard let self else { return }
@@ -176,6 +211,34 @@ class HotKeyManager: ObservableObject {
         hotKeys[action] = hotKey
         shortcuts[action] = Shortcut(key: key, modifiers: modifiers)
         save(action, key: key, modifiers: modifiers)
+        
+        // 录制期间 pause() 把所有动作都注销了，这里只重建了当前动作。
+        // 其余动作必须一起恢复，否则改完一个键，另外两个就再也不响应了。
+        resumeOthers(than: action)
+    }
+    
+    /// 把除某个动作之外、仍处于注销状态的热键重新注册回系统。
+    private func resumeOthers(than action: HotKeyAction) {
+        for (other, handle) in hotKeys where other != action {
+            guard handle.isPaused else { continue }
+            handle.isPaused = false
+        }
+    }
+    
+    /// 开始录制：先暂停所有热键，避免录到的组合触发真实动作。
+    func beginRecording(_ action: HotKeyAction) {
+        recordingAction = action
+        pause()
+    }
+    
+    /// 结束录制（提交 / Esc / 取消按钮 / 超时 / 视图消失都走这里）：
+    /// 恢复所有热键。没在录制时什么都不做，返回 false。
+    @discardableResult
+    func endRecording() -> Bool {
+        guard recordingAction != nil else { return false }
+        recordingAction = nil
+        resume()
+        return true
     }
     
     func shortcut(for action: HotKeyAction) -> Shortcut? {

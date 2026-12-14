@@ -735,6 +735,14 @@ struct AddProviderSheet: View {
                 testStatusRow
             }
             
+            // 按钮灰着时必须有一行看得见的说明（macOS 上 disabled 控件通常不响应 hover，
+            // tooltip 很可能根本不显示），并且要说清缺的是 Key 还是模型
+            if let reason = testMissingReason {
+                Label(reason, systemImage: "info.circle")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            
             Divider()
             
             // 模型：可以先用预设列表，也可以直接从服务商拉取
@@ -880,11 +888,15 @@ struct AddProviderSheet: View {
         }
     }
     
-    private var canTestConnection: Bool {
-        guard let template else { return false }
-        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        if isCustom && apiURL.isEmpty { return false }
-        return template.type == .deepL || !pickedModels.isEmpty
+    private var canTestConnection: Bool { testMissingReason == nil }
+    
+    /// 「测试连接」还缺什么：与详情页一致，说清缺的是服务商 / Key / 接口地址 / 模型
+    private var testMissingReason: String? {
+        guard let template else { return "先选一个服务商" }
+        if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "测试需要先填 API Key" }
+        if isCustom && apiURL.isEmpty { return "测试需要先填接口地址" }
+        if template.type != .deepL && pickedModels.isEmpty { return "测试需要至少勾选一个模型" }
+        return nil
     }
     
     /// 添加之前就能验证 Key：不必先加进去、等第一次翻译失败才发现填错了

@@ -555,6 +555,16 @@ struct ChatView: View {
             Image(systemName: "mic.slash.fill").font(.system(size: 11))
             Text(text).font(.caption).textSelection(.enabled)
             Spacer(minLength: 0)
+            
+            // 权限被拒是死路：原先这里没有任何按钮，
+            // 用户拒绝过一次之后每次按住说话都只得到一句没有下一步的提示
+            if viewModel.voiceErrorIsPermission {
+                Button { viewModel.requestVoicePermission() } label: {
+                    Text("去授权").font(.caption)
+                }
+                .buttonStyle(IconButtonStyle())
+                .foregroundColor(.blue)
+            }
         }
         .foregroundColor(.orange)
         .padding(.horizontal, 12)

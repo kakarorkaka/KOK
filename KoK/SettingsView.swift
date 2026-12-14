@@ -47,6 +47,9 @@ struct SettingsView: View {
         .frame(width: 720, height: 520)
         .onAppear { selection = router.tab }
         .onChange(of: router.tab) { _, newValue in selection = newValue }
+        // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
+        // 面板里的「去设置」就切不到目标页签了
+        .onChange(of: selection) { _, newValue in router.tab = newValue }
     }
 }
 

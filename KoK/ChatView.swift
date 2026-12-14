@@ -183,8 +183,8 @@ struct ChatView: View {
                     .foregroundColor(.secondary)
             }
             .buttonStyle(IconButtonStyle())
-            .disabled(viewModel.history.isEmpty)
-            .help(viewModel.history.isEmpty ? "暂无结果历史" : "结果历史")
+            .disabled(!canOpenHistory)
+            .help(canOpenHistory ? "结果历史" : "暂无结果历史")
             .popover(isPresented: $showingHistory) {
                 HistoryPopover(viewModel: viewModel, isPresented: $showingHistory)
             }
@@ -378,6 +378,12 @@ struct ChatView: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    
+    /// 历史按钮在撤销窗口期间也要保持可用：清空之后历史是空的，
+    /// 锚点一旦被禁用，弹窗可能被收掉，3 秒内的「撤销」就点不到了。
+    private var canOpenHistory: Bool {
+        !viewModel.history.isEmpty || viewModel.resultStore.canUndoClear
     }
     
     private var translateShortcutText: String {

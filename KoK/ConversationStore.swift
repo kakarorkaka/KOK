@@ -113,6 +113,10 @@ final class ConversationStore {
         // （整段解码的话，将来新增字段后回退旧版本、或者存档被改坏一条，
         //   启动后对话就清空了，用户再发一条还会被覆盖）
         return items.compactMap { item in
+            // 必须先判断是不是容器：JSONSerialization.data(withJSONObject:) 对标量 / null
+            // 抛的是 NSInvalidArgumentException（ObjC 异常），不是 Swift error，try? 抓不住，
+            // 会直接 abort 进程——存档里混进一条标量元素，App 每次启动都会崩。
+            guard JSONSerialization.isValidJSONObject(item) else { return nil }
             guard let itemData = try? JSONSerialization.data(withJSONObject: item) else { return nil }
             return try? decoder.decode(StoredMessage.self, from: itemData)
         }

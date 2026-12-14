@@ -112,6 +112,26 @@ final class ResultStoreClearTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path), "明确删除的那条应当立刻删图")
     }
 
+    // MARK: - 退出 App 时直接落地（applicationWillTerminate 走的那条链）
+
+    func testFinalizingOnTerminationDeletesStagedImages() throws {
+        let fileName = "terminate.png"
+        let fileURL = store.imagesDirectory.appendingPathComponent(fileName)
+        try Data([0x02]).write(to: fileURL)
+        store.add(makeRecord("退出前清空的图", imageFile: fileName))
+
+        store.clear()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+
+        store.finalizePendingClear()
+
+        XCTAssertFalse(store.canUndoClear, "落地之后不能再撤销")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: fileURL.path),
+            "退出时必须把待撤销的图片删掉，否则永久残留"
+        )
+    }
+
     // MARK: - 空历史不进入撤销窗口
 
     func testClearingAnEmptyHistoryDoesNothing() {

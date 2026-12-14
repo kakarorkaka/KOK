@@ -211,7 +211,14 @@ private struct ProviderDetailView: View {
                             .controlSize(.small)
                             .fixedSize()
                             .disabled(testState == .running || !canTest)
+                            .help(testMissingReason ?? "发一条测试请求，验证 Key 和模型可用")
                     }
+                }
+                
+                if let reason = testMissingReason {
+                    Label(reason, systemImage: "info.circle")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
                 
                 testResultRow
@@ -444,46 +451,33 @@ private struct ProviderDetailView: View {
         return provider.type == .deepL || !provider.enabledModels.isEmpty
     }
     
+    /// 还缺什么才能测试。按钮灰着时必须说清楚，否则用户会反复点、以为按钮坏了。
+    private var testMissingReason: String? {
+        if keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "测试需要先填 API Key"
+        }
+        if provider.type != .deepL && provider.enabledModels.isEmpty {
+            return "测试需要至少启用一个模型（先「从服务商获取」或「手动添加」）"
+        }
+        return nil
+    }
+    
     private func runTest() {
         let model = provider.enabledModels.first
         if provider.type != .deepL, model == nil { return }
         
-        let config = EngineConfig(
-            id: model?.id ?? provider.id,
-            name: provider.name,
-            type: provider.type,
-            apiURL: provider.apiURL,
-            apiKey: provider.apiKey,
-            modelName: model?.modelName ?? "",
-            isEnabled: true
-        )
-        
         testState = .running
         
         Task {
-            let started = CFAbsoluteTimeGetCurrent()
-            do {
-                let summary: String
-                if provider.type == .deepL {
-                    let result = try await UnifiedTranslationService().translate(
-                        text: "hello",
-                        to: TranslationTarget(code: "ZH", languageName: "Simplified Chinese", sourceName: "English"),
-                        using: config
-                    )
-                    summary = "翻译正常：\(result.text.prefix(20))"
-                } else {
-                    let text = try await LLMClient().complete(
-                        messages: [ChatMessage(role: .user, content: "Reply with the single word: pong")],
-                        using: config
-                    )
-                    summary = "连接正常：\(text.prefix(20))"
-                }
-                let ms = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-                testState = .ok("\(summary) · \(model?.name ?? "默认模型") · \(ms) ms")
-            } catch {
-                let ms = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-                testState = .failed("\(error.localizedDescription)（\(ms) ms）")
-            }
+            let outcome = await EngineTester.test(
+                name: provider.name,
+                type: provider.type,
+                apiURL: provider.apiURL,
+                apiKey: provider.apiKey,
+                modelName: model?.modelName ?? "",
+                modelDisplayName: model?.name ?? "默认模型"
+            )
+            testState = outcome.succeeded ? .ok(outcome.message) : .failed(outcome.message)
         }
     }
 }
@@ -624,7 +618,9 @@ struct AddProviderSheet: View {
     
     @Environment(\.dismiss) private var dismiss
     
-    @State private var template: ProviderCatalog.Template = ProviderCatalog.all[0]
+    /// 不给默认值：原先默认选中列表第一项（腾讯云 Token Plan），
+    /// 不选服务商直接粘 Key，会把 OpenAI / DeepSeek 的 Key 发到腾讯云地址上。
+    @State private var template: ProviderCatalog.Template?
     @State private var name = ""
     @State private var apiURL = ""
     @State private var apiKey = ""
@@ -632,6 +628,7 @@ struct AddProviderSheet: View {
     @State private var models: [ProviderCatalog.ModelTemplate] = []
     @State private var selectedModels: Set<String> = []
     @State private var fetchState: FetchState = .idle
+    @State private var testState: TestState = .idle
     
     private enum FetchState: Equatable {
         case idle
@@ -640,10 +637,23 @@ struct AddProviderSheet: View {
         case failed(String)
     }
     
-    private var isCustom: Bool { template.id == ProviderCatalog.custom.id }
+    private enum TestState: Equatable {
+        case idle
+        case running
+        case ok(String)
+        case failed(String)
+    }
+    
+    private var isCustom: Bool { template?.id == ProviderCatalog.custom.id }
     
     private var canFetch: Bool {
-        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !apiURL.isEmpty
+        template != nil
+            && !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !apiURL.isEmpty
+    }
+    
+    private var pickedModels: [ProviderCatalog.ModelTemplate] {
+        models.filter { selectedModels.contains($0.id) }
     }
     
     var body: some View {
@@ -654,10 +664,11 @@ struct AddProviderSheet: View {
             // 预设选择（按类别分组）
             LabeledContent("服务商") {
                 Picker("", selection: $template) {
+                    Text("请选择服务商").tag(Optional<ProviderCatalog.Template>.none)
                     ForEach(ProviderCatalog.grouped) { group in
                         Section(group.category.rawValue) {
                             ForEach(group.templates) { item in
-                                Label(item.name, systemImage: item.symbol).tag(item)
+                                Label(item.name, systemImage: item.symbol).tag(Optional(item))
                             }
                         }
                     }
@@ -674,21 +685,54 @@ struct AddProviderSheet: View {
             }
             
             LabeledContent("API Key") {
-                SecureField(template.keyPlaceholder, text: $apiKey)
+                SecureField(template?.keyPlaceholder ?? "先选服务商，再填它的 API Key", text: $apiKey)
                     .textFieldStyle(.roundedBorder)
-                    .onChange(of: apiKey) { _, _ in fetchState = .idle }
+                    .onChange(of: apiKey) { _, _ in
+                        fetchState = .idle
+                        testState = .idle
+                    }
             }
             
             if isCustom {
                 LabeledContent("接口地址") {
                     TextField("https://.../chat/completions", text: $apiURL)
                         .textFieldStyle(.roundedBorder)
-                        .onChange(of: apiURL) { _, _ in fetchState = .idle }
+                        .onChange(of: apiURL) { _, _ in
+                            fetchState = .idle
+                            testState = .idle
+                        }
                 }
-            } else if let note = template.note {
-                Text(note)
+            } else if let template {
+                // 选中后只读显示将要调用的地址：别让用户把 Key 发到不知情的地方
+                LabeledContent("接口地址") {
+                    Text(template.apiURL)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                
+                if let note = template.note {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                Text("先选一个服务商，再填 Key。")
                     .font(.caption2)
                     .foregroundColor(.secondary)
+            }
+            
+            HStack(spacing: 8) {
+                Button("测试连接") { runTest() }
+                    .controlSize(.small)
+                    .disabled(!canTestConnection || testState == .running)
+                    .help(canTestConnection
+                          ? "发一条测试请求，验证 Key 和模型可用"
+                          : "先选服务商、填 API Key，并至少勾一个模型")
+                
+                testStatusRow
             }
             
             Divider()
@@ -794,16 +838,77 @@ struct AddProviderSheet: View {
         }
     }
     
-    private func apply(template newTemplate: ProviderCatalog.Template) {
+    private func apply(template newTemplate: ProviderCatalog.Template?) {
+        guard let newTemplate else {
+            name = ""
+            apiURL = ""
+            models = []
+            selectedModels = []
+            fetchState = .idle
+            testState = .idle
+            return
+        }
+        
         name = newTemplate.category == .custom ? "" : newTemplate.name
         apiURL = newTemplate.apiURL
         models = newTemplate.models
         selectedModels = Set(newTemplate.models.map(\.id))
         fetchState = .idle
+        testState = .idle
+    }
+    
+    @ViewBuilder
+    private var testStatusRow: some View {
+        switch testState {
+        case .idle:
+            EmptyView()
+        case .running:
+            HStack(spacing: 6) {
+                ProgressView().scaleEffect(0.5)
+                Text("正在测试…").font(.caption2).foregroundColor(.secondary)
+            }
+        case .ok(let message):
+            Label(message, systemImage: "checkmark.circle.fill")
+                .font(.caption2)
+                .foregroundColor(.green)
+                .lineLimit(2)
+        case .failed(let message):
+            Label(message, systemImage: "xmark.circle.fill")
+                .font(.caption2)
+                .foregroundColor(.red)
+                .lineLimit(3)
+        }
+    }
+    
+    private var canTestConnection: Bool {
+        guard let template else { return false }
+        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if isCustom && apiURL.isEmpty { return false }
+        return template.type == .deepL || !pickedModels.isEmpty
+    }
+    
+    /// 添加之前就能验证 Key：不必先加进去、等第一次翻译失败才发现填错了
+    private func runTest() {
+        guard let template, canTestConnection else { return }
+        let model = pickedModels.first
+        
+        testState = .running
+        Task {
+            let outcome = await EngineTester.test(
+                name: name.isEmpty ? template.name : name,
+                type: template.type,
+                apiURL: apiURL,
+                apiKey: apiKey,
+                modelName: model?.id ?? "",
+                modelDisplayName: model?.name ?? "默认模型"
+            )
+            testState = outcome.succeeded ? .ok(outcome.message) : .failed(outcome.message)
+        }
     }
     
     /// 用「临时的 Provider」去调模型列表接口，拉回来的结果合并进候选列表
     private func fetchModels() {
+        guard let template else { return }
         let draft = Provider(
             id: UUID(),
             name: name.isEmpty ? template.name : name,
@@ -833,6 +938,7 @@ struct AddProviderSheet: View {
     }
     
     private var canAdd: Bool {
+        guard template != nil else { return false }
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if isCustom { return !apiURL.isEmpty }
@@ -848,9 +954,8 @@ struct AddProviderSheet: View {
     }
     
     private func add() {
-        let picked = models
-            .filter { selectedModels.contains($0.id) }
-            .map { ProviderModel(id: UUID(), name: $0.name, modelName: $0.id, isEnabled: true) }
+        guard let template else { return }
+        let picked = pickedModels.map { ProviderModel(id: UUID(), name: $0.name, modelName: $0.id, isEnabled: true) }
         
         onAdd(Provider(
             id: UUID(),

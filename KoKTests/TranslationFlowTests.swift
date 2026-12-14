@@ -1,0 +1,302 @@
+//
+//  TranslationFlowTests.swift
+//  KoKTests
+//
+//  第 3 轮：划词翻译链路的手感。
+//  - #9  连续翻译只留当前这一张卡片，旧译文仍进结果历史
+//  - #28 历史条目点开先看详情，不触发任何模型调用；「重新生成」是显式按钮
+//  - #29 切换方向有明确反馈；当前方向真的决定目标语言
+//  - 手动停止后，之前失败留下的重试记录不会让 retry() 重跑更早的原文
+//
+//  测试不联网（注入流来源），不碰用户数据（临时目录）。
+//
+
+import XCTest
+import AppKit
+
+@MainActor
+final class TranslationFlowTests: XCTestCase {
+
+    /// 闭包按值捕获局部变量，用引用类型才看得见改动。
+    /// 标 nonisolated：默认 MainActor 隔离的类在同步测试方法结束时释放会撞上隔离析构。
+    nonisolated final class Counter {
+        private(set) var value = 0
+        func increment() { value += 1 }
+    }
+
+    private var tempDirectory: URL!
+    private var store: ResultStore!
+    private var viewModel: ChatViewModel!
+
+    override func setUp() async throws {
+        try await super.setUp()
+
+        // 方向会持久化到 UserDefaults：测试前后都清掉，避免用例之间互相影响
+        UserDefaults.standard.removeObject(forKey: "translation_direction")
+
+        tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kok-flow-\(UUID().uuidString)", isDirectory: true)
+        store = ResultStore(directory: tempDirectory)
+        viewModel = ChatViewModel(
+            resultStore: store,
+            conversationStore: ConversationStore(directory: tempDirectory.appendingPathComponent("conversation", isDirectory: true))
+        )
+
+        let model = ProviderModel(id: UUID(), name: "测试模型", modelName: "test-model", isEnabled: true)
+        EngineManager.shared.providers = [
+            Provider(
+                id: UUID(),
+                name: "测试服务商",
+                type: .openAICompatible,
+                apiURL: "https://example.invalid/v1/chat/completions",
+                apiKey: "test-key",
+                isEnabled: true,
+                models: [model]
+            )
+        ]
+        EngineManager.shared.selectedEngineId = model.id
+        EngineManager.shared.chatEngineId = model.id
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.removeObject(forKey: "translation_direction")
+        EngineManager.shared.providers = []
+        EngineManager.shared.selectedEngineId = nil
+        EngineManager.shared.chatEngineId = nil
+        try? FileManager.default.removeItem(at: tempDirectory)
+        try await super.tearDown()
+    }
+
+    // MARK: - #9 卡片不堆积
+
+    func testConsecutiveTranslationsKeepOnlyTheLatestCard() async throws {
+        viewModel.transformStreamProvider = { _, _, text in
+            AsyncThrowingStream { continuation in
+                continuation.yield("译:" + text)
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "one", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "译:one" } }
+
+        viewModel.runTransform(text: "two", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "译:two" } }
+
+        let cards = viewModel.messages.filter { $0.transformSource != nil }
+        XCTAssertEqual(cards.count, 1, "面板里只留当前这一张卡片")
+        XCTAssertEqual(cards.first?.transformSource, "two")
+        XCTAssertEqual(cards.first?.content, "译:two")
+        XCTAssertEqual(viewModel.messages.filter { $0.hidden }.count, 1, "旧卡片隐藏的原文消息也一起收起来")
+        XCTAssertEqual(viewModel.history.count, 2, "旧译文已经进了结果历史，不能丢")
+        XCTAssertEqual(Set(viewModel.history.map(\.outputText)), ["译:one", "译:two"])
+    }
+
+    func testRetranslateReplacesTheCardInsteadOfStacking() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, text in
+            counter.increment()
+            let n = counter.value
+            return AsyncThrowingStream { continuation in
+                continuation.yield("第\(n)遍:" + text)
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "第1遍:hello" } }
+
+        viewModel.retranslate()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "第2遍:hello" } }
+
+        let cards = viewModel.messages.filter { $0.transformSource != nil }
+        XCTAssertEqual(cards.count, 1, "重译也替换旧卡片，不再往下堆")
+        XCTAssertEqual(cards.first?.content, "第2遍:hello")
+    }
+
+    // MARK: - #28 历史点击先看详情
+
+    func testOpeningHistoryRecordShowsDetailWithoutRunningAnything() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, _ in
+            counter.increment()
+            return AsyncThrowingStream { $0.finish() }
+        }
+        let record = makeRecord()
+        store.add(record)
+
+        viewModel.openHistoryRecord(record)
+
+        XCTAssertEqual(viewModel.historyDetail?.id, record.id, "点历史条目先打开详情")
+        XCTAssertTrue(viewModel.messages.isEmpty, "看详情不该多出任何消息或卡片")
+        XCTAssertEqual(counter.value, 0, "看详情不触发任何模型调用")
+        XCTAssertEqual(store.records.count, 1, "记录还在历史里")
+        XCTAssertEqual(store.records.first?.outputText, "你好")
+
+        viewModel.closeHistoryRecord()
+        XCTAssertNil(viewModel.historyDetail, "返回之后回到列表")
+    }
+
+    func testRegenerateFromHistoryDetailRunsOnlyWhenAsked() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, text in
+            counter.increment()
+            return AsyncThrowingStream { continuation in
+                continuation.yield("重译:" + text)
+                continuation.finish()
+            }
+        }
+        let record = makeRecord()
+        store.add(record)
+
+        viewModel.openHistoryRecord(record)
+        XCTAssertEqual(counter.value, 0, "打开详情不跑模型")
+
+        viewModel.regenerateHistoryRecord(record)
+        XCTAssertNil(viewModel.historyDetail, "点了重新生成之后回到面板")
+
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "重译:hello" } }
+        XCTAssertEqual(counter.value, 1, "只有显式点「重新生成」才会调用模型")
+        XCTAssertEqual(viewModel.messages.filter { $0.transformSource == "hello" }.count, 1)
+    }
+
+    // MARK: - #29 方向切换有反馈
+
+    func testSelectingDirectionWithoutACardShowsANoticeAndPersists() {
+        viewModel.selectDirection(.ja)
+
+        XCTAssertEqual(viewModel.direction, .ja, "当前方向立刻生效")
+        XCTAssertEqual(viewModel.notice, "下次翻译将译成 日本語")
+        XCTAssertTrue(viewModel.messages.isEmpty, "没有卡片就只提示，不去调模型")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "translation_direction"), "ja", "方向会持久化")
+    }
+
+    func testSelectingDirectionWithACardRerunsWithNewDirectionAndKeepsOneCard() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, text in
+            counter.increment()
+            let n = counter.value
+            return AsyncThrowingStream { continuation in
+                continuation.yield("第\(n)次:" + text)
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content.hasPrefix("第1次:") } }
+
+        viewModel.selectDirection(.ko)
+
+        XCTAssertEqual(viewModel.direction, .ko)
+        XCTAssertEqual(viewModel.notice, "正在译成 한국어…")
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content.hasPrefix("第2次:") } }
+
+        let cards = viewModel.messages.filter { $0.transformSource != nil }
+        XCTAssertEqual(cards.count, 1, "切方向重译后仍然只有一张卡片")
+        XCTAssertEqual(cards.first?.content, "第2次:hello")
+        XCTAssertEqual(counter.value, 2)
+    }
+
+    func testDirectionDeterminesTheTargetLanguageAndNoticeText() {
+        XCTAssertEqual(ChatViewModel.directionNotice(.auto), "下次翻译会自动判断方向（中文译成英文，其余译成中文）")
+        XCTAssertEqual(ChatViewModel.directionNotice(.zh), "下次翻译将译成 中文")
+        XCTAssertEqual(ChatViewModel.directionNotice(.en), "下次翻译将译成 English")
+
+        viewModel.selectDirection(.ja)
+        XCTAssertEqual(viewModel.translationTarget(for: "hello").languageName, "Japanese")
+        XCTAssertEqual(viewModel.translationTarget(for: "hello").code, "JA")
+
+        viewModel.selectDirection(.auto)
+        XCTAssertEqual(viewModel.translationTarget(for: "hello").languageName, "Simplified Chinese")
+        XCTAssertEqual(viewModel.translationTarget(for: "你好").languageName, "English")
+    }
+
+    // MARK: - 手动停止不能留下更早那次失败的「重试」
+
+    func testManualStopClearsARetryLeftOverFromAnEarlierFailure() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, text in
+            counter.increment()
+            if text == "first" {
+                return AsyncThrowingStream { continuation in
+                    continuation.finish(throwing: URLError(.notConnectedToInternet))
+                }
+            }
+            // 第二段：吐一段之后一直挂着，模拟还在流式输出
+            return AsyncThrowingStream { continuation in
+                continuation.yield("半截")
+            }
+        }
+
+        viewModel.runTransform(text: "first", action: .translate)
+        try await waitUntil { self.viewModel.errorAction == .retry }
+
+        viewModel.runTransform(text: "second", action: .translate)
+        try await waitUntil { self.viewModel.messages.contains { $0.content == "半截" } }
+
+        viewModel.stop()
+
+        XCTAssertNil(viewModel.errorAction, "手动停止后不该留着待重试的错误条")
+        let attempts = counter.value
+        viewModel.retry()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(counter.value, attempts, "手动停止后不该还能重试到上一段原文")
+    }
+
+    func testSuccessfulChatClearsARetryLeftOverFromAnEarlierFailure() async throws {
+        let counter = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            counter.increment()
+            if counter.value == 1 {
+                return AsyncThrowingStream { continuation in
+                    continuation.finish(throwing: URLError(.notConnectedToInternet))
+                }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("好的")
+                continuation.finish()
+            }
+        }
+
+        viewModel.input = "问题一"
+        viewModel.send()
+        try await waitUntil { self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }
+
+        viewModel.input = "问题二"
+        viewModel.send()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "好的" } }
+
+        let attempts = counter.value
+        viewModel.retry()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(counter.value, attempts, "一次成功的问答之后，不该还能重试到更早的那次失败")
+    }
+
+    // MARK: - 辅助
+
+    private func makeRecord() -> ResultStore.Record {
+        ResultStore.Record(
+            id: UUID(),
+            kind: .translate,
+            sourceText: "hello",
+            outputText: "你好",
+            engineName: "测试引擎",
+            timestamp: Date(),
+            imageFile: nil
+        )
+    }
+
+    private func waitUntil(
+        _ condition: @escaping @MainActor () -> Bool,
+        timeout: TimeInterval = 3,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("等待条件超时", file: file, line: line)
+    }
+}

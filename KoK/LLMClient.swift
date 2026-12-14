@@ -214,9 +214,15 @@ class LLMClient {
                     continuation.finish()
                     return
                 } catch {
-                    // 已经吐出过内容就不能重来，否则会重复
-                    guard !didYield, !Task.isCancelled else {
-                        continuation.finish(throwing: didYield ? nil : error)
+                    if Task.isCancelled {
+                        continuation.finish()
+                        return
+                    }
+                    // 已经吐出过内容：不能换连接重来（会重复），但也不能当成功收尾——
+                    // 把错误抛给调用方，它才知道这段内容是中断的，
+                    // 而不是把它当成完整结果写进历史。
+                    if didYield {
+                        continuation.finish(throwing: error)
                         return
                     }
                 }
@@ -232,8 +238,13 @@ class LLMClient {
                     continuation.finish()
                     return
                 } catch {
-                    guard !didYield, !Task.isCancelled else {
-                        continuation.finish(throwing: didYield ? nil : error)
+                    if Task.isCancelled {
+                        continuation.finish()
+                        return
+                    }
+                    // 同上：重试这一遍已经出了内容又断掉，同样按中断抛出去
+                    if didYield {
+                        continuation.finish(throwing: error)
                         return
                     }
                 }

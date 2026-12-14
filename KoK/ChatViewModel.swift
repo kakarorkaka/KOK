@@ -421,8 +421,11 @@ final class ChatViewModel: ObservableObject {
                     return
                 }
                 
-                // 三种零输入动作的结果都进「结果历史」，方便回看与复用
-                if !Task.isCancelled {
+                // 三种零输入动作的结果都进「结果历史」，方便回看与复用。
+                // 只有完整完成的卡片才写：半截译文、中止的内容都不该冒充完整结果留在历史里。
+                if !Task.isCancelled,
+                   let settled = self.messages.first(where: { $0.id == cardId }),
+                   settled.transformState == nil {
                     self.addResult(
                         kind: Self.resultKind(for: action),
                         source: text,
@@ -437,7 +440,14 @@ final class ChatViewModel: ObservableObject {
                 self.isStreaming = false
                 self.runningTransformCardId = nil
                 if !Task.isCancelled {
-                    self.errorMessage = "\(action.title)失败：\(error.localizedDescription)"
+                    if received {
+                        // 已经出了一部分内容才断：保留半截并标「未完成」，
+                        // 明确告诉用户这不是完整译文。
+                        self.errorMessage = "\(action.title)中断：\(error.localizedDescription)。"
+                            + "已保留译出的部分，可以点「重试」重新来一次。"
+                    } else {
+                        self.errorMessage = "\(action.title)失败：\(error.localizedDescription)"
+                    }
                     self.markTransformFailed(cardId: cardId, message: "处理失败")
                     self.retryable = .transform(text: text, action: action)
                 }

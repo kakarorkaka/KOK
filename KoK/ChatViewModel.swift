@@ -253,23 +253,9 @@ final class ChatViewModel: ObservableObject {
     /// 面板上有没有可见的助手消息
     var hasVisibleAssistant: Bool { lastVisibleAssistant != nil }
     
-    /// 只有完整完成的卡片才能替换回原文：失败 / 中止 / 未完成的写回去会破坏用户内容。
-    var canReplace: Bool {
-        guard !isStreaming, let card = lastTransformCard else { return false }
-        return card.canReplaceSource
-    }
-    
     /// ⌘C 复制最近一条有内容的助手消息（翻译卡片或问答回答）
     private var lastCopyableMessage: ChatMessage? {
         messages.last(where: { $0.role == .assistant && !$0.hidden && $0.canCopyContent })
-    }
-    
-    var canCopyResult: Bool {
-        guard !isStreaming else { return false }
-        // 最新那张卡片失败时，不该退回去复制更早的答案——
-        // 用户此刻看到的明明是一次失败。
-        if lastVisibleAssistant?.transformState == .failed { return false }
-        return lastCopyableMessage != nil
     }
     
     var canRetranslate: Bool {

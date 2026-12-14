@@ -83,8 +83,8 @@ final class ConversationRestoreTests: XCTestCase {
         let restored = makeViewModel()
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
         XCTAssertEqual(card.transformState, .failed, "恢复出来的失败卡片必须还带着失败标记")
-        XCTAssertFalse(restored.canReplace, "恢复出来的失败卡片不能替换回原文")
-        XCTAssertFalse(restored.canCopyResult, "恢复出来的失败卡片不能被复制")
+        XCTAssertFalse(card.canReplaceSource, "恢复出来的失败卡片不能替换回原文")
+        XCTAssertFalse(card.canCopyContent, "恢复出来的失败卡片不能被复制")
 
         let before = pasteboard.changeCount
         restored.replaceSelection()
@@ -110,7 +110,7 @@ final class ConversationRestoreTests: XCTestCase {
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
         XCTAssertEqual(card.content, "半截")
         XCTAssertEqual(card.transformState, .aborted, "恢复出来的半截译文必须仍标「已中止」")
-        XCTAssertFalse(restored.canReplace)
+        XCTAssertFalse(card.canReplaceSource)
     }
 
     // MARK: - 旧版存档（没有状态字段）：保守降级
@@ -160,8 +160,7 @@ final class ConversationRestoreTests: XCTestCase {
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
         XCTAssertNil(card.transformState, "正常完成的卡片重启后必须仍然是完整状态")
         XCTAssertEqual(card.content, "你好，世界")
-        XCTAssertTrue(card.canReplaceSource)
-        XCTAssertTrue(restored.canReplace, "正常完成的译文卡重启后必须还能替换回原文")
+        XCTAssertTrue(card.canReplaceSource, "正常完成的译文卡重启后必须还能替换回原文")
     }
 
     // MARK: - 存档里必须真的带状态字段（不能靠启发式蒙对）

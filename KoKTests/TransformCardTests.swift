@@ -82,8 +82,8 @@ final class TransformCardTests: XCTestCase {
 
         let card = try XCTUnwrap(lastCard)
         XCTAssertEqual(card.transformState, .failed)
-        XCTAssertFalse(viewModel.canReplace, "失败卡片不能替换回原文")
-        XCTAssertFalse(viewModel.canCopyResult, "失败卡片不能被 ⌘C 复制")
+        XCTAssertFalse(card.canReplaceSource, "失败卡片不能替换回原文")
+        XCTAssertFalse(card.canCopyContent, "失败卡片不能被 ⌘C 复制")
 
         // ⌘↩ 与 ⌘C 都必须什么都不做：原文不变、剪贴板不变
         viewModel.replaceSelection()
@@ -113,7 +113,7 @@ final class TransformCardTests: XCTestCase {
         let card = try XCTUnwrap(lastCard)
         XCTAssertEqual(card.content, "你好，世界", "已经流出的内容必须留住")
         XCTAssertEqual(card.transformState, .aborted)
-        XCTAssertFalse(viewModel.canReplace, "半截译文不能写回原文")
+        XCTAssertFalse(card.canReplaceSource, "半截译文不能写回原文")
         XCTAssertTrue(card.canCopyContent, "内容本身仍然可以复制")
         XCTAssertTrue(viewModel.history.isEmpty, "半截译文不该进历史")
     }
@@ -134,7 +134,7 @@ final class TransformCardTests: XCTestCase {
         let card = try XCTUnwrap(lastCard)
         XCTAssertEqual(card.content, "你好", "已译出的部分要保留")
         XCTAssertEqual(card.transformState, .truncated)
-        XCTAssertFalse(viewModel.canReplace)
+        XCTAssertFalse(card.canReplaceSource)
         XCTAssertTrue(viewModel.history.isEmpty, "未完成的译文不能当成完整结果写进历史")
         XCTAssertNotNil(viewModel.errorMessage, "要让用户知道这次中断了")
     }
@@ -154,7 +154,7 @@ final class TransformCardTests: XCTestCase {
 
         let card = try XCTUnwrap(lastCard)
         XCTAssertNil(card.transformState, "正常完成的卡片没有收尾标记")
-        XCTAssertTrue(viewModel.canReplace)
+        XCTAssertTrue(card.canReplaceSource)
         XCTAssertEqual(viewModel.history.count, 1)
         XCTAssertEqual(viewModel.history.first?.outputText, "你好，世界")
     }

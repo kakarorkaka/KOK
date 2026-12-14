@@ -18,16 +18,47 @@ import Foundation
 final class ConversationStore {
     static let shared = ConversationStore()
     
+    /// 存档里的变换卡片收尾状态。
+    ///
+    /// 刻意把「完整」也写成显式的 `"complete"`，而不是用「字段缺失」表示：
+    /// 恢复侧必须能分清「这张卡是完整完成的」和「这是旧版存档、压根没有这个字段」。
+    /// 混在一起的话，正常完成的译文卡重启后会被当成旧存档保守降级，
+    /// 再也替换不回原文。
+    enum StoredTransformState: String, Codable {
+        case complete
+        case failed
+        case aborted
+        case truncated
+        
+        init(_ state: ChatMessage.TransformState?) {
+            switch state {
+            case .none: self = .complete
+            case .some(.failed): self = .failed
+            case .some(.aborted): self = .aborted
+            case .some(.truncated): self = .truncated
+            }
+        }
+        
+        /// 还原成运行时状态：完整 → nil（完整完成的卡片没有收尾标记）
+        var runtimeState: ChatMessage.TransformState? {
+            switch self {
+            case .complete: return nil
+            case .failed: return .failed
+            case .aborted: return .aborted
+            case .truncated: return .truncated
+            }
+        }
+    }
+    
     struct StoredMessage: Codable {
         var role: String
         var text: String
         var hidden: Bool
         var transformSource: String?
         var transformActionId: String?
-        /// 变换卡片的收尾状态（失败 / 中止 / 未完成）。
-        /// 不存的话，重启后一张「（处理失败）」会变回可以替换回原文的完整卡片。
-        /// 旧版存档没有这个字段，解码为 nil。
-        var transformState: ChatMessage.TransformState?
+        /// 变换卡片的收尾状态。完整完成也会显式写成 "complete"；
+        /// 只有旧版存档才会缺这个字段（解码为 nil）。
+        var transformState: StoredTransformState?
         /// 生成结果的图片文件名（images/ 下）
         var generatedImageFile: String?
     }

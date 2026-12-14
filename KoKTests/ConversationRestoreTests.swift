@@ -142,6 +142,53 @@ final class ConversationRestoreTests: XCTestCase {
         XCTAssertTrue(cards[1].canCopyContent)
     }
 
+    // MARK: - 正常完成的卡片：重启后仍可替换、仍显示完整
+
+    func testRestoredCompletedCardStaysReplaceable() async throws {
+        let first = makeViewModel()
+        first.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("你好，世界")
+                continuation.finish()
+            }
+        }
+        first.runTransform(text: "hello world", action: .translate)
+        try await waitUntil {
+            first.messages.contains { $0.transformSource != nil && $0.transformState == nil && !$0.content.isEmpty }
+        }
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+
+        let restored = makeViewModel()
+        let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
+        XCTAssertNil(card.transformState, "正常完成的卡片重启后必须仍然是完整状态")
+        XCTAssertEqual(card.content, "你好，世界")
+        XCTAssertTrue(card.canReplaceSource)
+        XCTAssertTrue(restored.canReplace, "正常完成的译文卡重启后必须还能替换回原文")
+    }
+
+    // MARK: - 存档里必须真的带状态字段（不能靠启发式蒙对）
+
+    func testArchiveAlwaysCarriesTransformState() async throws {
+        let first = makeViewModel()
+        first.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("你好，世界")
+                continuation.finish()
+            }
+        }
+        first.runTransform(text: "hello world", action: .translate)
+        try await waitUntil { first.messages.contains { $0.transformSource != nil && !$0.content.isEmpty } }
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+
+        let data = try Data(contentsOf: conversationDirectory.appendingPathComponent("conversation.json"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let card = try XCTUnwrap(json.last(where: { $0["transformSource"] != nil }))
+        XCTAssertEqual(
+            card["transformState"] as? String, "complete",
+            "完整完成的卡片也必须显式写出状态，不能靠「字段缺失」表示完整"
+        )
+    }
+
     // MARK: - 辅助
 
     private func waitUntil(

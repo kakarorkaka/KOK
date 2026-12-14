@@ -730,7 +730,9 @@ final class ChatViewModel: ObservableObject {
             hidden: message.hidden,
             transformSource: message.transformSource,
             transformActionId: message.transformActionId,
-            transformState: message.transformState,
+            // 完整完成也写成显式的 .complete：不能靠「字段缺失」表示完整，
+            // 否则恢复侧分不清它和旧版存档。
+            transformState: ConversationStore.StoredTransformState(message.transformState),
             generatedImageFile: imageFile
         )
     }
@@ -744,11 +746,13 @@ final class ChatViewModel: ObservableObject {
     }
     
     /// 恢复出来的变换卡片必须带着收尾状态。
-    /// 旧版存档没有这个字段，只能保守处理：认得出失败说明的按失败恢复（不可替换、不可复制），
-    /// 其余一律按「未完成」恢复（不可替换，只给复制和重译）——绝不把来路不明的卡片当完整结果。
+    ///
+    /// 存档里写了状态就照它还原（包括显式的 "complete" → 运行时 nil，仍然可以替换回原文）。
+    /// 只有确认是旧版存档（没有这个字段）才跑文本启发式：认得出失败说明的按失败恢复
+    /// （不可替换、不可复制），其余一律按「未完成」恢复（不可替换，只给复制和重译）。
     private static func restoredTransformState(for item: ConversationStore.StoredMessage) -> ChatMessage.TransformState? {
         guard item.transformSource != nil else { return nil }
-        if let state = item.transformState { return state }
+        if let stored = item.transformState { return stored.runtimeState }
         
         let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("（"), trimmed.hasSuffix("）"), trimmed.count > 2 else {

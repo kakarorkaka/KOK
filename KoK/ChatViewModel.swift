@@ -1510,11 +1510,14 @@ final class ChatViewModel: ObservableObject {
                     self.setError(ServiceError.emptyResponse(config.name).localizedDescription, action: .retry)
                     self.retryable = .chat
                     self.discardEmptyPlaceholder(placeholderId)
+                } else if !Task.isCancelled {
+                    // 只有真正收到内容、正常完成的收尾才清掉重试记录。
+                    // 空响应刚设的 .chat、看门狗取消时刚设的 .chat 都不能抹——
+                    // 否则错误条上还写着「重试」，点下去却无重试可做（空按钮）。
+                    self.retryable = nil
                 }
                 self.streamFinished = true
                 self.flushPendingIfReady()
-                // 正常收尾才清掉重试记录：被看门狗取消时它刚设了 .chat，不能抹
-                if !Task.isCancelled { self.retryable = nil }
                 self.runningChatMessageId = nil
                 // 收尾不会再改 messages，$messages 的防抖不会自己落盘；补一次
                 self.scheduleConversationSave()

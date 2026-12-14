@@ -301,6 +301,133 @@ final class ErrorActionTests: XCTestCase {
         XCTAssertNil(Permissions.voiceGrantTarget(microphone: .notDetermined, speech: .notDetermined))
     }
 
+    // MARK: - 错误条上的「重试」必须真的重试（空响应 / 异常 / 看门狗，问答与变换都过一遍）
+
+    func testChatEmptyResponseOffersRetryThatActuallyRetriesTheQuestion() async throws {
+        let attempts = CallCounter()
+        viewModel.chatStreamProvider = { _, _ in
+            attempts.fire()
+            if attempts.count == 1 {
+                // 第一次：空响应（一个字都没吐就结束）
+                return AsyncThrowingStream { continuation in continuation.finish() }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("完整回答")
+                continuation.finish()
+            }
+        }
+
+        viewModel.input = "问题"
+        viewModel.send()
+        try await waitUntil { self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }
+
+        viewModel.performErrorAction()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "完整回答" } }
+
+        XCTAssertEqual(attempts.count, 2, "空响应后点「重试」应再发一次请求")
+        XCTAssertNil(viewModel.errorAction, "重试成功后错误条消失")
+    }
+
+    func testTransformEmptyResponseOffersRetryThatActuallyRetriesTheTranslation() async throws {
+        let attempts = CallCounter()
+        viewModel.transformStreamProvider = { _, _, _ in
+            attempts.fire()
+            if attempts.count == 1 {
+                return AsyncThrowingStream { continuation in continuation.finish() }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("重试后的译文")
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }
+
+        viewModel.performErrorAction()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "重试后的译文" } }
+
+        XCTAssertEqual(attempts.count, 2, "空响应后点「重试」应重跑这次翻译")
+        XCTAssertEqual(viewModel.messages.filter { $0.transformSource != nil }.count, 1)
+    }
+
+    func testTransformNetworkFailureRetryActuallyRetriesTheTranslation() async throws {
+        let attempts = CallCounter()
+        viewModel.transformStreamProvider = { _, _, _ in
+            attempts.fire()
+            if attempts.count == 1 {
+                return AsyncThrowingStream { continuation in
+                    continuation.finish(throwing: URLError(.notConnectedToInternet))
+                }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("恢复后的译文")
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }
+
+        viewModel.performErrorAction()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "恢复后的译文" } }
+
+        XCTAssertEqual(attempts.count, 2)
+    }
+
+    func testChatNetworkFailureRetryActuallyRetriesTheQuestion() async throws {
+        let attempts = CallCounter()
+        viewModel.chatStreamProvider = { _, _ in
+            attempts.fire()
+            if attempts.count == 1 {
+                return AsyncThrowingStream { continuation in
+                    continuation.finish(throwing: URLError(.notConnectedToInternet))
+                }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("恢复回答")
+                continuation.finish()
+            }
+        }
+
+        viewModel.input = "问题"
+        viewModel.send()
+        try await waitUntil { self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }
+
+        viewModel.performErrorAction()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "恢复回答" } }
+
+        XCTAssertEqual(attempts.count, 2)
+    }
+
+    func testChatWatchdogTimeoutRetryRetriesTheQuestion() async throws {
+        viewModel.stallTimeout = 0.1
+        let attempts = CallCounter()
+        viewModel.chatStreamProvider = { _, _ in
+            attempts.fire()
+            if attempts.count == 1 {
+                return AsyncThrowingStream { continuation in continuation.yield("半截回答") }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("完整回答")
+                continuation.finish()
+            }
+        }
+
+        viewModel.input = "问题"
+        viewModel.send()
+        // 看门狗每 5 秒轮询一次
+        try await waitUntil({ self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }, timeout: 15)
+
+        viewModel.performErrorAction()
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "完整回答" } }
+
+        XCTAssertEqual(attempts.count, 2, "看门狗超时后点「重试」要重新发这次提问")
+        let answers = viewModel.messages.filter { $0.role == .assistant }
+        XCTAssertEqual(answers.count, 1, "不完整的旧回答被新回答替换")
+        XCTAssertEqual(answers.first?.incomplete, false)
+    }
+
     // MARK: - 辅助
 
     private func makeCard(_ text: String) -> ChatMessage {

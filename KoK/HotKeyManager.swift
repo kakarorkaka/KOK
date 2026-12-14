@@ -113,6 +113,9 @@ class HotKeyManager: ObservableObject {
     
     private var autoAbandonTask: Task<Void, Never>?
     
+    /// 这次录制结束时的回调（超时放弃 / 被别的录制器顶掉 / 正常收尾都会触发）
+    private var onRecordingEnd: (() -> Void)?
+    
     /// 是不是正在录制
     var isRecording: Bool { recordingAction != nil }
     
@@ -233,18 +236,21 @@ class HotKeyManager: ObservableObject {
     /// 开始录制：先结束掉别的录制器，暂停所有热键，并在超时后自动放弃。
     /// - Parameters:
     ///   - seconds: 多久没有输入就自动放弃
-    ///   - onAbandon: 超时放弃时回调（视图据此退出录制态）
+    ///   - onEnd: 这次录制结束时的回调（超时放弃、被别的录制器顶掉、正常收尾都会触发），
+    ///            视图据此退出录制态
     func beginRecording(
         _ action: HotKeyAction,
         autoAbandonAfter seconds: TimeInterval = recordingAutoAbandonSeconds,
-        onAbandon: (() -> Void)? = nil
+        onEnd: (() -> Void)? = nil
     ) {
-        // 同一时刻只允许一个录制器：否则两个监视器都装着，按一个组合会被注册两次
+        // 同一时刻只允许一个录制器：先把上一个结束掉，并通知它的视图退出录制态。
+        // 不这么做的话，两个监视器都装着，按一个组合会被注册两次。
         if let current = recordingAction, current != action {
             endRecording(current)
         }
         
         recordingAction = action
+        onRecordingEnd = onEnd
         pause()
         
         autoAbandonTask?.cancel()
@@ -252,7 +258,6 @@ class HotKeyManager: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             guard let self, self.endRecording(action) else { return }
-            onAbandon?()
         }
     }
     
@@ -267,7 +272,11 @@ class HotKeyManager: ObservableObject {
         autoAbandonTask?.cancel()
         autoAbandonTask = nil
         recordingAction = nil
+        
+        let callback = onRecordingEnd
+        onRecordingEnd = nil
         resume()
+        callback?()
         return true
     }
     

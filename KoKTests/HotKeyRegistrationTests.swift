@@ -34,6 +34,13 @@ final class HotKeyRegistrationTests: XCTestCase {
         }
     }
 
+    /// 回调里改的标记：闭包按值捕获局部变量，用引用类型才看得见改动。
+    /// 标 nonisolated：默认 MainActor 隔离的类在同步测试方法结束时释放，
+    /// 会撞上隔离析构的运行时问题（同 HotKeyManager）。
+    nonisolated final class Flag {
+        var value = false
+    }
+
     final class FakeSystem: HotKeySystem {
         private(set) var made: [FakeHotKey] = []
 
@@ -115,8 +122,13 @@ final class HotKeyRegistrationTests: XCTestCase {
         let system = FakeSystem()
         let manager = makeManager(system)
 
-        manager.beginRecording(.translate)
-        manager.beginRecording(.chat)
+        let oldEnded = Flag()
+        manager.beginRecording(.translate, autoAbandonAfter: 5) { oldEnded.value = true }
+        XCTAssertFalse(oldEnded.value)
+
+        manager.beginRecording(.chat, autoAbandonAfter: 5)
+
+        XCTAssertTrue(oldEnded.value, "进入新的录制必须先结束掉上一个，并通知它退出录制态")
         XCTAssertEqual(manager.recordingAction, .chat)
         XCTAssertTrue(system.made.allSatisfy { $0.isPaused })
 

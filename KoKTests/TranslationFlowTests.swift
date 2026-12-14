@@ -13,6 +13,7 @@
 
 import XCTest
 import AppKit
+import Combine
 
 @MainActor
 final class TranslationFlowTests: XCTestCase {
@@ -112,6 +113,53 @@ final class TranslationFlowTests: XCTestCase {
         let cards = viewModel.messages.filter { $0.transformSource != nil }
         XCTAssertEqual(cards.count, 1, "重译也替换旧卡片，不再往下堆")
         XCTAssertEqual(cards.first?.content, "第2遍:hello")
+    }
+
+    func testStartingNewTranslationWhilePreviousIsStreamingSettlesOldCardFirst() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, text in
+            counter.increment()
+            if text == "first" {
+                // 吐一段之后一直挂着，模拟还在流式输出
+                return AsyncThrowingStream { continuation in
+                    continuation.yield("半截")
+                }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("新的译文")
+                continuation.finish()
+            }
+        }
+
+        // 记录 messages 的每一次变化：旧卡片必须先被标成「已中止」，然后再被收起
+        var sawSettledAbortedCard = false
+        var sawOldCardRemovedAfterSettle = false
+        let cancellable = viewModel.$messages.sink { list in
+            if list.contains(where: { $0.transformSource == "first" && $0.content == "半截" && $0.transformState == .aborted }) {
+                sawSettledAbortedCard = true
+            }
+            if sawSettledAbortedCard && !list.contains(where: { $0.transformSource == "first" }) {
+                sawOldCardRemovedAfterSettle = true
+            }
+        }
+        defer { cancellable.cancel() }
+
+        viewModel.runTransform(text: "first", action: .translate)
+        try await waitUntil { self.viewModel.messages.contains { $0.content == "半截" } }
+
+        viewModel.runTransform(text: "second", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "新的译文" } }
+
+        XCTAssertTrue(sawSettledAbortedCard, "开始新翻译前，旧的流式卡片必须先按「已中止」收尾")
+        XCTAssertTrue(sawOldCardRemovedAfterSettle, "收尾之后旧卡片才从面板收起")
+
+        let cards = viewModel.messages.filter { $0.transformSource != nil }
+        XCTAssertEqual(cards.count, 1, "面板只留新卡片")
+        XCTAssertEqual(cards.first?.transformSource, "second")
+        XCTAssertFalse(viewModel.messages.contains { $0.content == "半截" }, "旧半截不再留在面板")
+        XCTAssertEqual(viewModel.history.count, 1, "半截内容不进结果历史")
+        XCTAssertEqual(viewModel.history.first?.outputText, "新的译文")
+        XCTAssertEqual(counter.value, 2)
     }
 
     // MARK: - #28 历史点击先看详情

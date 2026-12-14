@@ -457,9 +457,11 @@ final class ChatViewModel: ObservableObject {
         
         // 翻译面板只留当前这一张卡片：已完成的译文已经进了结果历史，
         // 失败 / 中止的也不该留在面板里越堆越多（连续划词翻译时旧卡片会一摞摞堆起来）。
-        transformTask?.cancel()
-        transformTask = nil
-        runningTransformCardId = nil
+        //
+        // 先收尾、再收起：上一张还在流式输出时，先取消旧流并把它按「已中止」收尾，
+        // 再收起。这样半截内容不会被当成完整结果（不进结果历史），
+        // 旧任务的收尾也不会写到已经移除的卡片上。
+        settleRunningTransformCard()
         discardTransformCards()
         // 上一轮失败留下的「重试」不再适用：这次是新的一段原文
         retryable = nil

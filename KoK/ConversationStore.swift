@@ -24,6 +24,10 @@ final class ConversationStore {
         var hidden: Bool
         var transformSource: String?
         var transformActionId: String?
+        /// 变换卡片的收尾状态（失败 / 中止 / 未完成）。
+        /// 不存的话，重启后一张「（处理失败）」会变回可以替换回原文的完整卡片。
+        /// 旧版存档没有这个字段，解码为 nil。
+        var transformState: ChatMessage.TransformState?
         /// 生成结果的图片文件名（images/ 下）
         var generatedImageFile: String?
     }

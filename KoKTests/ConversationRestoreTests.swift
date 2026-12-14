@@ -1,0 +1,160 @@
+//
+//  ConversationRestoreTests.swift
+//  KoKTests
+//
+//  「退出后保留当前对话」打开时，重启后恢复出来的变换卡片必须还带着收尾状态。
+//  否则一张「（处理失败）」会变回可以替换回原文的完整卡片——正是这一轮要堵的行为。
+//
+//  测试全部指向临时目录，不碰用户真实保存的对话；剪贴板用独立命名的那一个。
+//
+
+import XCTest
+import AppKit
+
+@MainActor
+final class ConversationRestoreTests: XCTestCase {
+
+    private var tempDirectory: URL!
+    private var conversationDirectory: URL!
+    private var resultStore: ResultStore!
+    private var pasteboard: NSPasteboard!
+    private var previousKeepConversation = false
+
+    override func setUp() async throws {
+        try await super.setUp()
+
+        tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kok-conversation-\(UUID().uuidString)", isDirectory: true)
+        conversationDirectory = tempDirectory.appendingPathComponent("conversation", isDirectory: true)
+        resultStore = ResultStore(directory: tempDirectory.appendingPathComponent("results", isDirectory: true))
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("KoKTests-restore-\(UUID().uuidString)"))
+
+        // 打开「退出后保留当前对话」。测试进程用的是自己的偏好设置域，不会动 App 的配置。
+        previousKeepConversation = UserDefaults.standard.bool(forKey: "keep_conversation")
+        UserDefaults.standard.set(true, forKey: "keep_conversation")
+
+        let model = ProviderModel(id: UUID(), name: "测试模型", modelName: "test-model", isEnabled: true)
+        let provider = Provider(
+            id: UUID(),
+            name: "测试服务商",
+            type: .openAICompatible,
+            apiURL: "https://example.invalid/v1/chat/completions",
+            apiKey: "test-key",
+            isEnabled: true,
+            models: [model]
+        )
+        EngineManager.shared.providers = [provider]
+        EngineManager.shared.selectedEngineId = model.id
+        EngineManager.shared.chatEngineId = model.id
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.set(previousKeepConversation, forKey: "keep_conversation")
+        EngineManager.shared.providers = []
+        EngineManager.shared.selectedEngineId = nil
+        EngineManager.shared.chatEngineId = nil
+        try? FileManager.default.removeItem(at: tempDirectory)
+        try await super.tearDown()
+    }
+
+    /// 每次都新建一个视图模型，等价于「重启 App」
+    private func makeViewModel() -> ChatViewModel {
+        let viewModel = ChatViewModel(
+            resultStore: resultStore,
+            conversationStore: ConversationStore(directory: conversationDirectory)
+        )
+        viewModel.pasteboard = pasteboard
+        return viewModel
+    }
+
+    // MARK: - 失败卡片：重启后仍不可替换、不可复制、不碰剪贴板
+
+    func testRestoredFailedCardStaysUnreplaceableAndUncopyable() async throws {
+        let first = makeViewModel()
+        first.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.finish(throwing: URLError(.notConnectedToInternet))
+            }
+        }
+        first.runTransform(text: "hello", action: .translate)
+        try await waitUntil { first.messages.contains { $0.transformState == .failed } }
+        try await Task.sleep(nanoseconds: 1_200_000_000)   // 等防抖落盘
+
+        let restored = makeViewModel()
+        let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
+        XCTAssertEqual(card.transformState, .failed, "恢复出来的失败卡片必须还带着失败标记")
+        XCTAssertFalse(restored.canReplace, "恢复出来的失败卡片不能替换回原文")
+        XCTAssertFalse(restored.canCopyResult, "恢复出来的失败卡片不能被复制")
+
+        let before = pasteboard.changeCount
+        restored.replaceSelection()
+        restored.copyLastResult()
+        XCTAssertEqual(pasteboard.changeCount, before, "恢复出来的失败卡片不能碰剪贴板")
+    }
+
+    // MARK: - 中止卡片：重启后仍标「已中止」，半截内容不会冒充完整译文
+
+    func testRestoredAbortedCardKeepsItsMarker() async throws {
+        let first = makeViewModel()
+        first.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("半截")
+            }
+        }
+        first.runTransform(text: "hello world", action: .translate)
+        try await waitUntil { first.messages.contains { $0.content == "半截" } }
+        first.stop()
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+
+        let restored = makeViewModel()
+        let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
+        XCTAssertEqual(card.content, "半截")
+        XCTAssertEqual(card.transformState, .aborted, "恢复出来的半截译文必须仍标「已中止」")
+        XCTAssertFalse(restored.canReplace)
+    }
+
+    // MARK: - 旧版存档（没有状态字段）：保守降级
+
+    func testLegacyStoredCardsAreRestoredConservatively() async throws {
+        // 手写一份没有 transformState 字段的旧版存档
+        let legacyJSON = """
+        [
+          {"role":"assistant","text":"（处理失败）","hidden":false,"transformSource":"hello","transformActionId":"translate"},
+          {"role":"assistant","text":"半截译文","hidden":false,"transformSource":"hello world","transformActionId":"translate"}
+        ]
+        """
+        try FileManager.default.createDirectory(at: conversationDirectory, withIntermediateDirectories: true)
+        try Data(legacyJSON.utf8)
+            .write(to: conversationDirectory.appendingPathComponent("conversation.json"))
+
+        let restored = makeViewModel()
+        let cards = restored.messages.filter { $0.transformSource != nil }
+        XCTAssertEqual(cards.count, 2)
+
+        // 认得出失败说明 → 按失败恢复：不可替换、不可复制
+        XCTAssertEqual(cards[0].transformState, .failed)
+        XCTAssertFalse(cards[0].canReplaceSource)
+        XCTAssertFalse(cards[0].canCopyContent)
+
+        // 其余旧卡片 → 保守按「未完成」恢复：不可替换，但内容本身可以复制
+        XCTAssertEqual(cards[1].transformState, .truncated)
+        XCTAssertFalse(cards[1].canReplaceSource)
+        XCTAssertTrue(cards[1].canCopyContent)
+    }
+
+    // MARK: - 辅助
+
+    private func waitUntil(
+        _ condition: @escaping @MainActor () -> Bool,
+        timeout: TimeInterval = 3,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("等待条件超时", file: file, line: line)
+    }
+}

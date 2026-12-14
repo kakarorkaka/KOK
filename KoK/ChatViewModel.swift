@@ -390,7 +390,7 @@ final class ChatViewModel: ObservableObject {
                     // 连接很可能已经死了：清空连接池，免得后续每个请求都复用它继续挂
                     LLMClient.resetConnections()
                     self.errorMessage = "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。"
-                    self.markTransformFailed(cardId: cardId, message: "超时中止")
+                    self.markTransformFailed(cardId: cardId, message: Self.FailureNote.timeout)
                     self.transformTask?.cancel()
                     return
                 }
@@ -430,7 +430,7 @@ final class ChatViewModel: ObservableObject {
                 if !received, !Task.isCancelled {
                     let message = ServiceError.emptyResponse(config.name).localizedDescription
                     self.errorMessage = message
-                    self.markTransformFailed(cardId: cardId, message: "没有返回内容")
+                    self.markTransformFailed(cardId: cardId, message: Self.FailureNote.empty)
                     self.retryable = .transform(text: text, action: action)
                     self.runningTransformCardId = nil
                     return
@@ -463,7 +463,7 @@ final class ChatViewModel: ObservableObject {
                     } else {
                         self.errorMessage = "\(action.title)失败：\(error.localizedDescription)"
                     }
-                    self.markTransformFailed(cardId: cardId, message: "处理失败")
+                    self.markTransformFailed(cardId: cardId, message: Self.FailureNote.generic)
                     self.retryable = .transform(text: text, action: action)
                 }
             }
@@ -730,8 +730,32 @@ final class ChatViewModel: ObservableObject {
             hidden: message.hidden,
             transformSource: message.transformSource,
             transformActionId: message.transformActionId,
+            transformState: message.transformState,
             generatedImageFile: imageFile
         )
+    }
+    
+    /// 失败卡片上写的那句说明。旧版存档没有状态字段，恢复时靠它把失败卡片认出来。
+    private enum FailureNote {
+        static let generic = "处理失败"
+        static let timeout = "超时中止"
+        static let empty = "没有返回内容"
+        static let all: Set<String> = [generic, timeout, empty]
+    }
+    
+    /// 恢复出来的变换卡片必须带着收尾状态。
+    /// 旧版存档没有这个字段，只能保守处理：认得出失败说明的按失败恢复（不可替换、不可复制），
+    /// 其余一律按「未完成」恢复（不可替换，只给复制和重译）——绝不把来路不明的卡片当完整结果。
+    private static func restoredTransformState(for item: ConversationStore.StoredMessage) -> ChatMessage.TransformState? {
+        guard item.transformSource != nil else { return nil }
+        if let state = item.transformState { return state }
+        
+        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("（"), trimmed.hasSuffix("）"), trimmed.count > 2 else {
+            return .truncated
+        }
+        let note = String(trimmed.dropFirst().dropLast())
+        return FailureNote.all.contains(note) ? .failed : .truncated
     }
     
     private func restoreConversationIfEnabled() {
@@ -755,7 +779,8 @@ final class ChatViewModel: ObservableObject {
                 parts: parts,
                 hidden: item.hidden,
                 transformSource: item.transformSource,
-                transformActionId: item.transformActionId
+                transformActionId: item.transformActionId,
+                transformState: Self.restoredTransformState(for: item)
             )
         }
         Diagnostics.log("conversation: 已恢复 \(messages.count) 条消息")

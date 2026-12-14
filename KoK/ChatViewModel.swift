@@ -1317,8 +1317,11 @@ final class ChatViewModel: ObservableObject {
         case .imagePrompt(let text, let reference):
             isImageMode = true
             generateImage(prompt: text, reference: reference)
-        case .chat, nil:
+        case .chat:
             regenerate()
+        case nil:
+            // 没有可重试的操作就什么都不做：别退化成 regenerate() 拿别的消息去发请求
+            break
         }
     }
     
@@ -1332,6 +1335,9 @@ final class ChatViewModel: ObservableObject {
             markChatIncomplete(id)
             runningChatMessageId = nil
         }
+        // 手动停止是「这次到此为止」：上一轮失败留下的重试记录不能留着，
+        // 否则之后若走到 retry()，会重跑一段更早的原文
+        retryable = nil
         streamTask?.cancel()
         streamTask = nil
         imageGenTask?.cancel()
@@ -1386,6 +1392,8 @@ final class ChatViewModel: ObservableObject {
         lastStreamActivity = Date()
         let streamId = UUID()
         activeStreamId = streamId
+        // 新的提问开始，上一轮失败留下的重试记录不再适用
+        retryable = nil
 
         // 参考图取上下文里最近的一张（刚发出的用户消息里若有图，就是它）
         let reference = latestReferenceImage()
@@ -1505,6 +1513,8 @@ final class ChatViewModel: ObservableObject {
                 }
                 self.streamFinished = true
                 self.flushPendingIfReady()
+                // 正常收尾才清掉重试记录：被看门狗取消时它刚设了 .chat，不能抹
+                if !Task.isCancelled { self.retryable = nil }
                 self.runningChatMessageId = nil
                 // 收尾不会再改 messages，$messages 的防抖不会自己落盘；补一次
                 self.scheduleConversationSave()

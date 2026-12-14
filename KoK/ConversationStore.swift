@@ -102,13 +102,46 @@ final class ConversationStore {
     }
     
     func load() -> [StoredMessage] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        guard let data = try? Data(contentsOf: fileURL),
+              let items = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return [] }
+        
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([StoredMessage].self, from: data)) ?? []
+        
+        // 逐条解码：一条坏的只丢它自己，不能让整份对话凭空消失
+        // （整段解码的话，将来新增字段后回退旧版本、或者存档被改坏一条，
+        //   启动后对话就清空了，用户再发一条还会被覆盖）
+        return items.compactMap { item in
+            guard let itemData = try? JSONSerialization.data(withJSONObject: item) else { return nil }
+            return try? decoder.decode(StoredMessage.self, from: itemData)
+        }
     }
     
     func delete() {
         try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
+// MARK: - 宽容解码
+
+extension ConversationStore.StoredMessage {
+    /// 状态字段出现未知值（将来新增状态后回退旧版本、存档被改坏）时降级成 nil，
+    /// 恢复侧按旧存档保守处理；不能让整份对话因此解码失败。
+    ///
+    /// 写在 extension 里是为了保留编译器合成的逐成员初始化器。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        role = try container.decode(String.self, forKey: .role)
+        text = try container.decode(String.self, forKey: .text)
+        hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        transformSource = try container.decodeIfPresent(String.self, forKey: .transformSource)
+        transformActionId = try container.decodeIfPresent(String.self, forKey: .transformActionId)
+        // 未知值 / 类型不对都降级成 nil，而不是抛错
+        transformState = try? container.decodeIfPresent(
+            ConversationStore.StoredTransformState.self,
+            forKey: .transformState
+        )
+        generatedImageFile = try container.decodeIfPresent(String.self, forKey: .generatedImageFile)
     }
 }

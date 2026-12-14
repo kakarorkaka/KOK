@@ -123,9 +123,7 @@ final class ConversationRestoreTests: XCTestCase {
           {"role":"assistant","text":"半截译文","hidden":false,"transformSource":"hello world","transformActionId":"translate"}
         ]
         """
-        try FileManager.default.createDirectory(at: conversationDirectory, withIntermediateDirectories: true)
-        try Data(legacyJSON.utf8)
-            .write(to: conversationDirectory.appendingPathComponent("conversation.json"))
+        try writeArchive(legacyJSON)
 
         let restored = makeViewModel()
         let cards = restored.messages.filter { $0.transformSource != nil }
@@ -218,7 +216,47 @@ final class ConversationRestoreTests: XCTestCase {
         XCTAssertEqual(pasteboard.changeCount, before, "不能碰剪贴板")
     }
 
+    // MARK: - 未知状态值不能让整份对话消失（将来新增状态后回退旧版本 / 存档被改坏）
+
+    func testUnknownStateValueDoesNotWipeTheConversation() async throws {
+        try writeArchive("""
+        [
+          {"role":"assistant","text":"你好，世界","hidden":false,"transformSource":"hello","transformActionId":"translate","transformState":"paused"},
+          {"role":"user","text":"下一句","hidden":false}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        XCTAssertEqual(restored.messages.count, 2, "未知状态值不能让整份对话消失")
+
+        let card = try XCTUnwrap(restored.messages.first { $0.transformSource != nil })
+        XCTAssertEqual(card.transformState, .truncated, "未知状态值按旧存档保守降级")
+        XCTAssertFalse(card.canReplaceSource)
+    }
+
+    // MARK: - 一条坏掉的消息只丢它自己
+
+    func testOneMalformedMessageDoesNotWipeTheConversation() async throws {
+        try writeArchive("""
+        [
+          {"role":"assistant","text":"（处理失败）","hidden":false,"transformSource":"hello","transformActionId":"translate","transformState":"failed"},
+          {"role":42,"text":"坏掉的一条"}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        XCTAssertEqual(restored.messages.count, 1, "坏掉的那条只丢它自己")
+
+        let card = try XCTUnwrap(restored.messages.first { $0.transformSource != nil })
+        XCTAssertEqual(card.transformState, .failed)
+    }
+
     // MARK: - 辅助
+
+    private func writeArchive(_ json: String) throws {
+        try FileManager.default.createDirectory(at: conversationDirectory, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: conversationDirectory.appendingPathComponent("conversation.json"))
+    }
 
     /// 轮询等存档落盘：等的是「文件里已经出现变换卡片」，不是固定睡一觉。
     /// 固定睡 1.2 秒只剩 400ms 余量，CI 高负载下会 flaky。

@@ -86,7 +86,17 @@ struct ChatView: View {
             }
         }
         .overlay(alignment: .top) {
-            if viewModel.copyFeedback {
+            if let notice = viewModel.notice {
+                Text(notice)
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                    .padding(.top, 54)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .allowsHitTesting(false)
+            } else if viewModel.copyFeedback {
                 Text("已复制")
                     .font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 10)
@@ -99,6 +109,7 @@ struct ChatView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: viewModel.copyFeedback)
+        .animation(.easeOut(duration: 0.15), value: viewModel.notice)
     }
 
     // MARK: - 语音 HUD
@@ -704,7 +715,7 @@ struct MessageRow: View {
                 }
             }
             
-            if message.content.isEmpty {
+            if message.content.isEmpty && message.transformState == nil {
                 HStack(spacing: 6) {
                     ProgressView().scaleEffect(0.5)
                     Text("正在处理…").font(.caption).foregroundColor(.secondary)
@@ -716,18 +727,36 @@ struct MessageRow: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 
+                if let state = message.transformState {
+                    // 收尾状态必须写出来：否则用户会以为这就是完整译文，
+                    // 顺手按 ⌘↩ 把它写回原文。
+                    HStack(spacing: 4) {
+                        Image(systemName: state == .failed ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
+                        Text(state.title)
+                    }
+                    .font(.system(size: 11))
+                    .foregroundColor(state == .failed ? .red : .orange)
+                }
+                
                 if !isStreaming {
                     // 「替换」是翻译的主动作，放第一位；复制和重译次之。
                     HStack(spacing: 12) {
-                        Button { onReplace() } label: {
-                            Label("替换", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 11, weight: .medium))
+                        // 只有完整完成的卡片才给「替换」：
+                        // 失败 / 中止 / 未完成的写回去会破坏用户的原文。
+                        if message.canReplaceSource {
+                            Button { onReplace() } label: {
+                                Label("替换", systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(IconButtonStyle())
+                            .foregroundColor(.accentColor)
+                            .help("替换回原处（⌘↩）；可在来源 App 按 ⌘Z 撤销")
                         }
-                        .buttonStyle(IconButtonStyle())
-                        .foregroundColor(.accentColor)
-                        .help("替换回原处（⌘↩）；可在来源 App 按 ⌘Z 撤销")
                         
-                        copyButton(message.content)
+                        // 失败卡片上只有一句错误说明，复制它没有意义
+                        if message.canCopyContent {
+                            copyButton(message.content)
+                        }
                         
                         Button { onRetranslate() } label: {
                             Label("重译", systemImage: "arrow.clockwise")

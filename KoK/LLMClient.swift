@@ -29,6 +29,27 @@ struct ChatMessage: Identifiable, Equatable {
         case assistant
     }
     
+    /// 变换卡片的收尾状态。nil = 正常完成（或根本不是变换卡片）。
+    ///
+    /// 区分这几种状态不是为了好看：失败卡片上只有一句错误说明，
+    /// 中止 / 未完成的卡片上只有半截译文——把它们「替换回原文」会破坏用户的内容。
+    enum TransformState: String, Codable {
+        /// 一个字都没拿到，卡片上只有一句失败说明
+        case failed
+        /// 用户手动停止：保留已经流出的半截
+        case aborted
+        /// 流式中途断开：内容不完整
+        case truncated
+        
+        var title: String {
+            switch self {
+            case .failed: return "处理失败 · 不能替换或复制"
+            case .aborted: return "已中止 · 内容不完整"
+            case .truncated: return "未完成 · 内容不完整"
+            }
+        }
+    }
+    
     let id: UUID
     var role: Role
     var parts: [MessagePart]
@@ -39,9 +60,24 @@ struct ChatMessage: Identifiable, Equatable {
     var transformSource: String?
     /// 变换用的动作（ChatAction 的 rawValue），决定卡片上显示什么操作
     var transformActionId: String?
+    /// 卡片是怎么收尾的；nil 表示完整完成
+    var transformState: TransformState?
     
     var transformAction: ChatAction? {
         transformActionId.flatMap { ChatAction(rawValue: $0) }
+    }
+    
+    /// 能不能把结果替换回原文：只有完整完成的卡片才可以。
+    var canReplaceSource: Bool {
+        transformSource != nil
+            && transformState == nil
+            && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    
+    /// 能不能复制：失败卡片上只有一句错误说明，复制它没有意义。
+    var canCopyContent: Bool {
+        transformState != .failed
+            && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     
     /// 纯文字部分拼起来（UI 展示、历史记录、提示词都读它）
@@ -74,7 +110,8 @@ struct ChatMessage: Identifiable, Equatable {
         parts: [MessagePart],
         hidden: Bool = false,
         transformSource: String? = nil,
-        transformActionId: String? = nil
+        transformActionId: String? = nil,
+        transformState: TransformState? = nil
     ) {
         self.id = id
         self.role = role
@@ -82,6 +119,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.hidden = hidden
         self.transformSource = transformSource
         self.transformActionId = transformActionId
+        self.transformState = transformState
     }
     
     /// 纯文本便捷构造（翻译、连通性测试、系统提示词都走这里）

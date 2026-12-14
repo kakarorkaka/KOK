@@ -74,6 +74,10 @@ final class ChatViewModel: ObservableObject {
     @Published var isStreaming: Bool = false
     @Published var errorMessage: String?
     @Published var copyFeedback: Bool = false
+    /// 中性提示（自己会消失）：不是错误，只是告诉用户「这次没什么可做的」。
+    /// 用在「按了快捷键但这次没有可用结果」上，避免按了之后屏幕上什么都没发生。
+    @Published var notice: String?
+    private var noticeTask: Task<Void, Never>?
     
     /// 每次面板弹出时自增，视图据此把焦点交给输入框
     @Published var focusRequest: Int = 0
@@ -225,21 +229,34 @@ final class ChatViewModel: ObservableObject {
         messages.last(where: { $0.transformSource != nil })
     }
     
+    /// 面板上有没有变换卡片（不管它这次成没成功）
+    var hasTransformCard: Bool { lastTransformCard != nil }
+    
+    /// 面板上最后一条可见的助手消息（卡片或回答）
+    private var lastVisibleAssistant: ChatMessage? {
+        messages.last { $0.role == .assistant && !$0.hidden }
+    }
+    
+    /// 面板上有没有可见的助手消息
+    var hasVisibleAssistant: Bool { lastVisibleAssistant != nil }
+    
+    /// 只有完整完成的卡片才能替换回原文：失败 / 中止 / 未完成的写回去会破坏用户内容。
     var canReplace: Bool {
-        !isStreaming && !(lastTransformCard?.content.isEmpty ?? true)
+        guard !isStreaming, let card = lastTransformCard else { return false }
+        return card.canReplaceSource
     }
     
     /// ⌘C 复制最近一条有内容的助手消息（翻译卡片或问答回答）
     private var lastCopyableMessage: ChatMessage? {
-        messages.last(where: {
-            $0.role == .assistant
-                && !$0.hidden
-                && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        })
+        messages.last(where: { $0.role == .assistant && !$0.hidden && $0.canCopyContent })
     }
     
     var canCopyResult: Bool {
-        !isStreaming && lastCopyableMessage != nil
+        guard !isStreaming else { return false }
+        // 最新那张卡片失败时，不该退回去复制更早的答案——
+        // 用户此刻看到的明明是一次失败。
+        if lastVisibleAssistant?.transformState == .failed { return false }
+        return lastCopyableMessage != nil
     }
     
     var canRetranslate: Bool {
@@ -248,8 +265,24 @@ final class ChatViewModel: ObservableObject {
     
     /// ⌘C：复制最近一条回答/译文
     func copyLastResult() {
+        guard !isStreaming else { return }
+        if lastVisibleAssistant?.transformState == .failed {
+            showNotice("这次没有可复制的译文")
+            return
+        }
         guard let message = lastCopyableMessage else { return }
         copy(message.content)
+    }
+    
+    /// 显示一条会自己消失的提示（不是错误，只是告诉用户这次没什么可做的）。
+    func showNotice(_ text: String, seconds: TimeInterval = 2.4) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
     }
     
     /// ⌘R：用同一段原文重新翻译。传 cardId 时只重跑那一张卡片。
@@ -412,11 +445,16 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 变换卡片还没写出内容就失败时，把「正在处理…」换成一句明确的话，避免永远转圈
+    /// 变换卡片还没写出内容就失败时，把「正在处理…」换成一句明确的话，避免永远转圈；
+    /// 同时打上收尾标记——失败卡片不能替换回原文，也不能被 ⌘C 复制。
     private func markTransformFailed(cardId: UUID, message: String) {
         guard let index = messages.firstIndex(where: { $0.id == cardId }) else { return }
         if messages[index].content.isEmpty {
             messages[index].parts = [.text("（\(message)）")]
+            messages[index].transformState = .failed
+        } else {
+            // 已经流出过内容：不是「什么都没拿到」，而是「没拿到完整结果」
+            messages[index].transformState = .truncated
         }
     }
     
@@ -494,6 +532,13 @@ final class ChatViewModel: ObservableObject {
               card.transformSource != nil,
               !isStreaming
         else { return }
+        
+        // 失败 / 中止 / 未完成的卡片不能写回原文：写进去的是错误文案或半截译文。
+        // 剪贴板也不碰，保持用户原来的内容。
+        guard card.transformState == nil else {
+            showNotice("这次\(card.transformAction?.title ?? "处理")没有完成，不能替换回原文")
+            return
+        }
         
         let result = card.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { return }

@@ -131,12 +131,14 @@ final class ChatPanelController: PanelController {
         
         switch event.keyCode {
         case 36, 76: // Return / Enter
-            guard viewModel.canReplace else { return false }
+            // 面板上有卡片就吃掉这个键：能替换就替换；不能替换（失败 / 中止 / 未完成）
+            // 时给一句提示，而不是让这次按键悄悄消失。
+            guard viewModel.hasTransformCard else { return false }
             viewModel.replaceSelection()
             return true
         case 8: // C
             guard !hasTextSelection else { return false }
-            guard viewModel.canCopyResult else { return false }
+            guard viewModel.hasVisibleAssistant else { return false }
             viewModel.copyLastResult()
             return true
         case 15: // R

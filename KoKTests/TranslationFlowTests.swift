@@ -245,6 +245,31 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertEqual(counter.value, 2)
     }
 
+    func testSelectingDirectionWithNoEngineDoesNotClaimItIsRetranslating() async throws {
+        let counter = Counter()
+        viewModel.transformStreamProvider = { _, _, text in
+            counter.increment()
+            return AsyncThrowingStream { continuation in
+                continuation.yield("译:" + text)
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "译:hello" } }
+
+        // 引擎没了（例如被删掉 / 停用）
+        EngineManager.shared.providers = []
+        EngineManager.shared.selectedEngineId = nil
+
+        viewModel.selectDirection(.ja)
+
+        XCTAssertEqual(viewModel.direction, .ja, "方向已经切换")
+        XCTAssertEqual(viewModel.notice, "已切换为 日本語，但没有可用的翻译引擎", "没有引擎时不能说「正在译成 …」")
+        XCTAssertEqual(viewModel.errorAction, .openEngineSettings, "给出「去设置」的动作")
+        XCTAssertEqual(counter.value, 1, "没有引擎时不会再发翻译请求")
+    }
+
     func testDirectionDeterminesTheTargetLanguageAndNoticeText() {
         XCTAssertEqual(ChatViewModel.directionNotice(.auto), "下次翻译会自动判断方向（中文译成英文，其余译成中文）")
         XCTAssertEqual(ChatViewModel.directionNotice(.zh), "下次翻译将译成 中文")

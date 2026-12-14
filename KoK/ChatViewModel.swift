@@ -442,8 +442,10 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 零输入动作：把文本交给动作对应的引擎，结果做成一张「变换卡片」
-    func runTransform(text: String, action: ChatAction) {
+    /// 零输入动作：把文本交给动作对应的引擎，结果做成一张「变换卡片」。
+    /// 返回是否真的开始了这次变换（没有可用引擎时返回 false，只设错误条）。
+    @discardableResult
+    func runTransform(text: String, action: ChatAction) -> Bool {
         let config = action.usesTranslationPath ? engineManager.selectedEngine : engineManager.selectedChatEngine
         guard let config else {
             setError(
@@ -452,7 +454,7 @@ final class ChatViewModel: ObservableObject {
                     : "没有可用于「\(action.title)」的对话引擎，请先在设置中添加并启用一个",
                 action: .openEngineSettings
             )
-            return
+            return false
         }
         
         // 翻译面板只留当前这一张卡片：已完成的译文已经进了结果历史，
@@ -604,6 +606,7 @@ final class ChatViewModel: ObservableObject {
                 }
             }
         }
+        return true
     }
     
     /// 变换卡片还没写出内容就失败时，把「正在处理…」换成一句明确的话，避免永远转圈；
@@ -699,9 +702,16 @@ final class ChatViewModel: ObservableObject {
             return
         }
         
-        // 收起旧卡片并按新方向重译
-        runTransform(text: source, action: .translate)
-        showNotice(newDirection == .auto ? "已切换为自动方向，正在重译…" : "正在译成 \(newDirection.title)…")
+        // 收起旧卡片并按新方向重译。只有真的开始了重译才说「正在译成 …」；
+        // 没有可用的翻译引擎时 runTransform 会给出「去设置」错误条并返回 false，
+        // 这时提示要说清方向已切、但这次没有重译。
+        if runTransform(text: source, action: .translate) {
+            showNotice(newDirection == .auto ? "已切换为自动方向，正在重译…" : "正在译成 \(newDirection.title)…")
+        } else {
+            showNotice(newDirection == .auto
+                       ? "已切换为自动方向，但没有可用的翻译引擎"
+                       : "已切换为 \(newDirection.title)，但没有可用的翻译引擎")
+        }
     }
     
     /// 替换选中文本：切回来源 App，用结果覆盖原文。

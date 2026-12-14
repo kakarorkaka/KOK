@@ -1528,31 +1528,38 @@ struct HistoryDetailView: View {
             
             Divider()
             
-            HStack(spacing: 12) {
-                Button {
-                    viewModel.copyHistoryRecord(record)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                } label: {
-                    Label(copied ? "已复制" : "复制结果", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    Button {
+                        viewModel.copyHistoryRecord(record)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: {
+                        Label(copied ? "已复制" : "复制结果", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .foregroundColor(copied ? .green : .secondary)
+                    
+                    Spacer(minLength: 0)
+                    
+                    Button {
+                        viewModel.regenerateHistoryRecord(record)
+                        onDismissAfterRegenerate()
+                    } label: {
+                        Label("重新生成", systemImage: "arrow.clockwise")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .foregroundColor(.accentColor)
+                    .disabled(record.sourceText.isEmpty)
                 }
-                .buttonStyle(IconButtonStyle())
-                .foregroundColor(copied ? .green : .secondary)
                 
-                Spacer(minLength: 0)
-                
-                Button {
-                    viewModel.regenerateHistoryRecord(record)
-                    onDismissAfterRegenerate()
-                } label: {
-                    Label("重新生成", systemImage: "arrow.clockwise")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(IconButtonStyle())
-                .foregroundColor(.accentColor)
-                .disabled(record.sourceText.isEmpty)
-                .help("用同一段原文重新调用模型（会再消耗一次额度）")
+                // 常驻可见的额度说明：tooltip 在 macOS 上不一定看得到
+                Text("「重新生成」会用同一段原文再次调用模型（会再消耗一次额度）")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)

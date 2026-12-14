@@ -165,8 +165,9 @@ final class ResultStore: ObservableObject {
         save()
     }
     
-    /// 撤销窗口结束：真正删掉这批记录对应的图片文件
-    private func finalizePendingClear() {
+    /// 撤销窗口结束：真正删掉这批记录对应的图片文件。
+    /// App 退出时也会调一次——否则在 3 秒窗口内退出，那批图片会永远留在磁盘上。
+    func finalizePendingClear() {
         guard let pending = pendingClear else { return }
         pending.task?.cancel()
         pendingClear = nil

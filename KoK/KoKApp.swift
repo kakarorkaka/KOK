@@ -91,6 +91,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
     
+    func applicationWillTerminate(_ notification: Notification) {
+        // 退出时把还在撤销窗口里的清空落地，否则那批图片文件会永久残留
+        ResultStore.shared.finalizePendingClear()
+    }
+    
     func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         

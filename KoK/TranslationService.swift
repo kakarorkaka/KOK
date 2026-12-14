@@ -166,30 +166,96 @@ enum ServiceError: LocalizedError {
         }
     }
     
+    /// 这类错误重试没用，得去设置里改配置（Key 无效、模型不存在、余额不足、协议不支持）。
+    /// 错误条据此决定给「去设置」而不是「重试」。
+    var needsEngineSettings: Bool {
+        switch self {
+        case .missingAPIKey, .unsupportedEngine:
+            return true
+        case .apiError(_, let detail):
+            return APIProblem(detail: detail).needsEngineSettings
+        case .emptyResponse:
+            return false
+        }
+    }
+    
     /// 把服务商返回的原始 JSON 翻译成一句能看懂的话（保留摘要便于排查）。
     private static func friendlyMessage(_ detail: String) -> String {
+        guard let hint = APIProblem(detail: detail).hint else { return String(detail.prefix(200)) }
+        return "\(hint)\n原始信息：\(String(detail.prefix(140)))"
+    }
+}
+
+// MARK: - 服务商错误的分类
+
+/// 服务商返回的原始错误属于哪一类：既决定给用户看什么话，也决定错误条上给什么动作。
+enum APIProblem {
+    case insufficientBalance
+    case invalidKey
+    case modelNotFound
+    case badRequest
+    case rateLimited
+    case contextTooLong
+    case serviceUnavailable
+    case unknown
+    
+    init(detail: String) {
         let lower = detail.lowercased()
         
-        let hint: String?
         if lower.contains("insufficient balance") || lower.contains("insufficient_quota")
             || lower.contains("quota exceeded") || detail.contains("余额不足") {
-            hint = "账户余额不足，请到服务商后台充值，或换一个引擎"
+            self = .insufficientBalance
         } else if lower.contains("invalid_api_key") || lower.contains("invalid api key")
                     || lower.contains("unauthorized") || lower.contains("401") {
-            hint = "API Key 无效或已过期，请到设置里重新填写"
+            self = .invalidKey
+        } else if lower.contains("model_not_found") || lower.contains("model not found")
+                    || lower.contains("no such model") || lower.contains("does not exist")
+                    || lower.contains("404") {
+            self = .modelNotFound
+        } else if lower.contains("bad_request") || lower.contains("bad request")
+                    || lower.contains("400") {
+            self = .badRequest
         } else if lower.contains("rate limit") || lower.contains("too many requests")
                     || lower.contains("429") {
-            hint = "请求过于频繁，稍等几秒再试"
+            self = .rateLimited
         } else if lower.contains("context_length_exceeded") || lower.contains("maximum context") {
-            hint = "内容太长超出了模型上下文，试试选中更少的内容"
+            self = .contextTooLong
         } else if lower.contains("service unavailable") || lower.contains("overloaded")
                     || lower.contains("502") || lower.contains("503") {
-            hint = "服务商暂时不可用，稍后再试"
+            self = .serviceUnavailable
         } else {
-            hint = nil
+            self = .unknown
         }
-        
-        guard let hint else { return String(detail.prefix(200)) }
-        return "\(hint)\n原始信息：\(String(detail.prefix(140)))"
+    }
+    
+    var hint: String? {
+        switch self {
+        case .insufficientBalance:
+            return "账户余额不足，请到服务商后台充值，或换一个引擎"
+        case .invalidKey:
+            return "API Key 无效或已过期，请到设置里重新填写"
+        case .modelNotFound:
+            return "这个模型不存在或已下线，去设置里换一个模型"
+        case .badRequest:
+            return "服务商拒绝了这次请求，可能是这个模型不支持这种用法，去设置里换一个模型再试"
+        case .rateLimited:
+            return "请求过于频繁，稍等几秒再试"
+        case .contextTooLong:
+            return "内容太长超出了模型上下文，试试选中更少的内容"
+        case .serviceUnavailable:
+            return "服务商暂时不可用，稍后再试"
+        case .unknown:
+            return nil
+        }
+    }
+    
+    /// 重试没用，得去设置里改配置
+    var needsEngineSettings: Bool {
+        switch self {
+        case .insufficientBalance, .invalidKey, .modelNotFound, .badRequest:
+            return true
+        case .rateLimited, .contextTooLong, .serviceUnavailable, .unknown:
+            return false
+        }
     }
 }

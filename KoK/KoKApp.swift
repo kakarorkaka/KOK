@@ -60,6 +60,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Diagnostics.heartbeat()
         }
         
+        // 面板里的「去设置」（错误条 / 空态）由这里接上
+        ChatPanelController.shared.onOpenSettings = { [weak self] tab in
+            self?.showSettings(tab: tab)
+        }
+        
         // 3. 初始化状态栏
         setupStatusBar()
         // 状态栏轻提示（截图成功 / 缺权限）挂在状态栏按钮下面

@@ -21,6 +21,9 @@ final class ChatPanelController: PanelController {
     
     let viewModel = ChatViewModel()
     
+    /// 「去设置」：由 AppDelegate 注入（测试 target 不含 KoKApp.swift，不能直接引用 AppDelegate）
+    var onOpenSettings: ((SettingsTab) -> Void)?
+    
     override var preferredWidth: CGFloat { 460 }
     override var persistenceKey: String { "chat" }
     override var wantsSizePersistence: Bool { true }
@@ -65,6 +68,10 @@ final class ChatPanelController: PanelController {
         
         viewModel.onRequestHide = { [weak self] in
             self?.hideWindow()
+        }
+        
+        viewModel.onOpenSettings = { [weak self] tab in
+            self?.onOpenSettings?(tab)
         }
         
         // Esc：录音中先取消录音；有图片预览先关预览；否则收面板

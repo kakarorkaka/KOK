@@ -361,7 +361,19 @@ struct ChatView: View {
     /// 空面板不铺一串说明，只在中间放一句此刻最有用的话。
     private var emptyState: some View {
         VStack(spacing: 6) {
-            if viewModel.activeAction == .chat {
+            if viewModel.needsEngineSetup {
+                // 全新安装最容易卡在这里：没有模型，按什么都没用。
+                // 设置藏在状态栏右键菜单里，这里直接给一个入口。
+                Text("还没有可用的模型")
+                    .font(.system(size: 14, weight: .medium))
+                Text("去设置里添加一个服务商，填入 API Key 并勾选要用的模型")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                Button("打开设置") { viewModel.requestOpenEngineSettings() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+            } else if viewModel.activeAction == .chat {
                 Text("直接输入问题，或按住 \(chatShortcutText) 说话")
                     .font(.system(size: 14, weight: .medium))
                 Text("选中文字会一起带上")
@@ -406,11 +418,15 @@ struct ChatView: View {
             
             Spacer(minLength: 0)
             
-            Button { viewModel.retry() } label: {
-                Text("重试").font(.caption)
+            // 只有真的可重试的错误才给「重试」；
+            // 没选中文字 / 缺权限 / 没有引擎这三类重试是空操作，给能解决问题的动作。
+            if let action = viewModel.errorAction {
+                Button { viewModel.performErrorAction() } label: {
+                    Text(action.title).font(.caption)
+                }
+                .buttonStyle(IconButtonStyle())
+                .foregroundColor(.blue)
             }
-            .buttonStyle(IconButtonStyle())
-            .foregroundColor(.blue)
         }
         .foregroundColor(.red)
         .padding(.horizontal, 12)

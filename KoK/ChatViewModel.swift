@@ -73,6 +73,8 @@ final class ChatViewModel: ObservableObject {
     @Published var input: String = ""
     @Published var isStreaming: Bool = false
     @Published var errorMessage: String?
+    /// 错误条上可点的下一步。nil = 只显示文字，不给按钮。
+    @Published var errorAction: ErrorAction?
     @Published var copyFeedback: Bool = false
     /// 中性提示（自己会消失）：不是错误，只是告诉用户「这次没什么可做的」。
     /// 用在「按了快捷键但这次没有可用结果」上，避免按了之后屏幕上什么都没发生。
@@ -245,6 +247,14 @@ final class ChatViewModel: ObservableObject {
     /// 面板上有没有变换卡片（不管它这次成没成功）
     var hasTransformCard: Bool { lastTransformCard != nil }
     
+    /// 一个可用模型都没有：空态要提示去设置里添加服务商
+    var needsEngineSetup: Bool { engineManager.engines.isEmpty }
+    
+    /// 空态里的「打开设置」
+    func requestOpenEngineSettings() {
+        onOpenSettings?(.engine)
+    }
+    
     /// 面板上最后一条可见的助手消息（卡片或回答）
     private var lastVisibleAssistant: ChatMessage? {
         messages.last { $0.role == .assistant && !$0.hidden }
@@ -271,6 +281,82 @@ final class ChatViewModel: ObservableObject {
         }
         guard let message = lastCopyableMessage else { return }
         copy(message.content)
+    }
+    
+    /// 错误条上可点的下一步。
+    ///
+    /// 「重试」只给真的能重试的错误；没选中文字、缺权限、没有引擎这三类重试没用，
+    /// 原先错误条永远显示「重试」，点下去是空操作——现在分别给能解决问题的动作。
+    enum ErrorAction: Equatable {
+        /// 真的可以重试（流式失败 / 超时 / 空响应 / 网络）
+        case retry
+        /// 去设置 ▸ 引擎（没有引擎、Key 无效、模型不存在）
+        case openEngineSettings
+        /// 去设置 ▸ 通用
+        case openGeneralSettings
+        /// 去授权辅助功能
+        case grantAccessibility
+        
+        var title: String {
+            switch self {
+            case .retry: return "重试"
+            case .openEngineSettings, .openGeneralSettings: return "去设置"
+            case .grantAccessibility: return "去授权"
+            }
+        }
+    }
+    
+    /// 「去设置」：由控制器注入（测试 target 不含 KoKApp.swift，不能直接引用 AppDelegate）
+    var onOpenSettings: ((SettingsTab) -> Void)?
+    
+    private func setError(_ message: String, action: ErrorAction?) {
+        errorMessage = message
+        errorAction = action
+    }
+    
+    private func clearError() {
+        errorMessage = nil
+        errorAction = nil
+    }
+    
+    /// 执行错误条上的动作
+    func performErrorAction() {
+        switch errorAction {
+        case .retry:
+            retry()
+        case .openEngineSettings:
+            onOpenSettings?(.engine)
+        case .openGeneralSettings:
+            onOpenSettings?(.general)
+        case .grantAccessibility:
+            Permissions.grantAccessibility()
+        case .none:
+            break
+        }
+    }
+    
+    /// 抓不到选区时的处理：收起上一轮的变换卡片，并给一个能点的下一步。
+    ///
+    /// 抽成方法并传入权限状态，是为了能在测试里覆盖两条分支——
+    /// 测试进程不能真的去模拟 ⌘C 抓选区。
+    func handleCaptureFailure(accessibilityTrusted: Bool = AXIsProcessTrusted()) {
+        // 面板弹出来如果显示的是旧译文，看起来就像「按了没反应」
+        discardTransformCards()
+        
+        if !accessibilityTrusted {
+            setError(
+                "读取选中文字需要「辅助功能」权限，在「设置 ▸ 通用 ▸ 权限」里可以授权",
+                action: .grantAccessibility
+            )
+        } else {
+            setError("未检测到选中的文本，请先选中要处理的文字", action: .openGeneralSettings)
+        }
+    }
+    
+    /// 把上一轮的变换卡片（连同它们隐藏的原文消息）收起来。
+    /// 只动变换卡片，不动问答消息——那可能是用户还在进行的对话。
+    private func discardTransformCards() {
+        messages.removeAll { $0.transformSource != nil || $0.hidden }
     }
     
     /// 显示一条会自己消失的提示（不是错误，只是告诉用户这次没什么可做的）。
@@ -309,13 +395,8 @@ final class ChatViewModel: ObservableObject {
             
             if let text = capture.text, !text.isEmpty {
                 self.runTransform(text: text, action: self.activeAction)
-            } else if self.messages.isEmpty {
-                // 没授权辅助功能时，模拟 ⌘C 抓不到选中内容，给出可操作的引导
-                if !AXIsProcessTrusted() {
-                    self.errorMessage = "读取选中文字需要「辅助功能」权限：设置 ▸ 权限 ▸ 去授权，勾选 KoK 后重试"
-                } else {
-                    self.errorMessage = "未检测到选中的文本，请先选中要处理的文字"
-                }
+            } else {
+                self.handleCaptureFailure()
             }
             // 抓不到就不打扰：面板上还留着上一轮的结果
             
@@ -327,9 +408,12 @@ final class ChatViewModel: ObservableObject {
     func runTransform(text: String, action: ChatAction) {
         let config = action.usesTranslationPath ? engineManager.selectedEngine : engineManager.selectedChatEngine
         guard let config else {
-            errorMessage = action.usesTranslationPath
-                ? "请先在设置中添加并选择一个翻译引擎"
-                : "没有可用于「\(action.title)」的对话引擎，请先在设置中添加并启用一个"
+            setError(
+                action.usesTranslationPath
+                    ? "请先在设置中添加并选择一个翻译引擎"
+                    : "没有可用于「\(action.title)」的对话引擎，请先在设置中添加并启用一个",
+                action: .openEngineSettings
+            )
             return
         }
         
@@ -339,7 +423,7 @@ final class ChatViewModel: ObservableObject {
         streamTask?.cancel()
         streamTask = nil
         
-        errorMessage = nil
+        clearError()
         voiceError = nil
         activeAction = action
         isImageMode = false
@@ -375,7 +459,10 @@ final class ChatViewModel: ObservableObject {
                     Diagnostics.log("transform: 看门狗超时 \(Int(idle))s 无响应，中止本次请求")
                     // 连接很可能已经死了：清空连接池，免得后续每个请求都复用它继续挂
                     LLMClient.resetConnections()
-                    self.errorMessage = "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。"
+                    self.setError(
+                        "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
+                        action: .retry
+                    )
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.timeout)
                     self.transformTask?.cancel()
                     return
@@ -415,7 +502,7 @@ final class ChatViewModel: ObservableObject {
                 
                 if !received, !Task.isCancelled {
                     let message = ServiceError.emptyResponse(config.name).localizedDescription
-                    self.errorMessage = message
+                    self.setError(message, action: .retry)
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.empty)
                     self.retryable = .transform(text: text, action: action)
                     self.runningTransformCardId = nil
@@ -446,13 +533,20 @@ final class ChatViewModel: ObservableObject {
                 self.isStreaming = false
                 self.runningTransformCardId = nil
                 if !Task.isCancelled {
+                    // Key 无效 / 模型不存在这类错误重试没用，给「去设置」而不是「重试」
+                    let needsSettings = (error as? ServiceError)?.needsEngineSettings == true
                     if received {
                         // 已经出了一部分内容才断：保留半截并标「未完成」，
                         // 明确告诉用户这不是完整译文。
-                        self.errorMessage = "\(action.title)中断：\(error.localizedDescription)。"
-                            + "已保留译出的部分，可以点「重试」重新来一次。"
+                        self.setError(
+                            "\(action.title)中断：\(error.localizedDescription)。已保留译出的部分。",
+                            action: needsSettings ? .openEngineSettings : .retry
+                        )
                     } else {
-                        self.errorMessage = "\(action.title)失败：\(error.localizedDescription)"
+                        self.setError(
+                            "\(action.title)失败：\(error.localizedDescription)",
+                            action: needsSettings ? .openEngineSettings : .retry
+                        )
                     }
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.generic)
                     self.retryable = .transform(text: text, action: action)
@@ -568,7 +662,7 @@ final class ChatViewModel: ObservableObject {
         
         guard let sourceApp = lastSourceApp, !sourceApp.isTerminated else {
             copy(result)
-            errorMessage = "来源 App 已关闭或找不到，译文已复制到剪贴板"
+            setError("来源 App 已关闭或找不到，译文已复制到剪贴板", action: nil)
             return
         }
         
@@ -578,7 +672,7 @@ final class ChatViewModel: ObservableObject {
         pasteboard.setString(result, forType: .string)
         let resultChangeCount = pasteboard.changeCount
         
-        errorMessage = nil
+        clearError()
         Diagnostics.log("replace: 切回 \(sourceApp.localizedName ?? "?") 并粘贴  长度=\(result.count)")
         
         // 面板先让位，再激活来源 App；否则面板仍持有 key window，激活可能失败
@@ -611,7 +705,7 @@ final class ChatViewModel: ObservableObject {
         }
         
         guard attempts < 6 else {
-            errorMessage = "来源 App 没有回到前台，译文已复制到剪贴板，请手动粘贴"
+            setError("来源 App 没有回到前台，译文已复制到剪贴板，请手动粘贴", action: nil)
             onNeedsForeground?()
             return
         }
@@ -803,7 +897,7 @@ final class ChatViewModel: ObservableObject {
         if isListening || isTranscribing {
             cancelVoice()
         }
-        errorMessage = nil
+        clearError()
         voiceError = nil
         context = nil
     }
@@ -815,12 +909,12 @@ final class ChatViewModel: ObservableObject {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isStreaming, !isGeneratingImage else { return }
         guard let config = engineManager.selectedChatEngine else {
-            errorMessage = "没有可用于对话的引擎，请先在设置中添加 OpenAI 兼容或 Gemini 引擎"
+            setError("没有可用于对话的引擎，请先在设置中添加 OpenAI 兼容或 Gemini 引擎", action: .openEngineSettings)
             return
         }
         
         input = ""
-        errorMessage = nil
+        clearError()
         messages.append(userMessage(text: text, context: context))
         context = nil
         startStreaming(using: config)
@@ -854,7 +948,7 @@ final class ChatViewModel: ObservableObject {
         guard !isListening, !isTranscribing else { return }
         
         voiceError = nil
-        errorMessage = nil
+        clearError()
         isListening = true
         isTranscribing = false
         wantsSelection = captureSelection
@@ -1037,7 +1131,7 @@ final class ChatViewModel: ObservableObject {
         guard Self.imageGenerationEnabled else { return }
         let manager = engineManager
         guard !manager.imageGenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "还没有配置生图服务：设置 ▸ 通用 ▸ 生图，填入 API Key"
+            setError("还没有配置生图服务：设置 ▸ 通用 ▸ 生图，填入 API Key", action: nil)
             return
         }
         
@@ -1059,7 +1153,7 @@ final class ChatViewModel: ObservableObject {
         manager: EngineManager
     ) {
         guard Self.imageGenerationEnabled else { return }
-        errorMessage = nil
+        clearError()
         isGeneratingImage = true
         retryable = .imagePrompt(text: prompt, reference: reference)
         
@@ -1080,7 +1174,7 @@ final class ChatViewModel: ObservableObject {
                 self.retryable = nil
             } catch {
                 if !Task.isCancelled {
-                    self.errorMessage = "生图失败：\(error.localizedDescription)"
+                    self.setError("生图失败：\(error.localizedDescription)", action: nil)
                     // 占位消息还没内容：撤掉，别留一个空的「正在生成图片…」
                     self.discardEmptyPlaceholder(placeholderId)
                 }
@@ -1111,7 +1205,7 @@ final class ChatViewModel: ObservableObject {
         if messages.last?.role == .assistant { messages.removeLast() }
         guard messages.contains(where: { $0.role == .user }) else { return }
         
-        errorMessage = nil
+        clearError()
         startStreaming(using: config)
     }
     
@@ -1128,7 +1222,7 @@ final class ChatViewModel: ObservableObject {
     func retry() {
         let op = retryable
         retryable = nil
-        errorMessage = nil
+        clearError()
         switch op {
         case .transform(let text, let action):
             runTransform(text: text, action: action)
@@ -1158,7 +1252,7 @@ final class ChatViewModel: ObservableObject {
     func clear() {
         stop()
         messages.removeAll()
-        errorMessage = nil
+        clearError()
         retryable = nil
         discardSavedConversation()
     }
@@ -1210,7 +1304,10 @@ final class ChatViewModel: ObservableObject {
                 Diagnostics.log("stream: 看门狗超时 \(Int(idle))s 无响应，中止本次请求")
                 // 同上：连接可能已经死了，清空连接池
                 LLMClient.resetConnections()
-                self.errorMessage = "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。"
+                self.setError(
+                    "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
+                    action: .retry
+                )
                 self.streamTask?.cancel()
                 return
             }
@@ -1291,7 +1388,7 @@ final class ChatViewModel: ObservableObject {
                 }
                 self.isStreaming = false
                 if !received, !Task.isCancelled {
-                    self.errorMessage = ServiceError.emptyResponse(config.name).localizedDescription
+                    self.setError(ServiceError.emptyResponse(config.name).localizedDescription, action: .retry)
                     self.retryable = .chat
                     self.discardEmptyPlaceholder(placeholderId)
                 }
@@ -1305,7 +1402,8 @@ final class ChatViewModel: ObservableObject {
                 self.isStreaming = false
                 self.discardEmptyPlaceholder(placeholderId)
                 if !Task.isCancelled {
-                    self.errorMessage = error.localizedDescription
+                    let needsSettings = (error as? ServiceError)?.needsEngineSettings == true
+                    self.setError(error.localizedDescription, action: needsSettings ? .openEngineSettings : .retry)
                     self.retryable = .chat
                 }
                 self.streamFinished = true
@@ -1348,7 +1446,7 @@ final class ChatViewModel: ObservableObject {
         guard Self.imageGenerationEnabled else { return }
         let manager = engineManager
         guard !manager.imageGenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "模型想生成图片，但还没有配置生图服务：设置 ▸ 通用 ▸ 生图，填入 API Key"
+            setError("模型想生成图片，但还没有配置生图服务：设置 ▸ 通用 ▸ 生图，填入 API Key", action: nil)
             return
         }
 
@@ -1371,7 +1469,7 @@ final class ChatViewModel: ObservableObject {
                 self.flushPendingIfReady()
             } catch {
                 if !Task.isCancelled {
-                    self.errorMessage = "生图失败：\(error.localizedDescription)"
+                    self.setError("生图失败：\(error.localizedDescription)", action: nil)
                 }
             }
             self.isGeneratingImage = false

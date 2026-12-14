@@ -436,6 +436,11 @@ final class ChatViewModel: ObservableObject {
                 }
                 self.retryable = nil
                 self.runningTransformCardId = nil
+                
+                // 成功收尾不会再改 messages，所以 $messages 的防抖不会自己落盘。
+                // 如果最后一段内容与「流真正结束」隔了超过 800ms，那次待落盘读到的还是
+                // 正在跑的 id，会把已完成的卡写成 .interrupted，而且之后再没有写入纠正它。
+                self.scheduleConversationSave()
             } catch {
                 guard self.activeStreamId == streamId else { return }
                 self.isStreaming = false

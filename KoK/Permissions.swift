@@ -85,14 +85,21 @@ enum Permissions {
         }
     }
     
+    /// 语音「去授权」该跳哪个面板（nil = 还没问过，走申请）。
+    /// 抽成纯函数是为了能测——测试不能真的去申请权限。
+    static func voiceGrantTarget(
+        microphone: AVAuthorizationStatus,
+        speech: SFSpeechRecognizerAuthorizationStatus
+    ) -> SystemSettingsPane? {
+        if microphone == .denied || microphone == .restricted { return .microphone }
+        if speech == .denied || speech == .restricted { return .speechRecognition }
+        return nil
+    }
+    
     /// 麦克风与语音识别：还没问过才申请；已经拒绝就直接跳对应的面板
     static func grantVoice() async {
-        if microphoneStatus == .denied || microphoneStatus == .restricted {
-            open(.microphone)
-            return
-        }
-        if speechStatus == .denied || speechStatus == .restricted {
-            open(.speechRecognition)
+        if let pane = voiceGrantTarget(microphone: microphoneStatus, speech: speechStatus) {
+            open(pane)
             return
         }
         _ = await requestVoice()

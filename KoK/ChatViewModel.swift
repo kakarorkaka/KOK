@@ -199,6 +199,10 @@ final class ChatViewModel: ObservableObject {
     /// 变换卡片的流来源。生产路径为 nil（走真实服务）；单元测试注入一个不联网的流，
     /// 用来验证失败 / 中止 / 中断三种收尾。
     var transformStreamProvider: ((ChatAction, EngineConfig, String) -> AsyncThrowingStream<String, Error>)?
+    
+    /// 问答的流来源。生产路径为 nil（走真实服务）；单元测试注入一个不联网的流，
+    /// 用来验证看门狗超时等收尾。
+    var chatStreamProvider: ((EngineConfig, [ChatMessage]) -> AsyncThrowingStream<String, Error>)?
     private var transformTask: Task<Void, Never>?
     /// 正在流式输出的那条问答回答（变换卡片用 runningTransformCardId）
     private var runningChatMessageId: UUID?
@@ -256,6 +260,26 @@ final class ChatViewModel: ObservableObject {
     
     /// 面板上有没有变换卡片（不管它这次成没成功）
     var hasTransformCard: Bool { lastTransformCard != nil }
+    
+    /// 语音错误条上要不要给「去授权」：只有权限被拒才给。
+    /// （按住说话途中不自动弹系统设置，那会打断用户；但错误条上必须能点。）
+    var voiceErrorIsPermission: Bool {
+        guard let voiceError else { return false }
+        return voiceError == VoiceInputService.VoiceError.microphoneDenied.localizedDescription
+            || voiceError == VoiceInputService.VoiceError.speechDenied.localizedDescription
+    }
+    
+    /// 语音错误条上的「去授权」。生产路径跳系统设置面板；
+    /// 抽成可注入是为了能在测试里验证「被拒之后确实有下一步」，而不真的弹系统设置。
+    var onRequestVoicePermission: (() -> Void)?
+    
+    func requestVoicePermission() {
+        if let onRequestVoicePermission {
+            onRequestVoicePermission()
+        } else {
+            Task { await Permissions.grantVoice() }
+        }
+    }
     
     /// 一个可用模型都没有：空态要提示去设置里添加服务商
     var needsEngineSetup: Bool { engineManager.engines.isEmpty }
@@ -466,15 +490,19 @@ final class ChatViewModel: ObservableObject {
                     guard !Task.isCancelled, let self else { return }
                     guard self.activeStreamId == streamId else { return }
                     let idle = Date().timeIntervalSince(self.lastStreamActivity)
-                    guard idle > Self.streamStallTimeout else { continue }
+                    guard idle > self.stallTimeout else { continue }
                     Diagnostics.log("transform: 看门狗超时 \(Int(idle))s 无响应，中止本次请求")
                     // 连接很可能已经死了：清空连接池，免得后续每个请求都复用它继续挂
                     LLMClient.resetConnections()
                     self.setError(
-                        "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
+                        "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
                         action: .retry
                     )
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.timeout)
+                    // 「重试」必须重试这次翻译：把失败记录留在这里。
+                    // 不设的话 retry() 会退化成 regenerate()——删掉这张失败卡片、
+                    // 改用对话引擎重发一次普通回答，甚至在只有 DeepL 时点了完全没反应。
+                    self.retryable = .transform(text: text, action: action)
                     self.transformTask?.cancel()
                     return
                 }
@@ -532,7 +560,8 @@ final class ChatViewModel: ObservableObject {
                         engine: config.name
                     )
                 }
-                self.retryable = nil
+                // 被看门狗取消时保留它设下的 retryable：取消后的收尾不能把「重试」抹掉
+                if !Task.isCancelled { self.retryable = nil }
                 self.runningTransformCardId = nil
                 
                 // 成功收尾不会再改 messages，所以 $messages 的防抖不会自己落盘。
@@ -1306,7 +1335,9 @@ final class ChatViewModel: ObservableObject {
     /// 看门狗：这么久没收到任何新内容就认为请求已经死了。
     /// 机器睡眠/换网之后 socket 可能悄悄失效，请求会一直挂着不报错——
     /// 结果是面板永远停在「Thinking…」、发送按钮永久禁用（实测遇到过）。
-    private static let streamStallTimeout: TimeInterval = 90
+    ///
+    /// 写成实例属性（而不是 static let）是为了能在测试里调短，否则一个用例要等 90 秒。
+    var stallTimeout: TimeInterval = 90
     /// 最近一次收到流内容的时间
     private var lastStreamActivity = Date()
     
@@ -1332,14 +1363,21 @@ final class ChatViewModel: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 guard self.isStreaming, self.activeStreamId == streamId else { return }
                 let idle = Date().timeIntervalSince(self.lastStreamActivity)
-                guard idle > Self.streamStallTimeout else { continue }
+                guard idle > self.stallTimeout else { continue }
                 Diagnostics.log("stream: 看门狗超时 \(Int(idle))s 无响应，中止本次请求")
                 // 同上：连接可能已经死了，清空连接池
                 LLMClient.resetConnections()
                 self.setError(
-                    "模型服务 \(Int(Self.streamStallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
+                    "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
                     action: .retry
                 )
+                // 已经流出半截内容：这条回答不完整（与变换路径的 markTransformFailed 对齐）。
+                // 不标的话，取消后的收尾会把它按完整回答落盘。
+                if !self.content(of: placeholderId).isEmpty {
+                    self.markChatIncomplete(placeholderId)
+                }
+                // 「重试」要重试这次提问
+                self.retryable = .chat
                 self.streamTask?.cancel()
                 return
             }
@@ -1354,7 +1392,14 @@ final class ChatViewModel: ObservableObject {
             var generationStarted = false
 
             do {
-                for try await chunk in self.service.stream(messages: payload, using: config) {
+                let chunks: AsyncThrowingStream<String, Error>
+                if let provider = chatStreamProvider {
+                    chunks = provider(config, payload)
+                } else {
+                    chunks = self.service.stream(messages: payload, using: config)
+                }
+                
+                for try await chunk in chunks {
                     if Task.isCancelled { break }
                     received = true
                     self.lastStreamActivity = Date()

@@ -108,8 +108,8 @@ class UnifiedTranslationService {
         let (data, response) = try await URLSession.shared.data(for: request)
         
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            let detail = String(data: data, encoding: .utf8) ?? "未知错误"
-            throw ServiceError.apiError(config.name, String(detail.prefix(300)))
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw ServiceError.apiError(config.name, LLMClient.apiErrorDetail(statusCode: http.statusCode, body: body))
         }
         
         struct DeepLResponse: Decodable {

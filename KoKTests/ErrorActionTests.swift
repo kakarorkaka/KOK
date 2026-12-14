@@ -8,9 +8,19 @@
 
 import XCTest
 import AppKit
+import AVFoundation
+import Speech
 
 @MainActor
 final class ErrorActionTests: XCTestCase {
+
+    /// 闭包按值捕获局部变量，用引用类型才看得见改动。
+    /// 标 nonisolated：默认 MainActor 隔离的类在同步测试方法结束时释放会撞上隔离析构。
+    nonisolated final class CallCounter {
+        private(set) var count = 0
+        func fire() { count += 1 }
+    }
+
 
     private var tempDirectory: URL!
     private var store: ResultStore!
@@ -158,6 +168,137 @@ final class ErrorActionTests: XCTestCase {
         XCTAssertTrue(ServiceError.apiError("x", "HTTP 404").needsEngineSettings)
         XCTAssertTrue(ServiceError.missingAPIKey("x").needsEngineSettings)
         XCTAssertFalse(ServiceError.emptyResponse("x").needsEngineSettings)
+    }
+
+    // MARK: - 看门狗超时后的「重试」必须重试这次翻译
+
+    func testWatchdogTimeoutRetryRetriesThisTranslation() async throws {
+        viewModel.stallTimeout = 0.1
+
+        let attempts = CallCounter()
+        viewModel.transformStreamProvider = { _, _, _ in
+            attempts.fire()
+            if attempts.count == 1 {
+                // 第一次：吐一段之后挂住，等看门狗超时
+                return AsyncThrowingStream { continuation in
+                    continuation.yield("半截")
+                }
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.yield("完整译文")
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        // 看门狗每 5 秒轮询一次，所以这里要等得比 3 秒久
+        try await waitUntil({ self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }, timeout: 15)
+        XCTAssertEqual(attempts.count, 1)
+
+        // 点「重试」：必须是重试这次翻译，而不是 regenerate()
+        // （regenerate 会删掉失败卡片、改用对话引擎重发一次普通回答）
+        viewModel.performErrorAction()
+        try await waitUntil { !self.viewModel.isStreaming }
+
+        XCTAssertEqual(attempts.count, 2, "「重试」要重新跑一次变换流")
+        let card = try XCTUnwrap(viewModel.messages.last(where: { $0.transformSource != nil }))
+        XCTAssertEqual(card.transformSource, "hello", "重试的是同一段原文")
+        XCTAssertEqual(card.content, "完整译文")
+    }
+
+    // MARK: - 问答看门狗超时：已经流出内容的回答必须标 incomplete
+
+    func testChatWatchdogTimeoutMarksTheAnswerIncomplete() async throws {
+        viewModel.stallTimeout = 0.1
+        viewModel.chatStreamProvider = { _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("半截回答")
+            }
+        }
+
+        viewModel.input = "问题"
+        viewModel.send()
+        try await waitUntil({ self.viewModel.errorAction == .retry && !self.viewModel.isStreaming }, timeout: 15)
+
+        let answer = try XCTUnwrap(viewModel.messages.last(where: { $0.role == .assistant }))
+        XCTAssertEqual(answer.content, "半截回答")
+        XCTAssertTrue(answer.incomplete, "看门狗中止时已经流出内容，这条回答必须标成不完整")
+        XCTAssertFalse(answer.canCopyContent, "不完整的回答不能当成完整内容复制")
+    }
+
+    // MARK: - 状态码必须始终进 detail，带响应体的 404 / 401 才能分类
+
+    func testStatusCodeAlwaysEndsUpInTheErrorDetail() {
+        XCTAssertEqual(LLMClient.apiErrorDetail(statusCode: 404, body: ""), "HTTP 404")
+        XCTAssertEqual(
+            LLMClient.apiErrorDetail(statusCode: 404, body: "<html><body>Not Found</body></html>"),
+            "HTTP 404: <html><body>Not Found</body></html>"
+        )
+        XCTAssertEqual(
+            LLMClient.apiErrorDetail(statusCode: 401, body: #"{"error":{"message":"Authentication Fails"}}"#),
+            #"HTTP 401: {"error":{"message":"Authentication Fails"}}"#
+        )
+    }
+
+    func testStatusCodeWithResponseBodyIsClassified() {
+        // 真实流量：带响应体，且正文里没有那几个英文关键词
+        XCTAssertEqual(
+            APIProblem(detail: LLMClient.apiErrorDetail(statusCode: 404, body: "<html>Not Found</html>")),
+            .modelNotFound
+        )
+        XCTAssertEqual(
+            APIProblem(detail: LLMClient.apiErrorDetail(statusCode: 401, body: "Authentication Fails")),
+            .invalidKey
+        )
+        XCTAssertEqual(
+            APIProblem(detail: LLMClient.apiErrorDetail(statusCode: 400, body: #"{"error":"Invalid request"}"#)),
+            .badRequest
+        )
+        XCTAssertEqual(APIProblem(detail: LLMClient.apiErrorDetail(statusCode: 429, body: "slow down")), .rateLimited)
+        XCTAssertEqual(
+            APIProblem(detail: LLMClient.apiErrorDetail(statusCode: 502, body: "bad gateway")),
+            .serviceUnavailable
+        )
+    }
+
+    func testModelNotFoundWithResponseBodyOffersSettingsInsteadOfRetry() async throws {
+        viewModel.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.finish(throwing: ServiceError.apiError(
+                    "测试引擎",
+                    LLMClient.apiErrorDetail(statusCode: 404, body: "<html><body>Not Found</body></html>")
+                ))
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { self.viewModel.errorMessage != nil }
+
+        XCTAssertEqual(viewModel.errorAction, .openEngineSettings)
+        XCTAssertTrue(viewModel.errorMessage?.contains("这个模型不存在") == true)
+    }
+
+    // MARK: - 语音权限被拒：必须有「去授权」
+
+    func testVoicePermissionErrorOffersGrantAction() {
+        var requested = false
+        viewModel.onRequestVoicePermission = { requested = true }
+
+        viewModel.voiceError = VoiceInputService.VoiceError.microphoneDenied.localizedDescription
+        XCTAssertTrue(viewModel.voiceErrorIsPermission, "权限类语音错误必须能给出「去授权」")
+
+        viewModel.requestVoicePermission()
+        XCTAssertTrue(requested, "点「去授权」必须有实际动作")
+
+        // 不是权限问题时不给「去授权」
+        viewModel.voiceError = "没听清，再按住说一次"
+        XCTAssertFalse(viewModel.voiceErrorIsPermission)
+    }
+
+    func testDeniedVoicePermissionTargetsTheRightSettingsPane() {
+        XCTAssertEqual(Permissions.voiceGrantTarget(microphone: .denied, speech: .notDetermined), .microphone)
+        XCTAssertEqual(Permissions.voiceGrantTarget(microphone: .authorized, speech: .denied), .speechRecognition)
+        XCTAssertNil(Permissions.voiceGrantTarget(microphone: .notDetermined, speech: .notDetermined))
     }
 
     // MARK: - 辅助

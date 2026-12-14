@@ -322,8 +322,7 @@ class LLMClient {
             for try await line in bytes.lines {
                 detail += line
             }
-            let message = detail.isEmpty ? "HTTP \(http.statusCode)" : String(detail.prefix(300))
-            throw ServiceError.apiError(config.name, message)
+            throw ServiceError.apiError(config.name, Self.apiErrorDetail(statusCode: http.statusCode, body: detail))
         }
         
         for try await line in bytes.lines {
@@ -499,6 +498,17 @@ class LLMClient {
     
     // MARK: - 响应解析
     
+    /// 非 200 响应统一拼成带状态码的 detail。
+    ///
+    /// 状态码必须始终在 detail 里：APIProblem 的 404 / 400 / 401 / 429 / 502 / 503
+    /// 全靠它判断；只在响应体为空时才带的话，真实流量里带响应体的错误会落到 unknown，
+    /// 把原始 JSON 甩给用户，动作也给成「重试」而不是「去设置」。
+    /// 流式、非流式、DeepL 三条路径共用这一个实现。
+    static func apiErrorDetail(statusCode: Int, body: String) -> String {
+        let trimmed = String(body.prefix(300))
+        return trimmed.isEmpty ? "HTTP \(statusCode)" : "HTTP \(statusCode): \(trimmed)"
+    }
+    
     private func send(_ request: URLRequest, engine: String) async throws -> Data {
         let data: Data
         let response: URLResponse
@@ -511,8 +521,8 @@ class LLMClient {
             (data, response) = try await session.data(for: request)
         }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            let detail = String(data: data, encoding: .utf8) ?? "未知错误"
-            throw ServiceError.apiError(engine, String(detail.prefix(300)))
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw ServiceError.apiError(engine, Self.apiErrorDetail(statusCode: http.statusCode, body: body))
         }
         return data
     }

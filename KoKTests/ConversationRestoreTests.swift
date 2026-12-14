@@ -250,7 +250,106 @@ final class ConversationRestoreTests: XCTestCase {
         XCTAssertEqual(card.transformState, .failed)
     }
 
+    // MARK: - 数组里混入标量 / null：不能崩进程，也不能让整份对话消失
+
+    func testScalarAndNullElementsDoNotCrashOrWipeTheConversation() async throws {
+        try writeArchive("""
+        [
+          {"role":"assistant","text":"你好，世界","hidden":false,"transformSource":"hello","transformActionId":"translate","transformState":"complete"},
+          "字符串",
+          17,
+          null,
+          true,
+          {"role":"user","text":"下一句","hidden":false}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        XCTAssertEqual(restored.messages.count, 2, "标量 / null 元素只丢它们自己")
+
+        let card = try XCTUnwrap(restored.messages.first { $0.transformSource != nil })
+        XCTAssertNil(card.transformState, "完整完成的卡片不受影响")
+        XCTAssertTrue(card.canReplaceSource)
+    }
+
+    // MARK: - 状态字段类型不对：保守降级
+
+    func testStateWithWrongTypeDegradesConservatively() async throws {
+        try writeArchive("""
+        [
+          {"role":"assistant","text":"你好，世界","hidden":false,"transformSource":"hello","transformActionId":"translate","transformState":42},
+          {"role":"user","text":"下一句","hidden":false}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        XCTAssertEqual(restored.messages.count, 2, "类型不对不能让整份对话消失")
+
+        let card = try XCTUnwrap(restored.messages.first { $0.transformSource != nil })
+        XCTAssertEqual(card.transformState, .truncated, "类型不对按旧存档保守降级")
+        XCTAssertFalse(card.canReplaceSource)
+    }
+
+    // MARK: - 最新那张卡不可复制时，不能退回去复制更早的答案
+
+    func testInterruptedCardLastDoesNotFallBackToAnEarlierResult() async throws {
+        try writeArchive("""
+        [
+          {"role":"assistant","text":"你好，世界","hidden":false,"transformSource":"hello","transformActionId":"translate","transformState":"complete"},
+          {"role":"assistant","text":"半截","hidden":false,"transformSource":"hello world","transformActionId":"translate","transformState":"interrupted"}
+        ]
+        """)
+
+        let restored = makeViewModel()
+        XCTAssertEqual(restored.messages.count, 2)
+
+        let before = pasteboard.changeCount
+        restored.copyLastResult()
+
+        XCTAssertNotNil(restored.notice, "最新那张卡不可复制时要给提示，而不是悄悄复制更早的答案")
+        XCTAssertEqual(pasteboard.changeCount, before, "剪贴板不能被动到")
+    }
+
+    // MARK: - 成功收尾后必须再落一次盘
+
+    func testCompletedCardIsArchivedAsCompleteWhenTheStreamEndsLate() async throws {
+        let first = makeViewModel()
+        first.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("你好，世界")
+                Task {
+                    // 最后一段与「流真正结束」隔得比 800ms 防抖还久：
+                    // 中间那次落盘读到的还是正在跑的 id，会写成 interrupted
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    continuation.finish()
+                }
+            }
+        }
+        first.runTransform(text: "hello world", action: .translate)
+        try await waitUntil { first.messages.contains { $0.content == "你好，世界" } }
+        try await waitUntil { !first.isStreaming }
+
+        // 收尾后补的那次落盘：存档里这张卡最终必须是 complete
+        try await waitForArchiveState("complete")
+    }
+
     // MARK: - 辅助
+
+    /// 轮询等存档里变换卡片的状态变成期望值
+    private func waitForArchiveState(_ expected: String, timeout: TimeInterval = 5) async throws {
+        let url = conversationDirectory.appendingPathComponent("conversation.json")
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: url),
+               let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+               let card = items.last(where: { $0["transformSource"] != nil }),
+               card["transformState"] as? String == expected {
+                return
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("等待存档状态 \(expected) 超时")
+    }
 
     private func writeArchive(_ json: String) throws {
         try FileManager.default.createDirectory(at: conversationDirectory, withIntermediateDirectories: true)

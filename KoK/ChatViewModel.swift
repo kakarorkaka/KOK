@@ -639,6 +639,11 @@ final class ChatViewModel: ObservableObject {
         resultStore.clear()
     }
     
+    /// 撤销刚做的清空（3 秒内有效）
+    func undoClearHistory() {
+        resultStore.undoClear()
+    }
+    
     func deleteHistoryRecord(_ id: UUID) {
         resultStore.delete(id)
     }

@@ -1204,6 +1204,10 @@ struct GeneratedImageView: View {
 struct HistoryPopover: View {
     @ObservedObject var viewModel: ChatViewModel
     @Binding var isPresented: Bool
+    /// 点了「清空」之后进入二次确认：写清楚要删多少条、多少张图
+    @State private var confirmingClear = false
+    
+    private var imageCount: Int { viewModel.history.filter(\.isImage).count }
     
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1214,19 +1218,58 @@ struct HistoryPopover: View {
                     .font(.caption2)
                     .foregroundColor(.secondary)
                 Spacer()
-                if !viewModel.history.isEmpty {
-                    Button("清空") {
-                        viewModel.clearHistory()
-                    }
-                    .font(.caption)
-                    .foregroundColor(.red)
+                if confirmingClear {
+                    Button("取消") { confirmingClear = false }
+                        .font(.caption)
+                } else if !viewModel.history.isEmpty {
+                    Button("清空") { confirmingClear = true }
+                        .font(.caption)
+                        .foregroundColor(.red)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
             .padding(.bottom, 8)
             
+            if confirmingClear {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("将删除 \(viewModel.history.count) 条记录和 \(imageCount) 张图片。删除后 3 秒内可以撤销。")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button("取消") { confirmingClear = false }
+                            .controlSize(.small)
+                        Button("确认清空", role: .destructive) {
+                            viewModel.clearHistory()
+                            confirmingClear = false
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+            
             Divider()
+            
+            if viewModel.resultStore.canUndoClear {
+                HStack(spacing: 8) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                        .foregroundColor(.orange)
+                    Text("已清空 \(viewModel.resultStore.pendingClearCount) 条记录")
+                        .font(.caption)
+                    Spacer()
+                    Button("撤销") { viewModel.undoClearHistory() }
+                        .font(.caption)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.08))
+                
+                Divider()
+            }
             
             if viewModel.history.isEmpty {
                 VStack {

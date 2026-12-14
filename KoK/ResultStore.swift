@@ -64,6 +64,26 @@ final class ResultStore: ObservableObject {
     
     @Published private(set) var records: [Record] = []
     
+    /// 「清空」之后的待撤销缓冲：记录已经不在列表里，但图片文件还没真删。
+    /// 窗口期内可以撤销；到期才真正删文件。
+    private struct PendingClear {
+        var records: [Record]
+        let task: Task<Void, Never>?
+    }
+    /// 不用 @Published（它的类型是私有的），改动时手动通知视图刷新
+    private var pendingClear: PendingClear? {
+        willSet { objectWillChange.send() }
+    }
+    
+    /// 清空后还能撤销多久
+    static let undoWindowSeconds: TimeInterval = 3
+    
+    /// 现在能不能撤销上一次清空
+    var canUndoClear: Bool { pendingClear != nil }
+    
+    /// 待撤销的那批记录有多少条（撤销条上显示用）
+    var pendingClearCount: Int { pendingClear?.records.count ?? 0 }
+    
     /// 记录上限：超出后淘汰最旧的（连同它的图片文件）
     private let maxRecords = 100
     
@@ -95,16 +115,56 @@ final class ResultStore: ObservableObject {
     }
     
     func delete(_ id: UUID) {
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        removeImageFile(of: records[index])
-        records.remove(at: index)
+        if let index = records.firstIndex(where: { $0.id == id }) {
+            removeImageFile(of: records[index])
+            records.remove(at: index)
+            save()
+            return
+        }
+        
+        // 还在待撤销窗口里：直接从缓冲里删掉，图片立刻删
+        if var pending = pendingClear, let index = pending.records.firstIndex(where: { $0.id == id }) {
+            removeImageFile(of: pending.records[index])
+            pending.records.remove(at: index)
+            pendingClear = pending
+        }
+    }
+    
+    /// 清空历史。图片文件不会立刻删：`undoWindowSeconds` 秒内可以撤销。
+    func clear() {
+        finalizePendingClear()
+        guard !records.isEmpty else { return }
+        
+        let removed = records
+        records.removeAll()
+        save()
+        
+        pendingClear = PendingClear(
+            records: removed,
+            task: Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Self.undoWindowSeconds * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.finalizePendingClear()
+            }
+        )
+    }
+    
+    /// 撤销上一次清空（只在窗口期内有效）。撤销期间新增的记录排在前面。
+    func undoClear() {
+        guard let pending = pendingClear else { return }
+        pending.task?.cancel()
+        pendingClear = nil
+        records = records + pending.records
+        trim()
         save()
     }
     
-    func clear() {
-        records.forEach { removeImageFile(of: $0) }
-        records.removeAll()
-        save()
+    /// 撤销窗口结束：真正删掉这批记录对应的图片文件
+    private func finalizePendingClear() {
+        guard let pending = pendingClear else { return }
+        pending.task?.cancel()
+        pendingClear = nil
+        pending.records.forEach { removeImageFile(of: $0) }
     }
     
     func imageURL(for record: Record) -> URL? {

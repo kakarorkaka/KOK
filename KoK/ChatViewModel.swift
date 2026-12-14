@@ -279,7 +279,7 @@ final class ChatViewModel: ObservableObject {
     /// ⌘C：复制最近一条回答/译文
     func copyLastResult() {
         guard !isStreaming else { return }
-        if lastVisibleAssistant?.transformState == .failed {
+        if let state = lastVisibleAssistant?.transformState, state == .failed || state == .interrupted {
             showNotice("这次没有可复制的译文")
             return
         }
@@ -709,12 +709,16 @@ final class ChatViewModel: ObservableObject {
         conversationSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.conversationStore.save(self.messages.compactMap(Self.storableMessage))
+            // 落盘时把「还在跑的那张卡」一起算进去：它不能写成 complete
+            let running = self.runningTransformCardId
+            self.conversationStore.save(self.messages.compactMap { Self.storableMessage($0, runningCardId: running) })
         }
     }
     
     /// ChatMessage → 可落盘的形态。刻意丢掉输入图片（截图/参考图）
-    private static func storableMessage(_ message: ChatMessage) -> ConversationStore.StoredMessage? {
+    ///
+    /// - Parameter runningCardId: 此刻还在流式输出的那张卡（没有则为 nil）
+    private static func storableMessage(_ message: ChatMessage, runningCardId: UUID?) -> ConversationStore.StoredMessage? {
         let text = message.content
         let imageFile = message.parts.compactMap { part -> String? in
             if case .generatedImage(let image) = part { return image.fileURL.lastPathComponent }
@@ -732,7 +736,12 @@ final class ChatViewModel: ObservableObject {
             transformActionId: message.transformActionId,
             // 完整完成也写成显式的 .complete：不能靠「字段缺失」表示完整，
             // 否则恢复侧分不清它和旧版存档。
-            transformState: ConversationStore.StoredTransformState(message.transformState),
+            //
+            // 但这次请求还没跑完就落盘（退出 / 强退 / 崩溃）时绝不能写 complete：
+            // 重启后这张半截卡片会变回可以替换回原文的完整卡片。
+            transformState: message.id == runningCardId
+                ? .interrupted
+                : ConversationStore.StoredTransformState(message.transformState),
             generatedImageFile: imageFile
         )
     }

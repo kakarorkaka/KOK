@@ -78,7 +78,7 @@ final class ConversationRestoreTests: XCTestCase {
         }
         first.runTransform(text: "hello", action: .translate)
         try await waitUntil { first.messages.contains { $0.transformState == .failed } }
-        try await Task.sleep(nanoseconds: 1_200_000_000)   // 等防抖落盘
+        try await waitForArchive()
 
         let restored = makeViewModel()
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
@@ -104,7 +104,7 @@ final class ConversationRestoreTests: XCTestCase {
         first.runTransform(text: "hello world", action: .translate)
         try await waitUntil { first.messages.contains { $0.content == "半截" } }
         first.stop()
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await waitForArchive()
 
         let restored = makeViewModel()
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
@@ -156,7 +156,7 @@ final class ConversationRestoreTests: XCTestCase {
         try await waitUntil {
             first.messages.contains { $0.transformSource != nil && $0.transformState == nil && !$0.content.isEmpty }
         }
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await waitForArchive()
 
         let restored = makeViewModel()
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
@@ -178,7 +178,7 @@ final class ConversationRestoreTests: XCTestCase {
         }
         first.runTransform(text: "hello world", action: .translate)
         try await waitUntil { first.messages.contains { $0.transformSource != nil && !$0.content.isEmpty } }
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await waitForArchive()
 
         let data = try Data(contentsOf: conversationDirectory.appendingPathComponent("conversation.json"))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
@@ -189,7 +189,52 @@ final class ConversationRestoreTests: XCTestCase {
         )
     }
 
+    // MARK: - 流式中途落盘（退出 / 强退 / 崩溃）：重启后不能当成完整结果
+
+    func testCardThatWasStillStreamingWhenSavedIsRestoredAsIncomplete() async throws {
+        let first = makeViewModel()
+        // 吐一段之后一直挂着，模拟「还在流式输出」
+        first.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("半截")
+            }
+        }
+        first.runTransform(text: "hello world", action: .translate)
+        try await waitUntil { first.messages.contains { $0.content == "半截" } }
+
+        // 不点停止、不等它结束：等存档里出现这张卡（此刻它还在跑）
+        try await waitForArchive()
+
+        let restored = makeViewModel()
+        let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
+        XCTAssertEqual(card.content, "半截", "已经流出的内容要保留")
+        XCTAssertEqual(card.transformState, .interrupted, "流式中途落盘的卡片必须标成未完成")
+        XCTAssertFalse(card.canReplaceSource, "不能替换回原文")
+        XCTAssertFalse(card.canCopyContent, "不能复制")
+
+        let before = pasteboard.changeCount
+        restored.replaceSelection()
+        restored.copyLastResult()
+        XCTAssertEqual(pasteboard.changeCount, before, "不能碰剪贴板")
+    }
+
     // MARK: - 辅助
+
+    /// 轮询等存档落盘：等的是「文件里已经出现变换卡片」，不是固定睡一觉。
+    /// 固定睡 1.2 秒只剩 400ms 余量，CI 高负载下会 flaky。
+    private func waitForArchive(timeout: TimeInterval = 5) async throws {
+        let url = conversationDirectory.appendingPathComponent("conversation.json")
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: url),
+               let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+               items.contains(where: { $0["transformSource"] != nil }) {
+                return
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("等待存档落盘超时")
+    }
 
     private func waitUntil(
         _ condition: @escaping @MainActor () -> Bool,

@@ -40,12 +40,15 @@ struct ChatMessage: Identifiable, Equatable {
         case aborted
         /// 流式中途断开：内容不完整
         case truncated
+        /// 存档时这次请求还在跑（退出 / 强退 / 崩溃）：
+        /// 没有任何人告诉过用户它被截断了，所以恢复出来既不能替换也不能复制
+        case interrupted
         
         var title: String {
             switch self {
             case .failed: return "处理失败 · 不能替换或复制"
             case .aborted: return "已中止 · 内容不完整"
-            case .truncated: return "未完成 · 内容不完整"
+            case .truncated, .interrupted: return "未完成 · 内容不完整"
             }
         }
     }
@@ -74,9 +77,11 @@ struct ChatMessage: Identifiable, Equatable {
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     
-    /// 能不能复制：失败卡片上只有一句错误说明，复制它没有意义。
+    /// 能不能复制：失败卡片上只有一句错误说明，复制它没有意义；
+    /// 「存档时还在跑」的卡片没人告诉过用户它被截断，复制出来容易被当成完整译文。
     var canCopyContent: Bool {
         transformState != .failed
+            && transformState != .interrupted
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     

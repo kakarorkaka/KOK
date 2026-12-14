@@ -29,6 +29,8 @@ final class ConversationStore {
         case failed
         case aborted
         case truncated
+        /// 落盘时这次请求还在跑
+        case interrupted
         
         init(_ state: ChatMessage.TransformState?) {
             switch state {
@@ -36,6 +38,7 @@ final class ConversationStore {
             case .some(.failed): self = .failed
             case .some(.aborted): self = .aborted
             case .some(.truncated): self = .truncated
+            case .some(.interrupted): self = .interrupted
             }
         }
         
@@ -46,6 +49,7 @@ final class ConversationStore {
             case .failed: return .failed
             case .aborted: return .aborted
             case .truncated: return .truncated
+            case .interrupted: return .interrupted
             }
         }
     }

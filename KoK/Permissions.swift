@@ -1,0 +1,114 @@
+//
+//  Permissions.swift
+//  KoK
+//
+//  系统权限的申请与跳转。
+//
+//  macOS 的规矩：系统授权框只弹一次，用户拒绝之后再调申请接口不会弹任何东西，
+//  表现就是「去授权」点了没反应。所以必须按状态分流：
+//  还没问过才申请，已经拒绝就直接跳系统设置里对应的面板。
+//
+
+import AppKit
+import AVFoundation
+import Speech
+import ApplicationServices
+
+/// 系统设置里的隐私面板
+enum SystemSettingsPane: String {
+    case accessibility = "Privacy_Accessibility"
+    case microphone = "Privacy_Microphone"
+    case speechRecognition = "Privacy_SpeechRecognition"
+    case screenCapture = "Privacy_ScreenCapture"
+    
+    var url: URL? {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?\(rawValue)")
+    }
+}
+
+enum Permissions {
+    
+    // MARK: - 状态
+    
+    static var accessibilityTrusted: Bool { AXIsProcessTrusted() }
+    
+    static var microphoneStatus: AVAuthorizationStatus {
+        AVCaptureDevice.authorizationStatus(for: .audio)
+    }
+    
+    static var speechStatus: SFSpeechRecognizerAuthorizationStatus {
+        SFSpeechRecognizer.authorizationStatus()
+    }
+    
+    static var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
+    
+    /// 麦克风与语音识别都拿到了
+    static var voiceGranted: Bool {
+        microphoneStatus == .authorized && speechStatus == .authorized
+    }
+    
+    // MARK: - 申请（不跳系统设置）
+    
+    /// 申请麦克风与语音识别。
+    /// 只在「还没问过」时真正申请；已经拒绝的直接返回 false，不去碰系统设置——
+    /// 语音流程是按着键触发的，不该在用户说话途中突然弹出系统设置窗口。
+    static func requestVoice() async -> (microphone: Bool, speech: Bool) {
+        let microphone: Bool
+        switch microphoneStatus {
+        case .authorized: microphone = true
+        case .notDetermined: microphone = await AVCaptureDevice.requestAccess(for: .audio)
+        default: microphone = false
+        }
+        
+        let speech: Bool
+        switch speechStatus {
+        case .authorized: speech = true
+        case .notDetermined:
+            speech = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { status in
+                    continuation.resume(returning: status == .authorized)
+                }
+            }
+        default: speech = false
+        }
+        
+        return (microphone, speech)
+    }
+    
+    // MARK: - 「去授权」：按状态分流
+    
+    /// 辅助功能：先弹系统框；弹过仍没授权就跳系统设置面板
+    static func grantAccessibility() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        if !AXIsProcessTrustedWithOptions(options) {
+            open(.accessibility)
+        }
+    }
+    
+    /// 麦克风与语音识别：还没问过才申请；已经拒绝就直接跳对应的面板
+    static func grantVoice() async {
+        if microphoneStatus == .denied || microphoneStatus == .restricted {
+            open(.microphone)
+            return
+        }
+        if speechStatus == .denied || speechStatus == .restricted {
+            open(.speechRecognition)
+            return
+        }
+        _ = await requestVoice()
+    }
+    
+    /// 屏幕录制：申请一次；没拿到就跳面板（被拒之后系统不会再弹框）
+    static func grantScreenRecording() {
+        if !CGRequestScreenCaptureAccess() {
+            open(.screenCapture)
+        }
+    }
+    
+    // MARK: - 跳转
+    
+    static func open(_ pane: SystemSettingsPane) {
+        guard let url = pane.url else { return }
+        NSWorkspace.shared.open(url)
+    }
+}

@@ -6,27 +6,47 @@
 //
 
 import SwiftUI
+import Combine
 import HotKey
 import Carbon
 import ServiceManagement
 import ApplicationServices
 
+/// 设置窗口的三个页签
+enum SettingsTab: String, Hashable, CaseIterable {
+    case general, engine, prompt
+}
+
+/// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
+final class SettingsRouter: ObservableObject {
+    static let shared = SettingsRouter()
+    @Published var tab: SettingsTab = .general
+}
+
 struct SettingsView: View {
+    @ObservedObject private var router = SettingsRouter.shared
+    @State private var selection: SettingsTab = .general
+    
     var body: some View {
-        TabView {
+        TabView(selection: $selection) {
             // Tab 1: 通用
             GeneralSettingsTab()
                 .tabItem { Label("通用", systemImage: "gear") }
+                .tag(SettingsTab.general)
             
             // Tab 2: 引擎管理
             EngineSettingsTab()
                 .tabItem { Label("引擎", systemImage: "server.rack") }
+                .tag(SettingsTab.engine)
             
             // Tab 3: 提示词
             PromptSettingsTab()
                 .tabItem { Label("提示词", systemImage: "text.bubble") }
+                .tag(SettingsTab.prompt)
         }
         .frame(width: 720, height: 520)
+        .onAppear { selection = router.tab }
+        .onChange(of: router.tab) { _, newValue in selection = newValue }
     }
 }
 
@@ -91,28 +111,26 @@ struct GeneralSettingsTab: View {
                     }
                 }
                 
-                if !voiceAuthorized {
-                    permissionRow("需要麦克风与语音识别权限") {
-                        requestVoicePermission()
-                    }
-                }
-                
-                if !screenRecordingAuthorized {
-                    permissionRow("需要屏幕录制权限（截图并复制用）") {
-                        ScreenshotCapture.requestPermission()
+                permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
+                    Task {
+                        await Permissions.grantVoice()
                         refreshPermissions()
                     }
                 }
                 
-                if !axTrusted {
-                    permissionRow("需要「辅助功能」权限（读取选中文字）") {
-                        requestAXPermission()
-                    }
+                permissionRow("屏幕录制（截图并复制用）", granted: screenRecordingAuthorized) {
+                    Permissions.grantScreenRecording()
+                    refreshPermissions()
+                }
+                
+                permissionRow("辅助功能（读取选中文字）", granted: axTrusted) {
+                    Permissions.grantAccessibility()
+                    refreshPermissions()
                 }
             } header: {
                 Text("权限")
             } footer: {
-                SettingsFooter("语音识别在本机完成，录音不出设备。")
+                SettingsFooter("语音识别在本机完成，录音不出设备。授权后回到这里，状态会立刻更新。")
             }
             
             Section {
@@ -149,44 +167,35 @@ struct GeneralSettingsTab: View {
         }
         .formStyle(.grouped)
         .onAppear { refreshPermissions() }
-    }
-    
-    
-    @ViewBuilder
-    private func permissionRow(_ title: String, request: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Label(title, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundColor(.orange)
-            Spacer()
-            Button("去授权", action: request)
-                .controlSize(.small)
+        // 去系统设置勾完权限回来，状态要立刻变绿：不能只在 onAppear 刷一次
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshPermissions()
         }
-    }
-    
-    private func refreshPermissions() {
-        voiceAuthorized = VoiceInputService.microphoneAuthorized && VoiceInputService.speechAuthorized
-        screenRecordingAuthorized = ScreenshotCapture.hasPermission
-        axTrusted = AXIsProcessTrusted()
-    }
-    
-    private func requestVoicePermission() {
-        Task {
-            _ = await VoiceInputService.requestPermissions()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             refreshPermissions()
         }
     }
     
-    /// 弹系统的辅助功能授权框；已经弹过仍没授权时，降级为打开系统设置
-    private func requestAXPermission() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(options)
-        refreshPermissions()
-        if !trusted {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
+    
+    /// 已授权显示绿勾；没授权显示橙色警告 + 「去授权」（按状态分流，见 Permissions）
+    @ViewBuilder
+    private func permissionRow(_ title: String, granted: Bool, request: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Label(title, systemImage: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundColor(granted ? .green : .orange)
+            Spacer()
+            if !granted {
+                Button("去授权", action: request)
+                    .controlSize(.small)
             }
         }
+    }
+    
+    private func refreshPermissions() {
+        voiceAuthorized = Permissions.voiceGranted
+        screenRecordingAuthorized = Permissions.screenRecordingGranted
+        axTrusted = Permissions.accessibilityTrusted
     }
 }
 

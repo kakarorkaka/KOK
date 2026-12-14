@@ -148,7 +148,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// 首次启动：在状态栏旁弹一个引导卡片，只出现一次
     private func showOnboardingIfNeeded() {
         guard !UserDefaults.standard.bool(forKey: "onboarding_shown") else { return }
-        UserDefaults.standard.set(true, forKey: "onboarding_shown")
         
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self, let button = self.statusItem?.button else { return }
@@ -157,11 +156,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             popover.behavior = .transient
             popover.contentViewController = NSHostingController(
                 rootView: OnboardingView(
-                    onOpenSettings: { [weak self] in
+                    onOpenSettings: { [weak self] tab in
+                        self?.markOnboardingShown()
                         self?.onboardingPopover?.close()
-                        self?.openSettings()
+                        self?.showSettings(tab: tab)
                     },
                     onDismiss: { [weak self] in
+                        self?.markOnboardingShown()
                         self?.onboardingPopover?.close()
                     }
                 )
@@ -169,6 +170,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             self.onboardingPopover = popover
         }
+    }
+    
+    /// 点了「知道了」或「打开设置」才记为已看过。
+    /// 原先在弹窗显示前就写成 true：启动瞬间切走、或弹窗被误点外部收掉，就永远没有第二次了。
+    /// 误点外部不算「看过」，所以只在两个按钮里写。
+    private func markOnboardingShown() {
+        UserDefaults.standard.set(true, forKey: "onboarding_shown")
     }
     
     @objc func openChat() {
@@ -180,6 +188,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc func openSettings() {
+        showSettings(tab: nil)
+    }
+    
+    /// 打开设置窗口；指定 tab 时切到对应页签（引导卡与面板错误条的「去设置」用）
+    func showSettings(tab: SettingsTab?) {
+        if let tab { SettingsRouter.shared.tab = tab }
+        
         if let window = settingsWindow, window.isVisible {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()

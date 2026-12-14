@@ -100,21 +100,9 @@ final class VoiceInputService: ObservableObject {
         !microphoneAuthorized || !speechAuthorized
     }
     
-    /// 依次申请麦克风与语音识别权限
+    /// 依次申请麦克风与语音识别权限（只在「还没问过」时真正申请，不跳系统设置）
     static func requestPermissions() async -> (microphone: Bool, speech: Bool) {
-        let microphone = await withCheckedContinuation { continuation in
-            AVCaptureDevice.requestAccess(for: .audio) { granted in
-                continuation.resume(returning: granted)
-            }
-        }
-        
-        let speech = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { status in
-                continuation.resume(returning: status == .authorized)
-            }
-        }
-        
-        return (microphone, speech)
+        await Permissions.requestVoice()
     }
     
     // MARK: - 录音

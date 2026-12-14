@@ -15,12 +15,17 @@ import ApplicationServices
 /// 只出现一次的引导卡片：列出现有的快捷键与缺失的权限。
 /// 快捷键显示的是**当前实际注册**的键，而不是写死的默认值。
 struct OnboardingView: View {
-    let onOpenSettings: () -> Void
+    let onOpenSettings: (SettingsTab) -> Void
     let onDismiss: () -> Void
+    
+    @ObservedObject private var engineManager = EngineManager.shared
     
     private func shortcut(for action: HotKeyAction) -> String {
         HotKeyManager.shared.shortcut(for: action)?.displayString ?? "未设置"
     }
+    
+    /// 还没有任何可用模型：这是第一次使用真正卡住的地方
+    private var needsEngine: Bool { engineManager.engines.isEmpty }
     
     private var missingPermissions: [String] {
         var missing: [String] = []
@@ -30,6 +35,10 @@ struct OnboardingView: View {
         }
         if VoiceInputService.needsPermission {
             missing.append("麦克风与语音")
+        }
+        // 屏幕录制只有 ⌥C 截图用，漏了它会显示「权限齐全」但一按 ⌥C 就失败
+        if !Permissions.screenRecordingGranted {
+            missing.append("屏幕录制（截图用，可稍后）")
         }
         return missing
     }
@@ -41,6 +50,26 @@ struct OnboardingView: View {
                     .foregroundColor(.blue)
                 Text("欢迎使用 KoK")
                     .font(.headline)
+            }
+            
+            if needsEngine {
+                // 最重要的一步：没有服务商，App 什么都做不了。
+                // 按钮直接落到设置 ▸ 引擎，而不是让人自己去状态栏右键菜单里找。
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("还差一步：添加一个模型服务商", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundColor(.orange)
+                    Text("填一把 API Key，勾选要用的模型，就能开始翻译。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Button("去添加服务商") { onOpenSettings(.engine) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.08))
+                .cornerRadius(8)
             }
             
             VStack(alignment: .leading, spacing: 6) {
@@ -68,7 +97,7 @@ struct OnboardingView: View {
             }
             
             HStack {
-                Button("打开设置") { onOpenSettings() }
+                Button("打开设置") { onOpenSettings(needsEngine ? .engine : .general) }
                 Spacer()
                 Button("知道了") { onDismiss() }
                     .buttonStyle(.borderedProminent)

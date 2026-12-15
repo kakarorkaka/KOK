@@ -60,6 +60,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.handlers[.screenshot] = {
             ChatPanelController.shared.captureScreenshot()
         }
+
+        // Fn 是单独监听的（Carbon 不能注册纯 Fn 键）。默认开启，可在设置里关。
+        // 这个监听只负责按下/松开；两个入口的互斥在 VoiceTypingController 里。
+        FunctionKeyMonitor.shared.startIfEnabled()
         
         // 2.5 主线程心跳：每秒一次，冻住时文件停更，便于事后定位
         Diagnostics.heartbeat()

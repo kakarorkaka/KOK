@@ -19,6 +19,20 @@ import SwiftUI
 final class VoiceTypingController {
     static let shared = VoiceTypingController()
 
+    /// 谁按下了这次说话：全局快捷键还是 Fn。
+    /// 两个入口同时按到时，只让启动它的那个入口负责松手收尾。
+    enum Trigger {
+        case shortcut
+        case functionKey
+
+        var name: String {
+            switch self {
+            case .shortcut: return "shortcut"
+            case .functionKey: return "fn"
+            }
+        }
+    }
+
     private enum InsertResult {
         case inserted
         case noTarget
@@ -37,6 +51,7 @@ final class VoiceTypingController {
     private var resetTask: Task<Void, Never>?
     private var maxDurationTask: Task<Void, Never>?
     private var isPressed = false
+    private var activeTrigger: Trigger?
     private var targetApp: NSRunningApplication?
 
     private static let polishPrompt = """
@@ -66,8 +81,8 @@ final class VoiceTypingController {
 
     // MARK: - 热键
 
-    func keyDown() {
-        guard model.phase == .idle, finalizeTask == nil else { return }
+    func keyDown(_ trigger: Trigger = .shortcut) {
+        guard model.phase == .idle, finalizeTask == nil, activeTrigger == nil else { return }
 
         // 和 ⌘3 的语音提问互斥：两边同时开 AVAudioEngine 会抢麦克风。
         if ChatPanelController.shared.viewModel.isListening
@@ -82,6 +97,8 @@ final class VoiceTypingController {
         model.message = ""
         model.phase = .requestingPermission
         isPressed = true
+        activeTrigger = trigger
+        Diagnostics.log("voice-typing: down trigger=\(trigger.name) target=\(target.localizedName ?? "unknown")")
         resetTask?.cancel()
         resetTask = nil
         hud.show()
@@ -99,7 +116,7 @@ final class VoiceTypingController {
                 }
             }
 
-            guard !Task.isCancelled, self.isPressed else {
+            guard !Task.isCancelled, self.isPressed, self.activeTrigger == trigger else {
                 self.cancelPendingStart()
                 return
             }
@@ -121,9 +138,11 @@ final class VoiceTypingController {
         }
     }
 
-    func keyUp() {
-        guard isPressed else { return }
+    func keyUp(_ trigger: Trigger = .shortcut) {
+        guard isPressed, activeTrigger == trigger else { return }
+        Diagnostics.log("voice-typing: up trigger=\(trigger.name) phase=\(model.phase)")
         isPressed = false
+        activeTrigger = nil
 
         switch model.phase {
         case .listening:
@@ -297,6 +316,7 @@ final class VoiceTypingController {
         model.phase = .idle
         model.targetAppName = ""
         targetApp = nil
+        activeTrigger = nil
         stopMaxDurationTimer()
         hud.hide()
     }
@@ -334,6 +354,7 @@ final class VoiceTypingController {
         model.targetAppName = ""
         targetApp = nil
         isPressed = false
+        activeTrigger = nil
         startTask = nil
         voice.cancel()
         hud.hide()
@@ -346,6 +367,7 @@ final class VoiceTypingController {
             guard !Task.isCancelled else { return }
             guard let self, self.model.phase == .listening else { return }
             self.isPressed = false
+            self.activeTrigger = nil
             self.finish()
         }
     }

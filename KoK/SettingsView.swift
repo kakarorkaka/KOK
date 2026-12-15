@@ -73,6 +73,7 @@ struct SettingsFooter: View {
 
 struct GeneralSettingsTab: View {
     @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
+    @AppStorage("voice_typing_fn_enabled") private var voiceTypingFnEnabled = true
     @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
     @AppStorage("keep_conversation") private var keepConversation = false
     
@@ -127,7 +128,7 @@ struct GeneralSettingsTab: View {
                     refreshPermissions()
                 }
                 
-                permissionRow("辅助功能（读取选区、插入文字、语音 Esc 取消）", granted: axTrusted) {
+                permissionRow("辅助功能（读取选区、插入文字、Fn 监听、语音 Esc 取消）", granted: axTrusted) {
                     Permissions.grantAccessibility()
                     refreshPermissions()
                 }
@@ -138,11 +139,16 @@ struct GeneralSettingsTab: View {
             }
 
             Section {
+                Toggle("按住 Fn 键说话", isOn: $voiceTypingFnEnabled)
+                    .onChange(of: voiceTypingFnEnabled) { _, newValue in
+                        FunctionKeyMonitor.shared.setEnabled(newValue)
+                    }
+
                 Toggle("语音输入后 AI 整理", isOn: $voiceTypingPolish)
             } header: {
                 Text("语音输入")
             } footer: {
-                SettingsFooter("按住「语音输入」快捷键说话，松开后插入当前光标；整理使用当前对话引擎，关闭则直接插入原始转写。")
+                SettingsFooter("按住 Fn 或「语音输入」快捷键都能说话，关闭只停用 Fn。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。整理使用当前对话引擎，关闭则直接插入原始转写。")
             }
             
             Section {
@@ -178,10 +184,14 @@ struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { refreshPermissions() }
+        .onAppear {
+            refreshPermissions()
+            FunctionKeyMonitor.shared.ensureRunningIfEnabled()
+        }
         // 去系统设置勾完权限回来，状态要立刻变绿：不能只在 onAppear 刷一次
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissions()
+            FunctionKeyMonitor.shared.ensureRunningIfEnabled()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             refreshPermissions()

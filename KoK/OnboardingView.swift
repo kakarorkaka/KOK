@@ -81,7 +81,7 @@ struct OnboardingView: View {
             .background(Color.primary.opacity(0.04))
             .cornerRadius(8)
             
-            Text("译文出来后可 ⌘↩ 替换回原处；选中文字后按住说话，问的也是这段内容。语音输入不需要选区，会直接落进当前光标。")
+            Text("译文出来后可 ⌘↩ 替换回原处；选中文字后按住说话，问的也是这段内容。语音输入不需要选区，会直接落进当前光标；按住 Fn 也可以（可在设置里关）。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

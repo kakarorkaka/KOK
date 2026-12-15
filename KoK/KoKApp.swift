@@ -9,6 +9,7 @@ import SwiftUI
 import HotKey
 import ServiceManagement
 import ApplicationServices
+import Darwin
 
 @main
 struct KoKApp: App {
@@ -36,6 +37,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 1. 引擎配置必须立刻加载：它负责把旧版扁平结构迁移成「服务商 → 模型」，
         //    越早跑越不容易和用户的首次操作撞上。实测耗时 < 10ms。
         _ = EngineManager.shared
+
+        // 开发用：KOK_EVAL_MANIFEST 指定清单时只跑离线评测，不启动快捷键/状态栏。
+        if VoiceEvaluationRunner.isRequested {
+            Task { @MainActor in
+                let code = await VoiceEvaluationRunner.run()
+                exit(code)
+            }
+            return
+        }
         
         // 2. 注册全局快捷键（每个动作一个）
         //   ⌘2 = 抓取选中内容 → 按当前动作立即处理

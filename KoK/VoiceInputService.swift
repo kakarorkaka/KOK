@@ -83,7 +83,7 @@ final class VoiceInputService: ObservableObject {
     
     /// 识别器的上下文提示词：不需要覆盖所有词，主要覆盖高频的英文技术词，
     /// 让「这个 API 的 error 怎么解」不被识别成完全不同的中文。
-    private static let builtInTerms: [String] = [
+    static let builtInTerms: [String] = [
         "API", "API Key", "JSON", "HTTP", "HTTPS", "URL", "SDK", "CLI",
         "bug", "error", "log", "stack trace", "commit", "branch", "merge",
         "pull request", "PR", "issue", "token", "prompt", "model", "agent",

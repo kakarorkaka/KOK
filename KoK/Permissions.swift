@@ -74,6 +74,22 @@ enum Permissions {
         
         return (microphone, speech)
     }
+
+    /// 只申请语音识别；文件转写不需要麦克风。
+    static func requestSpeech() async -> Bool {
+        switch speechStatus {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { status in
+                    continuation.resume(returning: status == .authorized)
+                }
+            }
+        default:
+            return false
+        }
+    }
     
     // MARK: - 「去授权」：按状态分流
     

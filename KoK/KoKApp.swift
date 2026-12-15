@@ -145,6 +145,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
             menu.addItem(settingsItem)
             
+            let voiceItem = NSMenuItem(title: "语音设置…", action: #selector(openVoiceSettings), keyEquivalent: "")
+            menu.addItem(voiceItem)
+
             menu.addItem(NSMenuItem.separator())
             
             let launchItem = NSMenuItem(title: "开机自启动", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
@@ -206,6 +209,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc func openSettings() {
         showSettings(tab: nil)
+    }
+
+    @objc func openVoiceSettings() {
+        showSettings(tab: .voice)
     }
     
     /// 打开设置窗口；指定 tab 时切到对应页签（引导卡与面板错误条的「去设置」用）

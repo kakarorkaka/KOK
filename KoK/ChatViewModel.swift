@@ -1126,11 +1126,15 @@ final class ChatViewModel: ObservableObject {
             let engineTerms = self.engineManager.providers.flatMap { provider in
                 [provider.name] + provider.models.map(\.name)
             }
+            var seenTerms = Set<String>()
+            let hints = (VoiceDictionaryStore.shared.terms + engineTerms).filter {
+                seenTerms.insert($0.lowercased()).inserted
+            }
             
             do {
                 try self.voice.start(
                     localeIdentifier: self.engineManager.voiceLocale,
-                    contextualStrings: Array(engineTerms.prefix(24))
+                    contextualStrings: Array(hints.prefix(24))
                 )
             } catch {
                 self.voiceError = error.localizedDescription

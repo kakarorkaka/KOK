@@ -2,7 +2,8 @@
 //  FunctionKeyMonitor.swift
 //  KoK
 //
-//  Fn 键的全局监听：按住 Fn 说话，松开收尾。
+//  Fn 键的全局监听：把按下/松开交给 VoiceTypingController，
+//  由它按「点按开关 / 按住说话」设置决定如何启停。
 //
 //  普通全局快捷键（Carbon RegisterEventHotKey）不能注册单独的 Fn 键，
 //  所以这里用一个 CGEvent tap 看 flagsChanged / Fn keyDown / keyUp。
@@ -26,7 +27,6 @@ final class FunctionKeyMonitor {
     private var localMonitor: Any?
 
     private var physicalFnDown = false
-    private var triggeredByFn = false
     private var isEnabled = false
 
     private init() {}
@@ -66,7 +66,6 @@ final class FunctionKeyMonitor {
     private func start() {
         guard eventTap == nil, globalMonitor == nil, localMonitor == nil else { return }
         physicalFnDown = false
-        triggeredByFn = false
         isEnabled = true
         installNSEventMonitors()
 
@@ -96,10 +95,7 @@ final class FunctionKeyMonitor {
     }
 
     private func stop() {
-        if triggeredByFn {
-            triggeredByFn = false
-            VoiceTypingController.shared.keyUp(.functionKey)
-        }
+        VoiceTypingController.shared.functionKeyMonitorStopped()
         physicalFnDown = false
 
         if let eventTap {
@@ -214,16 +210,13 @@ final class FunctionKeyMonitor {
                 Diagnostics.log("fn: Fn pressed with other modifiers; ignored (\(source))")
                 return
             }
-            triggeredByFn = true
             Diagnostics.log("fn: down (\(source))")
-            VoiceTypingController.shared.keyDown(.functionKey)
+            VoiceTypingController.shared.functionKeyDown()
         } else {
             guard physicalFnDown else { return }
             physicalFnDown = false
-            guard triggeredByFn else { return }
-            triggeredByFn = false
             Diagnostics.log("fn: up (\(source))")
-            VoiceTypingController.shared.keyUp(.functionKey)
+            VoiceTypingController.shared.functionKeyUp()
         }
     }
 

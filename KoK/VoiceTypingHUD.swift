@@ -44,6 +44,7 @@ final class VoiceTypingHUDModel: ObservableObject {
     @Published var phase: VoiceTypingPhase = .idle
     @Published var message = ""
     @Published var targetAppName = ""
+    @Published var finishHint = ""
 }
 
 // MARK: - HUD
@@ -80,7 +81,7 @@ struct VoiceTypingHUDView: View {
         case .requestingPermission:
             return "请在系统弹窗中允许麦克风与语音识别"
         case .listening:
-            return voice.transcript.isEmpty ? "说吧，松开后插入光标" : voice.transcript
+            return voice.transcript.isEmpty ? "说吧，说完会落入当前光标" : voice.transcript
         case .transcribing:
             return voice.transcript.isEmpty ? "正在转写…" : voice.transcript
         case .polishing:
@@ -97,15 +98,15 @@ struct VoiceTypingHUDView: View {
     private var hintText: String {
         switch model.phase {
         case .requestingPermission:
-            return "授权后需要重新按住说话"
+            return "授权完成后再开始"
         case .listening:
-            return "松开后落入当前光标"
+            return model.finishHint.isEmpty ? "松开后落入当前光标" : model.finishHint
         case .transcribing, .polishing, .inserting:
             return "稍等一下"
         case .done:
             return "⌘Z 可在原 App 里撤销"
         case .failed:
-            return "再按住说一次"
+            return "再说一次"
         case .idle:
             return ""
         }

@@ -6,12 +6,13 @@
 //  而是把整理后的文字直接插回当前光标。
 //
 //  第一版的范围刻意很小：
-//  - 按住热键说话，松开转写；
+//  - 按住 ⌥V，或点按 Fn 开始/再点结束；
 //  - 可选地用当前对话引擎做一次轻量整理；
 //  - 通过剪贴板 + ⌘V 插入目标 App，插入失败就把文字放回 KoK 输入框。
 //
 
 import AppKit
+import Carbon
 import Foundation
 import SwiftUI
 
@@ -33,10 +34,26 @@ final class VoiceTypingController {
         }
     }
 
+    /// Fn 的两种触发方式：点按开关（和 Typeless 一样）或按住说话。
+    enum FnMode: String, CaseIterable, Identifiable {
+        case toggle
+        case hold
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .toggle: return "点按 Fn 开始 / 结束"
+            case .hold: return "按住 Fn 说话"
+            }
+        }
+    }
+
     private enum InsertResult {
         case inserted
         case noTarget
         case needsAccessibility
+        case secureInput
     }
 
     let model: VoiceTypingHUDModel
@@ -45,6 +62,7 @@ final class VoiceTypingController {
     private let hud: VoiceTypingHUDController
     private let llm = LLMClient()
     private let engineManager = EngineManager.shared
+    private let escapeMonitor = VoiceEscapeMonitor()
 
     private var startTask: Task<Void, Never>?
     private var finalizeTask: Task<Void, Never>?
@@ -79,6 +97,11 @@ final class VoiceTypingController {
         model.phase != .idle
     }
 
+    private var fnMode: FnMode {
+        let raw = UserDefaults.standard.string(forKey: "voice_typing_fn_mode") ?? ""
+        return FnMode(rawValue: raw) ?? .toggle
+    }
+
     // MARK: - 热键
 
     func keyDown(_ trigger: Trigger = .shortcut) {
@@ -98,10 +121,16 @@ final class VoiceTypingController {
         model.phase = .requestingPermission
         isPressed = true
         activeTrigger = trigger
+        let isToggle = trigger == .functionKey && fnMode == .toggle
+        let escapeHint = Permissions.accessibilityTrusted ? " · Esc 取消" : ""
+        model.finishHint = (isToggle ? "再按 Fn 结束" : "松开后插入光标") + escapeHint
         Diagnostics.log("voice-typing: down trigger=\(trigger.name) target=\(target.localizedName ?? "unknown")")
         resetTask?.cancel()
         resetTask = nil
         hud.show()
+        escapeMonitor.start { [weak self] in
+            self?.cancel()
+        }
 
         startTask?.cancel()
         startTask = Task { @MainActor [weak self] in
@@ -124,11 +153,15 @@ final class VoiceTypingController {
             let engineTerms = self.engineManager.providers.flatMap { provider in
                 [provider.name] + provider.models.map(\.name)
             }
+            var seen = Set<String>()
+            let hints = (VoiceDictionaryStore.shared.terms + engineTerms).filter {
+                seen.insert($0.lowercased()).inserted
+            }
 
             do {
                 try self.voice.start(
                     localeIdentifier: self.engineManager.voiceLocale,
-                    contextualStrings: Array(engineTerms.prefix(24))
+                    contextualStrings: Array(hints.prefix(24))
                 )
                 self.model.phase = .listening
                 self.startMaxDurationTimer()
@@ -157,11 +190,39 @@ final class VoiceTypingController {
         }
     }
 
+    // MARK: - Fn 入口
+    // Fn 是单独监听的，按键的按下/松开最终都会落到这里。
+
+    func functionKeyDown() {
+        switch fnMode {
+        case .toggle:
+            if model.phase == .idle, finalizeTask == nil {
+                keyDown(.functionKey)
+            } else if activeTrigger == .functionKey,
+                      model.phase == .requestingPermission || model.phase == .listening {
+                keyUp(.functionKey)
+            }
+        case .hold:
+            keyDown(.functionKey)
+        }
+    }
+
+    func functionKeyUp() {
+        guard fnMode == .hold else { return }
+        keyUp(.functionKey)
+    }
+
+    /// Fn 监听被关闭（用户关了开关）时，收掉正在进行的 Fn 会话。
+    func functionKeyMonitorStopped() {
+        keyUp(.functionKey)
+    }
+
     // MARK: - 结束 → 转写 → 整理 → 插入
 
     private func finish() {
         guard model.phase == .listening else { return }
         stopMaxDurationTimer()
+        escapeMonitor.stop()
 
         let target = targetApp
         let start = startTask
@@ -176,7 +237,7 @@ final class VoiceTypingController {
             self.startTask = nil
 
             guard self.voice.isRecording else {
-                self.fail(self.voice.errorMessage ?? "录音没有开始，再按住说一次")
+                self.fail(self.voice.errorMessage ?? "录音没有开始，再说一次")
                 return
             }
 
@@ -185,18 +246,23 @@ final class VoiceTypingController {
 
             let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty else {
-                self.fail(self.voice.errorMessage ?? "没听出内容，再按住说一次")
+                self.fail(self.voice.errorMessage ?? "没听出内容，再说一次")
                 return
             }
 
             var finalText = cleaned
             if self.shouldPolish, let config = self.engineManager.selectedChatEngine {
                 self.model.phase = .polishing
-                if let polished = await self.polishWithTimeout(cleaned, using: config),
+                if let polished = await self.polishWithTimeout(cleaned, using: config, target: target),
                    !polished.isEmpty {
                     finalText = polished
                 }
             }
+
+            VoiceHistoryStore.shared.add(
+                text: finalText,
+                targetApp: target?.localizedName ?? ""
+            )
 
             self.model.phase = .inserting
             let result = await self.insert(finalText, into: target)
@@ -216,6 +282,11 @@ final class VoiceTypingController {
                     message: "需要辅助功能权限才能插入文字，文字已放进输入框",
                     needsAccessibility: true
                 )
+            case .secureInput:
+                self.fallback(
+                    finalText,
+                    message: "当前 App 开启了安全输入，无法模拟粘贴；文字已放进输入框"
+                )
             }
         }
     }
@@ -224,19 +295,77 @@ final class VoiceTypingController {
         UserDefaults.standard.object(forKey: "voice_typing_polish") as? Bool ?? true
     }
 
-    private func polish(_ text: String, using config: EngineConfig) async throws -> String {
+    private var appToneEnabled: Bool {
+        UserDefaults.standard.object(forKey: "voice_typing_app_tone") as? Bool ?? true
+    }
+
+    private func systemPrompt(for target: NSRunningApplication?) -> String {
+        var prompt = Self.polishPrompt
+
+        let terms = VoiceDictionaryStore.shared.terms
+        if !terms.isEmpty {
+            prompt += "\n\n用户自定义词典（出现这些词时优先按此拼写，不要擅自替换）：\n"
+            prompt += terms.prefix(50).joined(separator: "、")
+        }
+
+        if appToneEnabled {
+            prompt += "\n\n" + toneInstruction(for: target)
+        }
+
+        return prompt
+    }
+
+    /// Typeless 会按目标 App 调语气；这里先做一套内置映射，
+    /// 不引入额外的设置负担。用户词典和这层提示都只在本机拼进请求里。
+    private func toneInstruction(for target: NSRunningApplication?) -> String {
+        guard let target, let name = target.localizedName, !name.isEmpty else {
+            return "当前没有可靠的目标 App 信息。请输出自然、清晰、可直接发送的书面语。"
+        }
+
+        let id = (target.bundleIdentifier ?? "").lowercased()
+        let lowerName = name.lowercased()
+
+        let mailTokens = ["mail", "outlook", "邮件", "foxmail", "spark"]
+        let chatTokens = ["wechat", "微信", "slack", "telegram", "discord", "whatsapp", "messages", "imessage", "qq"]
+        let codeTokens = ["xcode", "terminal", "iterm", "vscode", "visual studio code", "cursor", "warp"]
+        let docTokens = ["notes", "备忘录", "obsidian", "notion", "bear", "pages", "word"]
+
+        if mailTokens.contains(where: { id.contains($0) || lowerName.contains($0) }) {
+            return "当前目标 App：\(name)（邮件/正式沟通）。语气正式、结构清晰，避免口语、俚语和随意的缩写。"
+        }
+        if chatTokens.contains(where: { id.contains($0) || lowerName.contains($0) }) {
+            return "当前目标 App：\(name)（即时通讯）。语气自然、口语化、简洁，像平时聊天，不要过度书面化。"
+        }
+        if codeTokens.contains(where: { id.contains($0) || lowerName.contains($0) }) {
+            return "当前目标 App：\(name)（代码/终端）。保留代码、命令、标识符、日志、路径和数字，不要擅自格式化或改写命令。"
+        }
+        if docTokens.contains(where: { id.contains($0) || lowerName.contains($0) }) {
+            return "当前目标 App：\(name)（笔记/文档）。结构清晰、分句自然，必要时用短段落或列表表达。"
+        }
+        return "当前目标 App：\(name)。根据该 App 的使用场景，选择自然、合适的语气。"
+    }
+
+    private func polish(
+        _ text: String,
+        using config: EngineConfig,
+        target: NSRunningApplication?
+    ) async throws -> String {
         let messages = [
-            ChatMessage(role: .system, content: Self.polishPrompt),
+            ChatMessage(role: .system, content: systemPrompt(for: target)),
             ChatMessage(role: .user, content: text)
         ]
         let output = try await llm.complete(messages: messages, using: config)
         return output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func polishWithTimeout(_ text: String, using config: EngineConfig) async -> String? {
+    private func polishWithTimeout(
+        _ text: String,
+        using config: EngineConfig,
+        target: NSRunningApplication?
+    ) async -> String? {
         await withTaskGroup(of: String?.self) { group in
             group.addTask { @MainActor in
-                try? await self.polish(text, using: config)
+                try? await self.polish(text, using: config, target: target)
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(Self.polishTimeoutSeconds * 1_000_000_000))
@@ -254,6 +383,7 @@ final class VoiceTypingController {
     ) async -> InsertResult {
         guard let target, !target.isTerminated else { return .noTarget }
         guard Permissions.accessibilityTrusted else { return .needsAccessibility }
+        guard !IsSecureEventInputEnabled() else { return .secureInput }
 
         // 权限弹窗 / HUD 都不应该改变目标；但万一焦点被挪走，插回去之前先确认一次。
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.processIdentifier {
@@ -289,6 +419,7 @@ final class VoiceTypingController {
         model.phase = .failed
         model.message = message
         stopMaxDurationTimer()
+        escapeMonitor.stop()
         hud.hide(after: 1.8)
         scheduleReset(after: 2.0)
     }
@@ -297,6 +428,7 @@ final class VoiceTypingController {
         model.phase = .failed
         model.message = "没有麦克风或语音识别权限"
         stopMaxDurationTimer()
+        escapeMonitor.stop()
         hud.hide(after: 1.5)
         StatusToast.shared.show(
             message: "语音输入需要麦克风与语音识别权限",
@@ -315,9 +447,35 @@ final class VoiceTypingController {
         guard model.phase == .requestingPermission else { return }
         model.phase = .idle
         model.targetAppName = ""
+        model.finishHint = ""
         targetApp = nil
         activeTrigger = nil
         stopMaxDurationTimer()
+        escapeMonitor.stop()
+        hud.hide()
+    }
+
+    /// Esc 取消当前这轮语音：不落字、不写历史、不把半截转写塞进面板。
+    /// 只处理录音/等权限阶段；转写中或已经插入的阶段不在这里硬取消。
+    private func cancel() {
+        guard model.phase == .listening || model.phase == .requestingPermission else { return }
+        Diagnostics.log("voice-typing: cancel")
+
+        startTask?.cancel()
+        startTask = nil
+        finalizeTask?.cancel()
+        finalizeTask = nil
+        stopMaxDurationTimer()
+        escapeMonitor.stop()
+        voice.cancel()
+
+        isPressed = false
+        activeTrigger = nil
+        targetApp = nil
+        model.phase = .idle
+        model.message = ""
+        model.targetAppName = ""
+        model.finishHint = ""
         hud.hide()
     }
 
@@ -328,6 +486,7 @@ final class VoiceTypingController {
     ) {
         model.phase = .failed
         model.message = message
+        escapeMonitor.stop()
         hud.hide(after: 1.0)
         ChatPanelController.shared.presentDictationFallback(
             text: text,
@@ -352,10 +511,12 @@ final class VoiceTypingController {
         model.phase = .idle
         model.message = ""
         model.targetAppName = ""
+        model.finishHint = ""
         targetApp = nil
         isPressed = false
         activeTrigger = nil
         startTask = nil
+        escapeMonitor.stop()
         voice.cancel()
         hud.hide()
     }

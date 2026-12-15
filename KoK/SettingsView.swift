@@ -12,9 +12,9 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置窗口的三个页签
+/// 设置窗口的四个页签
 enum SettingsTab: String, Hashable, CaseIterable {
-    case general, engine, prompt
+    case general, voice, engine, prompt
 }
 
 /// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
@@ -34,12 +34,17 @@ struct SettingsView: View {
                 .tabItem { Label("通用", systemImage: "gear") }
                 .tag(SettingsTab.general)
             
-            // Tab 2: 引擎管理
+            // Tab 2: 语音输入 / 词典 / 历史
+            VoiceSettingsTab()
+                .tabItem { Label("语音", systemImage: "waveform") }
+                .tag(SettingsTab.voice)
+
+            // Tab 3: 引擎管理
             EngineSettingsTab()
                 .tabItem { Label("引擎", systemImage: "server.rack") }
                 .tag(SettingsTab.engine)
             
-            // Tab 3: 提示词
+            // Tab 4: 提示词
             PromptSettingsTab()
                 .tabItem { Label("提示词", systemImage: "text.bubble") }
                 .tag(SettingsTab.prompt)
@@ -73,8 +78,6 @@ struct SettingsFooter: View {
 
 struct GeneralSettingsTab: View {
     @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
-    @AppStorage("voice_typing_fn_enabled") private var voiceTypingFnEnabled = true
-    @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
     @AppStorage("keep_conversation") private var keepConversation = false
     
     @State private var launchAtLogin: Bool = {
@@ -135,20 +138,7 @@ struct GeneralSettingsTab: View {
             } header: {
                 Text("权限")
             } footer: {
-                SettingsFooter("语音识别在本机完成，录音不出设备；开启「语音输入后 AI 整理」时，转写文字会发给当前对话引擎。授权后回到这里，状态会立刻更新。")
-            }
-
-            Section {
-                Toggle("按住 Fn 键说话", isOn: $voiceTypingFnEnabled)
-                    .onChange(of: voiceTypingFnEnabled) { _, newValue in
-                        FunctionKeyMonitor.shared.setEnabled(newValue)
-                    }
-
-                Toggle("语音输入后 AI 整理", isOn: $voiceTypingPolish)
-            } header: {
-                Text("语音输入")
-            } footer: {
-                SettingsFooter("按住 Fn 或「语音输入」快捷键都能说话，关闭只停用 Fn。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。整理使用当前对话引擎，关闭则直接插入原始转写。")
+                SettingsFooter("语音识别在本机完成，录音不出设备；语音输入页里开启 AI 整理时，转写文字会发给当前对话引擎。授权后回到这里，状态会立刻更新。")
             }
             
             Section {

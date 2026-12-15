@@ -53,6 +53,16 @@ spctl --assess --type execute --verbose=4 \
 
 应显示 `accepted` / `source=Notarized Developer ID`。
 
+## 2.5 Hardened Runtime 权限（重要）
+
+发布签名必须带 `Config/KoK.entitlements`，脚本已经加上 `--entitlements` 并在签名后校验：
+
+- `com.apple.security.device.audio-input`
+- `com.apple.security.personal-information.speech-recognition`
+
+少了 `audio-input` 时，系统设置里的麦克风开关可能显示已授权，但 TCC 仍会拒绝麦克风，
+App 会报「没有麦克风权限」。Xcode 工程里的 Release app 配置也开启了 Hardened Runtime。
+
 ## 3. 发布到 GitHub Releases
 
 ```bash

@@ -367,12 +367,16 @@ struct KOKTonalButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(KOKType.label.weight(.semibold))
-                .foregroundStyle(KOKAccent.strong)
+                .foregroundStyle(KOKColor.ink)
                 .padding(.horizontal, compact ? 8 : 12)
                 .frame(height: compact ? 26 : 32)
                 .background(
-                    KOKAccent.base.opacity(configuration.isPressed ? 0.20 : (hovering ? 0.16 : 0.12)),
+                    KOKColor.ink.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.10 : 0.065)),
                     in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                        .stroke(KOKColor.hairline, lineWidth: 1)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
                 .onHover { hovering = $0 }

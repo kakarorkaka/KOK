@@ -42,6 +42,27 @@ enum DebugPreviewRenderer {
             size: NSSize(width: 380, height: 140),
             to: "/tmp/kok-preview-hud.png"
         )
+
+        let longHudModel = VoiceTypingHUDModel()
+        longHudModel.phase = .listening
+        longHudModel.targetAppName = "备忘录"
+        longHudModel.finishHint = "松开后落入当前光标"
+        let longHudVoice = VoiceInputService()
+        longHudVoice.debugConfigure(
+            transcript: String(
+                repeating: "这是一段较长的实时转写示例，用来检查语音输入的预览框会不会随内容长高，并在更长的转写里显示更多行。",
+                count: 6
+            ),
+            level: 0.62
+        )
+        let longHUDHost = NSHostingView(rootView: VoiceTypingHUDView(model: longHudModel, voice: longHudVoice))
+        longHUDHost.layoutSubtreeIfNeeded()
+        let longHUDHeight = max(140, longHUDHost.fittingSize.height)
+        render(
+            VoiceTypingHUDView(model: longHudModel, voice: longHudVoice),
+            size: NSSize(width: 380, height: longHUDHeight),
+            to: "/tmp/kok-preview-hud-long.png"
+        )
     }
 
     private static func render<V: View>(_ view: V, size: NSSize, to path: String) {

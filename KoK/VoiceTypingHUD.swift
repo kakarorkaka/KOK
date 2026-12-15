@@ -54,6 +54,8 @@ final class VoiceTypingHUDModel: ObservableObject {
 struct VoiceTypingHUDView: View {
     @ObservedObject var model: VoiceTypingHUDModel
     @ObservedObject var voice: VoiceInputService
+    /// 转写变长时把内容高度报给面板，窗口跟着长高，避免只显示三行。
+    var onHeightChange: ((CGFloat) -> Void)? = nil
 
     private var iconName: String {
         switch model.phase {
@@ -163,7 +165,7 @@ struct VoiceTypingHUDView: View {
                 }
             }
 
-            HStack(alignment: .center, spacing: 9) {
+            HStack(alignment: .top, spacing: 9) {
                 if model.phase == .listening {
                     KOKWaveform(
                         level: voice.audioLevel,
@@ -179,7 +181,6 @@ struct VoiceTypingHUDView: View {
                     .font(KOKType.hud)
                     .lineSpacing(3)
                     .foregroundStyle(model.phase == .listening && voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
-                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -194,7 +195,9 @@ struct VoiceTypingHUDView: View {
         .padding(.horizontal, 14)
         .padding(.top, 12)
         .padding(.bottom, 11)
-        .frame(width: 380, height: 140, alignment: .topLeading)
+        .frame(width: 380)
+        .frame(minHeight: 140, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
         .background {
             RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -206,6 +209,11 @@ struct VoiceTypingHUDView: View {
         )
         .shadow(color: KOKColor.windowShadow, radius: 18, y: 8)
         .accessibilityElement(children: .combine)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { _, height in
+            onHeightChange?(height)
+        }
     }
 }
 
@@ -215,6 +223,7 @@ struct VoiceTypingHUDView: View {
 final class VoiceTypingHUDController {
     private let panel: NSPanel
     private var hideTask: Task<Void, Never>?
+    private var screenVisibleFrame: NSRect?
 
     init(model: VoiceTypingHUDModel, voice: VoiceInputService) {
         let panel = NSPanel(
@@ -223,6 +232,7 @@ final class VoiceTypingHUDController {
             backing: .buffered,
             defer: false
         )
+        self.panel = panel
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -231,8 +241,13 @@ final class VoiceTypingHUDController {
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: VoiceTypingHUDView(model: model, voice: voice))
-        self.panel = panel
+        panel.contentView = NSHostingView(
+            rootView: VoiceTypingHUDView(model: model, voice: voice) { [weak self] height in
+                DispatchQueue.main.async {
+                    self?.applyContentHeight(height)
+                }
+            }
+        )
     }
 
     func show() {
@@ -242,6 +257,7 @@ final class VoiceTypingHUDController {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
         if let visibleFrame = screen?.visibleFrame {
+            screenVisibleFrame = visibleFrame
             var origin = NSPoint(
                 x: mouse.x + 14,
                 y: mouse.y - panel.frame.height - 14
@@ -263,6 +279,39 @@ final class VoiceTypingHUDController {
 
         // 用 orderFrontRegardless 而不是 makeKeyAndOrderFront：HUD 不能抢走目标 App 的键盘焦点。
         panel.orderFrontRegardless()
+    }
+
+    /// HUD 高度随转写内容变化：
+    /// 通常保持上沿不动向下长；撞到屏幕底部就整体上移，极端长文本时优先保住底部最新内容。
+    private func applyContentHeight(_ height: CGFloat) {
+        let newHeight = max(140, height)
+        guard abs(panel.frame.height - newHeight) > 0.5 else { return }
+
+        var frame = panel.frame
+        let top = frame.maxY
+        frame.size.height = newHeight
+        frame.origin.y = top - newHeight
+
+        if let visible = screenVisibleFrame {
+            if newHeight <= visible.height {
+                if frame.minY < visible.minY { frame.origin.y = visible.minY }
+                if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - newHeight }
+            } else {
+                frame.origin.y = visible.minY
+            }
+            if frame.maxX > visible.maxX { frame.origin.x = visible.maxX - frame.width }
+            if frame.minX < visible.minX { frame.origin.x = visible.minX }
+        }
+
+        if panel.isVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                context.allowsImplicitAnimation = true
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true)
+        }
     }
 
     func hide(after seconds: TimeInterval? = nil) {

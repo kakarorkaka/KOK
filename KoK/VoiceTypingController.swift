@@ -71,6 +71,7 @@ final class VoiceTypingController {
     private var isPressed = false
     private var activeTrigger: Trigger?
     private var targetApp: NSRunningApplication?
+    private var recordingStartedAt: Date?
 
     private static let polishPrompt = """
     你是语音输入的后处理助手。把用户口述的内容整理成清晰、自然、可直接发送的书面文字：
@@ -121,6 +122,7 @@ final class VoiceTypingController {
         model.phase = .requestingPermission
         isPressed = true
         activeTrigger = trigger
+        recordingStartedAt = nil
         let isToggle = trigger == .functionKey && fnMode == .toggle
         let escapeHint = Permissions.accessibilityTrusted ? " · Esc 取消" : ""
         model.finishHint = (isToggle ? "再按 Fn 结束" : "松开后插入光标") + escapeHint
@@ -163,6 +165,7 @@ final class VoiceTypingController {
                     localeIdentifier: self.engineManager.voiceLocale,
                     contextualStrings: Array(hints.prefix(24))
                 )
+                self.recordingStartedAt = Date()
                 self.model.phase = .listening
                 self.startMaxDurationTimer()
             } catch {
@@ -226,6 +229,8 @@ final class VoiceTypingController {
 
         let target = targetApp
         let start = startTask
+        let releaseAt = Date()
+        let recordingStart = recordingStartedAt
         model.phase = .transcribing
 
         finalizeTask?.cancel()
@@ -241,21 +246,54 @@ final class VoiceTypingController {
                 return
             }
 
+            let sttStart = Date()
             let raw = await self.voice.finish()
+            let sttEnd = Date()
             guard !Task.isCancelled else { return }
 
             let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty else {
+                self.recordMetric(
+                    target: target,
+                    recordingStart: recordingStart,
+                    releaseAt: releaseAt,
+                    sttStart: sttStart,
+                    sttEnd: sttEnd,
+                    llmLatency: nil,
+                    insertLatency: nil,
+                    usage: nil,
+                    rawChars: 0,
+                    finalChars: nil,
+                    modelName: nil,
+                    disabledThinking: nil,
+                    usedAI: false,
+                    aiApplied: false,
+                    outcome: .emptyTranscript
+                )
                 self.fail(self.voice.errorMessage ?? "没听出内容，再说一次")
                 return
             }
 
             var finalText = cleaned
-            if self.shouldPolish, let config = self.engineManager.selectedChatEngine {
+            var usage: LLMUsage?
+            var llmLatency: TimeInterval?
+            var modelName: String?
+            var disabledThinking: Bool?
+            var usedAI = false
+            var aiApplied = false
+
+            if self.shouldPolish, let config = self.engineManager.voiceCleanupEngine {
+                usedAI = true
+                modelName = config.modelName
+                disabledThinking = self.cleanupDisableThinking
                 self.model.phase = .polishing
-                if let polished = await self.polishWithTimeout(cleaned, using: config, target: target),
-                   !polished.isEmpty {
+                let llmStart = Date()
+                let completion = await self.polishWithTimeout(cleaned, using: config, target: target)
+                llmLatency = Date().timeIntervalSince(llmStart)
+                usage = completion?.usage
+                if let polished = completion?.text, !polished.isEmpty {
                     finalText = polished
+                    aiApplied = true
                 }
             }
 
@@ -265,30 +303,104 @@ final class VoiceTypingController {
             )
 
             self.model.phase = .inserting
+            let insertStart = Date()
             let result = await self.insert(finalText, into: target)
+            let insertLatency = Date().timeIntervalSince(insertStart)
+
+            let outcome: VoiceDictationOutcome
+            let fallbackMessage: String?
+            let needsAccessibility: Bool
+            switch result {
+            case .inserted:
+                outcome = .inserted
+                fallbackMessage = nil
+                needsAccessibility = false
+            case .noTarget:
+                outcome = .fallbackNoTarget
+                fallbackMessage = "找不到可插入的窗口，文字已放进输入框"
+                needsAccessibility = false
+            case .needsAccessibility:
+                outcome = .fallbackAccessibility
+                fallbackMessage = "需要辅助功能权限才能插入文字，文字已放进输入框"
+                needsAccessibility = true
+            case .secureInput:
+                outcome = .fallbackSecureInput
+                fallbackMessage = "当前 App 开启了安全输入，无法模拟粘贴；文字已放进输入框"
+                needsAccessibility = false
+            }
+
+            self.recordMetric(
+                target: target,
+                recordingStart: recordingStart,
+                releaseAt: releaseAt,
+                sttStart: sttStart,
+                sttEnd: sttEnd,
+                llmLatency: llmLatency,
+                insertLatency: insertLatency,
+                usage: usage,
+                rawChars: cleaned.count,
+                finalChars: finalText.count,
+                modelName: modelName,
+                disabledThinking: disabledThinking,
+                usedAI: usedAI,
+                aiApplied: aiApplied,
+                outcome: outcome
+            )
+
             switch result {
             case .inserted:
                 self.model.phase = .done
                 self.hud.hide(after: 1.0)
                 self.scheduleReset(after: 1.25)
-            case .noTarget:
+            case .noTarget, .needsAccessibility, .secureInput:
                 self.fallback(
                     finalText,
-                    message: "找不到可插入的窗口，文字已放进输入框"
-                )
-            case .needsAccessibility:
-                self.fallback(
-                    finalText,
-                    message: "需要辅助功能权限才能插入文字，文字已放进输入框",
-                    needsAccessibility: true
-                )
-            case .secureInput:
-                self.fallback(
-                    finalText,
-                    message: "当前 App 开启了安全输入，无法模拟粘贴；文字已放进输入框"
+                    message: fallbackMessage ?? "文字已放进输入框",
+                    needsAccessibility: needsAccessibility
                 )
             }
         }
+    }
+
+    private func recordMetric(
+        target: NSRunningApplication?,
+        recordingStart: Date?,
+        releaseAt: Date,
+        sttStart: Date,
+        sttEnd: Date,
+        llmLatency: TimeInterval?,
+        insertLatency: TimeInterval?,
+        usage: LLMUsage?,
+        rawChars: Int?,
+        finalChars: Int?,
+        modelName: String?,
+        disabledThinking: Bool?,
+        usedAI: Bool,
+        aiApplied: Bool,
+        outcome: VoiceDictationOutcome
+    ) {
+        let metric = VoiceDictationMetric(
+            id: UUID(),
+            createdAt: Date(),
+            targetApp: target?.localizedName ?? "",
+            modelName: modelName,
+            inputTokens: usage?.inputTokens,
+            outputTokens: usage?.outputTokens,
+            cachedInputTokens: usage?.cachedInputTokens,
+            reasoningTokens: usage?.reasoningTokens,
+            rawChars: rawChars,
+            finalChars: finalChars,
+            speechDuration: recordingStart.map { releaseAt.timeIntervalSince($0) },
+            sttLatency: sttEnd.timeIntervalSince(sttStart),
+            llmLatency: llmLatency,
+            insertLatency: insertLatency,
+            totalLatency: Date().timeIntervalSince(releaseAt),
+            outcome: outcome,
+            usedAI: usedAI,
+            aiApplied: aiApplied,
+            disabledThinking: disabledThinking
+        )
+        VoiceMetricsStore.shared.record(metric)
     }
 
     private var shouldPolish: Bool {
@@ -297,6 +409,10 @@ final class VoiceTypingController {
 
     private var appToneEnabled: Bool {
         UserDefaults.standard.object(forKey: "voice_typing_app_tone") as? Bool ?? true
+    }
+
+    private var cleanupDisableThinking: Bool {
+        UserDefaults.standard.object(forKey: "voice_typing_disable_thinking") as? Bool ?? true
     }
 
     private func systemPrompt(for target: NSRunningApplication?) -> String {
@@ -349,21 +465,28 @@ final class VoiceTypingController {
         _ text: String,
         using config: EngineConfig,
         target: NSRunningApplication?
-    ) async throws -> String {
+    ) async throws -> LLMCompletion {
         let messages = [
             ChatMessage(role: .system, content: systemPrompt(for: target)),
             ChatMessage(role: .user, content: text)
         ]
-        let output = try await llm.complete(messages: messages, using: config)
-        return output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let completion = try await llm.completeWithUsage(
+            messages: messages,
+            using: config,
+            disableThinking: cleanupDisableThinking
+        )
+        return LLMCompletion(
+            text: completion.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            usage: completion.usage
+        )
     }
 
     private func polishWithTimeout(
         _ text: String,
         using config: EngineConfig,
         target: NSRunningApplication?
-    ) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
+    ) async -> LLMCompletion? {
+        await withTaskGroup(of: LLMCompletion?.self) { group in
             group.addTask { @MainActor in
                 try? await self.polish(text, using: config, target: target)
             }
@@ -408,8 +531,11 @@ final class VoiceTypingController {
         SelectionProvider.simulatePaste()
 
         // 给目标 App 一点时间消费 ⌘V，再把用户原来的剪贴板放回去。
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        snapshot.restoreIfUnchanged(expected: changeCount)
+        // 不阻塞 HUD：文字已经粘贴，恢复剪贴板可以后台做；这样不会让「已插入」白等 1.2 秒。
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            snapshot.restoreIfUnchanged(expected: changeCount)
+        }
         return .inserted
     }
 
@@ -449,6 +575,7 @@ final class VoiceTypingController {
         model.targetAppName = ""
         model.finishHint = ""
         targetApp = nil
+        recordingStartedAt = nil
         activeTrigger = nil
         stopMaxDurationTimer()
         escapeMonitor.stop()
@@ -472,6 +599,7 @@ final class VoiceTypingController {
         isPressed = false
         activeTrigger = nil
         targetApp = nil
+        recordingStartedAt = nil
         model.phase = .idle
         model.message = ""
         model.targetAppName = ""
@@ -515,6 +643,7 @@ final class VoiceTypingController {
         targetApp = nil
         isPressed = false
         activeTrigger = nil
+        recordingStartedAt = nil
         startTask = nil
         escapeMonitor.stop()
         voice.cancel()

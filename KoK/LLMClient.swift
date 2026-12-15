@@ -148,6 +148,23 @@ struct ChatMessage: Identifiable, Equatable {
     }
 }
 
+// MARK: - 用量
+
+/// provider 返回的 token 用量。字段缺失时保持 nil，不用猜测数字。
+struct LLMUsage: Equatable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let cachedInputTokens: Int?
+    let reasoningTokens: Int?
+
+    var totalTokens: Int { inputTokens + outputTokens }
+}
+
+struct LLMCompletion {
+    let text: String
+    let usage: LLMUsage?
+}
+
 // MARK: - 客户端
 
 class LLMClient {
@@ -276,12 +293,28 @@ class LLMClient {
     
     /// 非流式请求（降级路径，也用于连通性测试）
     func complete(messages: [ChatMessage], using config: EngineConfig) async throws -> String {
+        try await completeWithUsage(messages: messages, using: config).text
+    }
+
+    /// 语音整理用：保留 provider 返回的 usage，便于本地核算 token 成本。
+    /// `disableThinking` 只对 DeepSeek 官方接口生效；其他 provider 不会被塞不认识字段。
+    func completeWithUsage(
+        messages: [ChatMessage],
+        using config: EngineConfig,
+        disableThinking: Bool = false
+    ) async throws -> LLMCompletion {
         let apiKey = config.resolvedAPIKey
         guard !apiKey.isEmpty else { throw ServiceError.missingAPIKey(config.name) }
         
         switch config.type {
         case .openAICompatible:
-            let request = try makeOpenAIRequest(config: config, apiKey: apiKey, messages: messages, stream: false)
+            let request = try makeOpenAIRequest(
+                config: config,
+                apiKey: apiKey,
+                messages: messages,
+                stream: false,
+                disableThinking: disableThinking && Self.isDeepSeekAPI(config)
+            )
             let data = try await send(request, engine: config.name)
             return try parseOpenAI(data, engine: config.name)
             
@@ -293,6 +326,11 @@ class LLMClient {
         case .deepL:
             throw ServiceError.unsupportedEngine(config.name)
         }
+    }
+
+    private static func isDeepSeekAPI(_ config: EngineConfig) -> Bool {
+        guard config.type == .openAICompatible else { return false }
+        return config.apiURL.lowercased().contains("api.deepseek.com")
     }
     
     // MARK: - 流式实现
@@ -381,7 +419,8 @@ class LLMClient {
         config: EngineConfig,
         apiKey: String,
         messages: [ChatMessage],
-        stream: Bool
+        stream: Bool,
+        disableThinking: Bool = false
     ) throws -> URLRequest {
         guard let url = URL(string: config.apiURL) else { throw URLError(.badURL) }
         
@@ -400,6 +439,7 @@ class LLMClient {
             }
         ]
         if stream { body["stream"] = true }
+        if disableThinking { body["thinking"] = ["type": "disabled"] }
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -527,22 +567,51 @@ class LLMClient {
         return data
     }
     
-    private func parseOpenAI(_ data: Data, engine: String) throws -> String {
+    private func parseOpenAI(_ data: Data, engine: String) throws -> LLMCompletion {
         struct Response: Decodable {
             struct Choice: Decodable {
                 struct Message: Decodable { let content: String? }
                 let message: Message?
             }
+            struct Usage: Decodable {
+                struct PromptDetails: Decodable {
+                    let cached_tokens: Int?
+                }
+                struct CompletionDetails: Decodable {
+                    let reasoning_tokens: Int?
+                }
+                let prompt_tokens: Int?
+                let completion_tokens: Int?
+                let prompt_cache_hit_tokens: Int?
+                let prompt_tokens_details: PromptDetails?
+                let completion_tokens_details: CompletionDetails?
+            }
             let choices: [Choice]?
+            let usage: Usage?
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
         guard let text = decoded.choices?.first?.message?.content, !text.isEmpty else {
             throw ServiceError.emptyResponse(engine)
         }
-        return text
+
+        let usage: LLMUsage?
+        if let raw = decoded.usage,
+           let input = raw.prompt_tokens,
+           let output = raw.completion_tokens {
+            usage = LLMUsage(
+                inputTokens: input,
+                outputTokens: output,
+                cachedInputTokens: raw.prompt_cache_hit_tokens
+                    ?? raw.prompt_tokens_details?.cached_tokens,
+                reasoningTokens: raw.completion_tokens_details?.reasoning_tokens
+            )
+        } else {
+            usage = nil
+        }
+        return LLMCompletion(text: text, usage: usage)
     }
     
-    private func parseGemini(_ data: Data, engine: String) throws -> String {
+    private func parseGemini(_ data: Data, engine: String) throws -> LLMCompletion {
         struct Response: Decodable {
             struct Candidate: Decodable {
                 struct Content: Decodable {
@@ -551,12 +620,33 @@ class LLMClient {
                 }
                 let content: Content?
             }
+            struct UsageMetadata: Decodable {
+                let promptTokenCount: Int?
+                let candidatesTokenCount: Int?
+                let cachedContentTokenCount: Int?
+                let thoughtsTokenCount: Int?
+            }
             let candidates: [Candidate]?
+            let usageMetadata: UsageMetadata?
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
         guard let text = decoded.candidates?.first?.content?.parts?.first?.text, !text.isEmpty else {
             throw ServiceError.emptyResponse(engine)
         }
-        return text
+
+        let usage: LLMUsage?
+        if let raw = decoded.usageMetadata,
+           let input = raw.promptTokenCount,
+           let output = raw.candidatesTokenCount {
+            usage = LLMUsage(
+                inputTokens: input,
+                outputTokens: output,
+                cachedInputTokens: raw.cachedContentTokenCount,
+                reasoningTokens: raw.thoughtsTokenCount
+            )
+        } else {
+            usage = nil
+        }
+        return LLMCompletion(text: text, usage: usage)
     }
 }

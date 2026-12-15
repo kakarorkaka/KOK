@@ -384,6 +384,8 @@ class EngineManager: ObservableObject {
     @Published var selectedEngineId: UUID?
     /// 对话使用的模型 id
     @Published var chatEngineId: UUID?
+    /// 语音输入的 AI 整理单独使用的模型；nil = 跟随当前对话引擎
+    @Published var voiceCleanupEngineId: UUID?
     @Published var globalSystemPrompt: String = ""
     @Published var chatSystemPrompt: String = ""
     
@@ -395,6 +397,7 @@ class EngineManager: ObservableObject {
     private static let legacyBackupKey = "engine_configs_backup_v1"
     private let selectedKey = "selected_engine_id"
     private let chatEngineKey = "chat_engine_id"
+    private let voiceCleanupEngineKey = "voice_cleanup_engine_id"
     private let chatPromptKey = "chat_system_prompt"
     private let globalPromptKey = "global_system_prompt"
     
@@ -442,6 +445,14 @@ class EngineManager: ObservableObject {
         }
         return chatEngines.first
     }
+
+    var voiceCleanupEngine: EngineConfig? {
+        if let id = voiceCleanupEngineId,
+           let engine = chatEngines.first(where: { $0.id == id }) {
+            return engine
+        }
+        return selectedChatEngine
+    }
     
     /// 选择器里按服务商分节用
     struct EngineGroup: Identifiable {
@@ -484,6 +495,15 @@ class EngineManager: ObservableObject {
     func selectChatEngine(id: UUID) {
         chatEngineId = id
         UserDefaults.standard.set(id.uuidString, forKey: chatEngineKey)
+    }
+
+    func selectVoiceCleanupEngine(id: UUID?) {
+        voiceCleanupEngineId = id
+        if let id {
+            UserDefaults.standard.set(id.uuidString, forKey: voiceCleanupEngineKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: voiceCleanupEngineKey)
+        }
     }
     
     // MARK: - 生图配置
@@ -580,6 +600,11 @@ class EngineManager: ObservableObject {
                 UserDefaults.standard.set(id.uuidString, forKey: chatEngineKey)
             }
         }
+
+        if let id = voiceCleanupEngineId, !chat.contains(where: { $0.id == id }) {
+            voiceCleanupEngineId = nil
+            UserDefaults.standard.removeObject(forKey: voiceCleanupEngineKey)
+        }
     }
     
     // MARK: - 持久化
@@ -610,6 +635,10 @@ class EngineManager: ObservableObject {
         if let idString = UserDefaults.standard.string(forKey: chatEngineKey),
            let id = UUID(uuidString: idString) {
             chatEngineId = id
+        }
+        if let idString = UserDefaults.standard.string(forKey: voiceCleanupEngineKey),
+           let id = UUID(uuidString: idString) {
+            voiceCleanupEngineId = id
         }
         ensureSelections()
     }

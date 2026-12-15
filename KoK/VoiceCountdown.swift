@@ -33,3 +33,19 @@ enum VoiceCountdown {
         "还可说 \(remainingSeconds)s · 快到上限了，松开结束"
     }
 }
+
+/// 语音 HUD 底部提示（纯函数，便于单元测试）。
+///
+/// 录音 / 收尾期间面板不抢焦点，临时装的全局 Esc 监听在 macOS 上需要「辅助功能」授权；
+/// 未授权时这个监听收不到按键。HUD 必须如实说明，并指出 HUD 右上角的 ✕ 仍可取消——
+/// 不能一边假装 Esc 可用，一边静默失效。
+enum VoiceHUDCopy {
+    static let trustedListening = "选中内容会一起带上 · 松开后确认发送 · Esc 取消"
+    static let trustedTranscribing = "正在整理识别结果…"
+    static let untrusted = "未授权辅助功能：抓不到选中内容，Esc 取消不可用；可点右上角 ✕ 取消"
+
+    static func hint(accessibilityTrusted: Bool, listening: Bool) -> String {
+        if !accessibilityTrusted { return untrusted }
+        return listening ? trustedListening : trustedTranscribing
+    }
+}

@@ -19,7 +19,7 @@ import Combine
 final class ChatPanelController: PanelController {
     static let shared = ChatPanelController()
     
-    let viewModel = ChatViewModel()
+    let viewModel: ChatViewModel
     
     /// 「去设置」：由 AppDelegate 注入（测试 target 不含 KoKApp.swift，不能直接引用 AppDelegate）
     var onOpenSettings: ((SettingsTab) -> Void)?
@@ -46,11 +46,22 @@ final class ChatPanelController: PanelController {
     private var holdTask: Task<Void, Never>?
     private var isHolding = false
     /// 语音进行期间临时装的全局 Esc 监听（此时面板不抢焦点，本地监听收不到 Esc）
-    private let voiceEscapeMonitor = VoiceEscapeMonitor()
+    private let voiceEscapeMonitor: VoiceEscapeMonitor
     
-    private override init() {
+    override init() {
+        self.viewModel = ChatViewModel()
+        self.voiceEscapeMonitor = VoiceEscapeMonitor()
         super.init()
         setupPanel()
+    }
+    
+    /// 测试用：注入假语音 / 假全局 Esc 监听，只装控制器对 viewModel 的接线。
+    /// 不创建真实面板、不显示窗口，也不安装任何系统全局监听。
+    init(viewModel: ChatViewModel, voiceEscapeMonitor: VoiceEscapeMonitor) {
+        self.viewModel = viewModel
+        self.voiceEscapeMonitor = voiceEscapeMonitor
+        super.init()
+        bindViewModel()
     }
     
     private func setupPanel() {
@@ -61,7 +72,11 @@ final class ChatPanelController: PanelController {
             self?.hideWindow()
         }
         installContent(contentView)
-        
+        bindViewModel()
+    }
+    
+    /// 控制器对 viewModel 的接线：面板回调、快捷键、语音状态 → 全局 Esc 监听。
+    private func bindViewModel() {
         viewModel.onNeedsForeground = { [weak self] in
             // 抓取阶段结束后再显示并激活面板：
             // 显示早了会被截进图里，激活早了会抢走原 App 的焦点
@@ -76,7 +91,8 @@ final class ChatPanelController: PanelController {
             self?.onOpenSettings?(tab)
         }
         
-        // Esc：录音中先取消录音；有图片预览先关预览；否则收面板
+        // Esc：录音中先取消录音；有图片预览先关预览；否则收面板。
+        // 待确认的那一轮语音由 hideWindow() 统一清理。
         onEscape = { [weak self] in
             guard let self else { return }
             if self.viewModel.isListening || self.viewModel.isTranscribing {
@@ -116,25 +132,40 @@ final class ChatPanelController: PanelController {
         
         // 语音进行期间（录音 / 收尾）临时装全局 Esc 监听：这段时间面板不抢焦点，
         // 本地 keyDown 监听收不到按键，Esc 会落到原来的 App 上。
+        //
+        // 注意：@Published 在 willSet 阶段发值，sink 里如果再去读 viewModel 的属性
+        // 拿到的还是旧值。这里必须直接用发布者发出来的「新值」判断。
         viewModel.$isListening
-            .merge(with: viewModel.$isTranscribing)
-            .sink { [weak self] _ in self?.syncVoiceEscapeMonitor() }
+            .combineLatest(viewModel.$isTranscribing)
+            .map { $0.0 || $0.1 }
+            .removeDuplicates()
+            .sink { [weak self] active in self?.syncVoiceEscapeMonitor(active: active) }
             .store(in: &cancellables)
     }
     
-    /// 按「语音是否进行中」开/关全局 Esc 监听
-    private func syncVoiceEscapeMonitor() {
-        let active = viewModel.isListening || viewModel.isTranscribing
+    /// 按「语音是否进行中」开/关全局 Esc 监听。
+    /// active 来自 Combine 发出来的新值；已经处于目标状态时不重复安装 / 卸载。
+    private func syncVoiceEscapeMonitor(active: Bool) {
         if active {
+            guard !voiceEscapeMonitor.isMonitoring else { return }
             voiceEscapeMonitor.start { [weak self] in
                 guard let self else { return }
                 // Esc：取消这次语音，不发送、不留痕迹
-                self.viewModel.cancelVoice()
+                self.viewModel.cancelVoiceSession()
                 self.hideWindow()
             }
         } else {
             voiceEscapeMonitor.stop()
         }
+    }
+    
+    /// 面板关闭（点击外部、Esc、✕、新的 ⌘2 让位）都要经过这里：
+    /// - 语音进行中：取消这次语音，监听随之卸掉
+    /// - 待确认的一轮语音：清掉这一轮的转写 / 上下文 chip / 顶部提示
+    /// 用户自己打的字、从翻译卡片「追问」带进来的上下文不受影响。
+    override func hideWindow() {
+        viewModel.cancelVoiceSession()
+        super.hideWindow()
     }
     
     // MARK: - 高度

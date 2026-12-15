@@ -167,9 +167,10 @@ struct ChatView: View {
                     .foregroundColor(warning ? .orange : .secondary)
             }
 
-            Text(viewModel.isListening ? "选中内容会一起带上 · 松开后确认发送 · Esc 取消" : "正在整理识别结果…")
+            Text(viewModel.voiceHint)
                 .font(.caption2)
                 .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
 
             Spacer(minLength: 0)
         }

@@ -126,7 +126,7 @@ struct GeneralSettingsTab: View {
                     refreshPermissions()
                 }
                 
-                permissionRow("辅助功能（读取选中文字）", granted: axTrusted) {
+                permissionRow("辅助功能（读取选区、语音 Esc 取消）", granted: axTrusted) {
                     Permissions.grantAccessibility()
                     refreshPermissions()
                 }

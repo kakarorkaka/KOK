@@ -117,6 +117,16 @@ final class ChatViewModel: ObservableObject {
     /// 本次录音是否需要抓取选中内容
     private var wantsSelection = false
     
+    /// 语音刚识别完、还没发送的那一轮（等用户确认）。
+    /// 记下这一轮之前的输入与上下文：取消时只撤销这一轮语音加进来的东西，
+    /// 用户自己打的字、从翻译卡片「追问」带进来的上下文原样保留。
+    private struct PendingVoiceRound {
+        var previousInput: String
+        var previousContext: SelectionProvider.Capture?
+        var replacedContext: Bool
+    }
+    private var pendingVoiceRound: PendingVoiceRound?
+    
     /// 距离录音时长上限还剩多少秒（录音过程中更新；不在录时为 nil）
     @Published private(set) var voiceSecondsRemaining: Int?
     /// 录音时长上限（秒）。默认 60；单元测试把它调短，免得等一分钟。
@@ -125,6 +135,15 @@ final class ChatViewModel: ObservableObject {
     var voicePermissionCheck: () -> Bool = { VoiceInputService.needsPermission }
     var voicePermissionRequest: () async -> (microphone: Bool, speech: Bool) = {
         await VoiceInputService.requestPermissions()
+    }
+    /// 「辅助功能」授权状态检查（单元测试注入固定值，不读真实系统权限）。
+    /// 录音期间临时装的全局 Esc 监听在 macOS 上依赖这个授权，HUD 据此提示。
+    var accessibilityTrustCheck: () -> Bool = { Permissions.accessibilityTrusted }
+    /// 当前是否已获得辅助功能授权
+    var accessibilityTrusted: Bool { accessibilityTrustCheck() }
+    /// 语音 HUD 底部提示：未授权时如实说明 Esc 取消不可用并给出 ✕ 退路
+    var voiceHint: String {
+        VoiceHUDCopy.hint(accessibilityTrusted: accessibilityTrusted, listening: isListening)
     }
     
     /// 「把面板提到前台」的回调。
@@ -1013,6 +1032,8 @@ final class ChatViewModel: ObservableObject {
         if isListening || isTranscribing {
             cancelVoice()
         }
+        // 上一轮语音刚识别完、还没发送的那一轮也清掉
+        discardPendingVoiceRound()
         clearError()
         voiceError = nil
         context = nil
@@ -1029,6 +1050,8 @@ final class ChatViewModel: ObservableObject {
             return
         }
         
+        // 这一轮已经发出去了：待确认标记作废，之后再也不需要取消清理
+        pendingVoiceRound = nil
         input = ""
         clearError()
         messages.append(userMessage(text: text, context: context))
@@ -1063,10 +1086,13 @@ final class ChatViewModel: ObservableObject {
     func beginVoice(captureSelection: Bool = true) {
         guard !isListening, !isTranscribing else { return }
         
+        // 连续两次按住说话：上一轮待确认的转写、上下文 chip、提示先清掉，
+        // 这一轮不继承上一轮的任何东西（还原上一轮之前的输入 / 追问上下文）。
+        discardPendingVoiceRound()
         voiceError = nil
         clearError()
-        isListening = true
         isTranscribing = false
+        isListening = true
         voiceSecondsRemaining = VoiceCountdown.remainingSeconds(max: voiceMaxSeconds, elapsed: 0)
         wantsSelection = captureSelection
         
@@ -1080,6 +1106,8 @@ final class ChatViewModel: ObservableObject {
             
             if self.voicePermissionCheck() {
                 let granted = await self.voicePermissionRequest()
+                // 等权限期间如果已经被取消（例如按 Esc / 关面板），不要再报错留下残留状态
+                guard !Task.isCancelled else { return }
                 guard granted.microphone && granted.speech else {
                     self.voiceError = granted.microphone
                         ? VoiceInputService.VoiceError.speechDenied.localizedDescription
@@ -1142,8 +1170,11 @@ final class ChatViewModel: ObservableObject {
     /// 松开快捷键：结束录音，带上抓到的选中内容，把识别结果放进输入框等用户确认。
     func endVoiceAndSend(reason: VoiceEndReason = .released) {
         guard isListening else { return }
-        isListening = false
+        // 录音 → 收尾是同一个连续的「语音进行中」状态：
+        // 先把 isTranscribing 置为 true，再把 isListening 置为 false，
+        // 避免中途出现一帧 false/false 让全局 Esc 监听被误卸再重装。
         isTranscribing = true
+        isListening = false
         voiceSecondsRemaining = nil
         voiceCountdownTask?.cancel()
         voiceCountdownTask = nil
@@ -1195,24 +1226,37 @@ final class ChatViewModel: ObservableObject {
     /// - 转写结果放进输入框，由用户确认后按 ↩ 发送（不再松手即发：识别错了可以先改）
     /// - 到时长上限时同样停在这里，只把提示换成「已到上限」
     func stageVoiceResult(spoken: String, captured: SelectionProvider.Capture?, reachedLimit: Bool) {
+        // 开新一轮之前，上一轮待确认的东西先清掉（正常流程 beginVoice 已做，这里兜底）
+        discardPendingVoiceRound()
+        let previousInput = input
+        let previousContext = context
+        var replacedContext = false
+        
         if let captured {
             lastSourceApp = captured.sourceApp
             if !captured.isEmpty {
                 context = captured
+                replacedContext = true
                 Diagnostics.log("voice: 附带上下文  文本=\(captured.text?.count ?? 0)字  图片=\(captured.image != nil ? "有" : "无")")
             } else {
                 Diagnostics.log("voice: 没有拿到上下文，只发语音指令")
             }
         }
         
+        // 记下这一轮语音之前的输入 / 上下文：取消这一轮时原样还回去
+        pendingVoiceRound = PendingVoiceRound(
+            previousInput: previousInput,
+            previousContext: previousContext,
+            replacedContext: replacedContext
+        )
+        
         // 抓取已完成，现在可以安全地把面板提到前台
         onNeedsForeground?()
         
         let text = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            voiceError = reachedLimit
-                ? "已到 \(Int(voiceMaxSeconds)) 秒上限，但没有识别到内容"
-                : "没听清，再按住说一次"
+            // 没识别到内容（包括到了 60 秒上限）：统一一句可行动的提示
+            voiceError = "没听清，再按住说一次"
             requestFocus()
             return
         }
@@ -1254,11 +1298,12 @@ final class ChatViewModel: ObservableObject {
         previewImage = nil
     }
     
-    /// 取消当前录音 / 收尾（点按误判、用户改主意等），不留任何痕迹
+    /// 取消当前录音 / 收尾（点按误判、用户改主意等），不留任何痕迹。
+    /// 待确认的这一轮语音也一并清掉。
     func cancelVoice() {
         voice.cancel()
-        isListening = false
         isTranscribing = false
+        isListening = false
         voiceSecondsRemaining = nil
         voiceCountdownTask?.cancel()
         voiceCountdownTask = nil
@@ -1267,6 +1312,39 @@ final class ChatViewModel: ObservableObject {
         voiceFinalizeTask?.cancel()
         voiceFinalizeTask = nil
         wantsSelection = false
+        discardPendingVoiceRound()
+    }
+    
+    /// 面板关闭 / 按 Esc / 点 ✕ 等取消动作的统一出口：
+    /// - 语音进行中（录音或收尾）→ 取消这次语音
+    /// - 待确认的这一轮语音 → 清掉这一轮的转写、上下文 chip、顶部提示，
+    ///   还原这一轮之前的输入与上下文；用户自己打的字和「追问」带进来的上下文不受影响
+    func cancelVoiceSession() {
+        if isListening || isTranscribing {
+            cancelVoice()
+        } else {
+            discardPendingVoiceRound()
+        }
+    }
+    
+    /// 撤销「待确认的这一轮语音」。没有待确认的语音时是空操作——
+    /// 不会动用户自己打的字，也不会动从翻译卡片「追问」带进来的上下文。
+    private func discardPendingVoiceRound() {
+        guard let round = pendingVoiceRound else { return }
+        pendingVoiceRound = nil
+        input = round.previousInput
+        if round.replacedContext {
+            context = round.previousContext
+        }
+        clearNotice()
+        voiceError = nil
+    }
+    
+    /// 清掉顶部提示（以及它自己的自动消失任务）
+    private func clearNotice() {
+        noticeTask?.cancel()
+        noticeTask = nil
+        notice = nil
     }
     
     /// 从翻译面板追问：把原文 + 译文作为上下文带进来，用户接着打字即可

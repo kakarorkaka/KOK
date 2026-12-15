@@ -466,6 +466,7 @@ emoji 或切换输入法。现在的识别精度仍是系统 `SFSpeechRecognizer
 
 > 想参与性能评测：按 [docs/voice-eval-kit.md](docs/voice-eval-kit.md) 录 20 条音频即可。
 > 首轮 20 条录音的评测结论见 [docs/voice-eval-report-2026-12-15.md](docs/voice-eval-report-2026-12-15.md)。
+> macOS 26 SpeechAnalyzer 对照见 [docs/voice-eval-speechanalyzer-2026-12-15.md](docs/voice-eval-speechanalyzer-2026-12-15.md)。
 
 ### 为什么用系统识别而不是自带模型
 

@@ -8,11 +8,13 @@
 
 import Foundation
 import Speech
+import AVFoundation
 
 enum VoiceFileRecognitionError: LocalizedError {
     case speechNotAuthorized
     case recognizerUnavailable(String)
     case timedOut
+    case speechAnalyzerUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -22,6 +24,8 @@ enum VoiceFileRecognitionError: LocalizedError {
             return "无法使用语音识别（\(locale)）"
         case .timedOut:
             return "文件识别超时"
+        case .speechAnalyzerUnavailable:
+            return "这台 Mac 不能使用 SpeechAnalyzer"
         }
     }
 }
@@ -74,6 +78,76 @@ enum VoiceFileRecognizer {
                     continuation.resume(throwing: VoiceFileRecognitionError.timedOut)
                 }
             }
+        }
+    }
+
+    /// macOS 26 的新 SpeechAnalyzer 文件识别路线。
+    /// 和旧 SFSpeechRecognizer 做同语言、同上下文提示的 A/B。
+    @available(macOS 26.0, *)
+    static func transcribeWithSpeechAnalyzer(
+        url: URL,
+        localeIdentifier: String,
+        contextualStrings: [String] = []
+    ) async throws -> String {
+        guard await Permissions.requestSpeech() else {
+            throw VoiceFileRecognitionError.speechNotAuthorized
+        }
+        guard SpeechTranscriber.isAvailable else {
+            throw VoiceFileRecognitionError.speechAnalyzerUnavailable
+        }
+        guard let locale = await SpeechTranscriber.supportedLocale(
+            equivalentTo: Locale(identifier: localeIdentifier)
+        ) else {
+            throw VoiceFileRecognitionError.recognizerUnavailable(localeIdentifier)
+        }
+
+        let transcriber = SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: [],
+            reportingOptions: [],
+            attributeOptions: [.audioTimeRange]
+        )
+
+        // 系统模型是共享的；已经装好时这里通常直接返回 nil。
+        if let installation = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await installation.downloadAndInstall()
+        }
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let terms = VoiceInputService.builtInTerms + contextualStrings
+        if !terms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = terms
+            try await analyzer.setContext(context)
+        }
+
+        let audioFile = try AVAudioFile(forReading: url)
+        let resultTask = Task { () throws -> String in
+            var finalText = ""
+            var latestText = ""
+            for try await result in transcriber.results {
+                let chunk = String(result.text.characters)
+                if result.isFinal {
+                    finalText += chunk
+                } else {
+                    latestText = chunk
+                }
+            }
+            return finalText.isEmpty ? latestText : finalText
+        }
+
+        do {
+            let lastTime = try await analyzer.analyzeSequence(from: audioFile)
+            if let lastTime {
+                try await analyzer.finalizeAndFinish(through: lastTime)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+            return try await resultTask.value
+        } catch {
+            await analyzer.cancelAndFinishNow()
+            resultTask.cancel()
+            throw error
         }
     }
 }

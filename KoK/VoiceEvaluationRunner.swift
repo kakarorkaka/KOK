@@ -37,6 +37,7 @@ private struct VoiceEvalRecord: Codable {
     let aiEnabled: Bool
     let appToneEnabled: Bool
     let locale: String
+    let sttBackend: String
     let audioDuration: TimeInterval?
     let sttLatency: TimeInterval
     let llmLatency: TimeInterval?
@@ -84,6 +85,18 @@ enum VoiceEvaluationRunner {
         }
         guard !entries.isEmpty else {
             print("manifest has no entries")
+            return 2
+        }
+
+        let requestedBackend = (env["KOK_EVAL_STT"] ?? "sfspeech").lowercased()
+        let sttBackend: String
+        switch requestedBackend {
+        case "sfspeech":
+            sttBackend = "sfspeech"
+        case "speechanalyzer", "sa":
+            sttBackend = "speechanalyzer"
+        default:
+            print("unsupported KOK_EVAL_STT=\(requestedBackend); use sfspeech or speechanalyzer")
             return 2
         }
 
@@ -137,7 +150,7 @@ enum VoiceEvaluationRunner {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
 
-        print("eval: entries=\(entries.count) locale=\(locale) ai=\(aiEnabled) thinkingDisabled=\(disableThinking) engine=\(cleanupEngine?.name ?? "nil")")
+        print("eval: entries=\(entries.count) locale=\(locale) stt=\(sttBackend) ai=\(aiEnabled) thinkingDisabled=\(disableThinking) engine=\(cleanupEngine?.name ?? "nil")")
 
         for entry in entries {
             let filePath = entry.file.hasPrefix("/")
@@ -150,12 +163,25 @@ enum VoiceEvaluationRunner {
             var raw = ""
             var sttError: String?
             do {
-                let text = try await VoiceFileRecognizer.transcribe(
-                    url: audioURL,
-                    localeIdentifier: locale,
-                    contextualStrings: contextualStrings,
-                    requiresOnDevice: onDeviceOverride
-                )
+                let text: String
+                if sttBackend == "speechanalyzer" {
+                    if #available(macOS 26.0, *) {
+                        text = try await VoiceFileRecognizer.transcribeWithSpeechAnalyzer(
+                            url: audioURL,
+                            localeIdentifier: locale,
+                            contextualStrings: contextualStrings
+                        )
+                    } else {
+                        throw VoiceFileRecognitionError.speechAnalyzerUnavailable
+                    }
+                } else {
+                    text = try await VoiceFileRecognizer.transcribe(
+                        url: audioURL,
+                        localeIdentifier: locale,
+                        contextualStrings: contextualStrings,
+                        requiresOnDevice: onDeviceOverride
+                    )
+                }
                 raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
                 sttError = error.localizedDescription
@@ -187,7 +213,8 @@ enum VoiceEvaluationRunner {
                         raw: raw, final: finalText, outcome: cleanupOutcome,
                         error: cleanupError, modelName: nil, disableThinking: nil,
                         aiEnabled: aiEnabled, appToneEnabled: appToneEnabled,
-                        locale: locale, audioDuration: audioDuration,
+                        locale: locale, sttBackend: sttBackend,
+                        audioDuration: audioDuration,
                         sttLatency: sttLatency, llmLatency: nil,
                         promptChars: nil, completion: nil,
                         outputHandle: outputHandle, encoder: encoder
@@ -250,7 +277,8 @@ enum VoiceEvaluationRunner {
                 error: cleanupError, modelName: modelName,
                 disableThinking: effectiveDisableThinking,
                 aiEnabled: aiEnabled, appToneEnabled: appToneEnabled,
-                locale: locale, audioDuration: audioDuration,
+                locale: locale, sttBackend: sttBackend,
+                audioDuration: audioDuration,
                 sttLatency: sttLatency, llmLatency: llmLatency,
                 promptChars: promptChars, completion: completion,
                 outputHandle: outputHandle, encoder: encoder
@@ -276,6 +304,7 @@ enum VoiceEvaluationRunner {
         aiEnabled: Bool,
         appToneEnabled: Bool,
         locale: String,
+        sttBackend: String,
         audioDuration: TimeInterval?,
         sttLatency: TimeInterval,
         llmLatency: TimeInterval?,
@@ -298,6 +327,7 @@ enum VoiceEvaluationRunner {
             aiEnabled: aiEnabled,
             appToneEnabled: appToneEnabled,
             locale: locale,
+            sttBackend: sttBackend,
             audioDuration: audioDuration,
             sttLatency: sttLatency,
             llmLatency: llmLatency,

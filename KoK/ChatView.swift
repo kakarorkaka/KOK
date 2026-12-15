@@ -148,7 +148,7 @@ struct ChatView: View {
                 .opacity(viewModel.isListening ? 1 : 0.45)
 
             Text(viewModel.voice.transcript.isEmpty
-                 ? (viewModel.isListening ? "说吧，松开就发送" : "正在整理…")
+                 ? (viewModel.isListening ? "说吧，松开后确认发送" : "正在整理…")
                  : viewModel.voice.transcript)
                 .font(.system(size: 16, weight: .medium))
                 .multilineTextAlignment(.center)
@@ -157,7 +157,17 @@ struct ChatView: View {
                 .padding(.horizontal, 28)
                 .animation(.easeOut(duration: 0.12), value: viewModel.voice.transcript)
 
-            Text(viewModel.isListening ? "选中内容会一起带上 · 松开即发送" : "正在把这句话发出去…")
+            // 倒计时：最后 10 秒变橙提醒；到上限不自动发送，会停在输入框等确认。
+            if viewModel.isListening, let remaining = viewModel.voiceSecondsRemaining {
+                let warning = VoiceCountdown.isNearLimit(remainingSeconds: remaining)
+                Text(warning
+                     ? VoiceCountdown.warningText(remainingSeconds: remaining)
+                     : VoiceCountdown.remainingText(remainingSeconds: remaining))
+                    .font(.caption2)
+                    .foregroundColor(warning ? .orange : .secondary)
+            }
+
+            Text(viewModel.isListening ? "选中内容会一起带上 · 松开后确认发送 · Esc 取消" : "正在整理识别结果…")
                 .font(.caption2)
                 .foregroundColor(.secondary)
 
@@ -511,38 +521,61 @@ struct ChatView: View {
     private var contextBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let context = viewModel.context {
+                // 每个上下文一块 chip，各自带一个小 ✕：可以只移除图片、或只移除选中文本。
+                // 语音松手后不会立刻发送，这块会显示在输入框上方——发出前看得到带上了什么。
                 HStack(spacing: 6) {
                     if let image = context.image {
-                        Button { viewModel.preview(image) } label: {
-                            HStack(spacing: 6) {
-                                AttachmentThumbnail(image: image, maxSide: 34)
-                                Text("图片 \(image.dimensionText) · \(image.sizeText)")
-                                    .font(.system(size: 11))
+                        HStack(spacing: 2) {
+                            Button { viewModel.preview(image) } label: {
+                                HStack(spacing: 6) {
+                                    AttachmentThumbnail(image: image, maxSide: 34)
+                                    Text("\(context.text == nil ? (context.label ?? "图片") : "图片") \(image.dimensionText) · \(image.sizeText)")
+                                        .font(.system(size: 11))
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4)
+                                .background(Color.primary.opacity(0.08))
+                                .cornerRadius(6)
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.08))
-                            .cornerRadius(6)
+                            .buttonStyle(IconButtonStyle())
+                            .help("点击预览这张图片")
+                            
+                            Button { viewModel.removeContextImage() } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(IconButtonStyle())
+                            .help("只移除这张图片")
                         }
-                        .buttonStyle(IconButtonStyle())
-                        .help("点击预览这张图片")
                     }
                     if let text = context.text {
-                        contextChip(
-                            icon: "doc.text",
-                            text: context.label ?? "选中文本 \(text.count) 字\(context.truncated ? "（已截断）" : "")"
-                        )
+                        HStack(spacing: 2) {
+                            contextChip(
+                                icon: "doc.text",
+                                text: context.label ?? "选中文本 \(text.count) 字\(context.truncated ? "（已截断）" : "")"
+                            )
+                            Button { viewModel.removeContextText() } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(IconButtonStyle())
+                            .help("只移除这段选中文本")
+                        }
                     }
                     
                     Spacer(minLength: 0)
                     
-                    Button { viewModel.removeContext() } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
+                    if context.image != nil && context.text != nil {
+                        Button { viewModel.removeContext() } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(IconButtonStyle())
+                        .help("全部移除")
                     }
-                    .buttonStyle(IconButtonStyle())
-                    .help("移除上下文")
                 }
             }
         }
@@ -1133,6 +1166,8 @@ struct ImagePreviewOverlay: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setData(data, forType: .png)
+        // 记下这是 KoK 自己写的图片：之后按住 ⌘3 时只认自己写的这一张
+        ClipboardImageProvenance.noteWrite(to: pasteboard, label: "图片")
     }
     
     private func saveImage() {
@@ -1237,6 +1272,8 @@ struct GeneratedImageView: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setData(data, forType: .png)
+        // 同上：记为 KoK 自己写的图片
+        ClipboardImageProvenance.noteWrite(to: pasteboard, label: "图片")
     }
     
     private func saveToDownloads() {

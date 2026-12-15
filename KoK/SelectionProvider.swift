@@ -46,11 +46,12 @@ enum SelectionProvider {
         let sourceApp = NSWorkspace.shared.frontmostApplication
         Diagnostics.log("capture: 来源App=\(sourceApp?.localizedName ?? "?")")
         
-        // 先看一眼「按快捷键之前」剪贴板里是不是已经有图片
-        let existingImage = ImageEncoder.encode(pasteboard: pasteboard)
+        // 先看一眼「按快捷键之前」剪贴板里有没有 KoK 自己刚写进去的图片（例如 ⌥C 截图）。
+        // 只认自己写的：用户很久以前复制的图片不能被当成这次的上下文。
+        let existingOwnImage = ownClipboardImage(in: pasteboard)
         
         Diagnostics.log("capture: 开始  辅助功能=\(trusted ? "已授权" : "未授权")  changeCount=\(before)"
-                        + "  按之前已有图片=\(existingImage != nil ? "是" : "否")")
+                        + "  按之前有自己写的图片=\(existingOwnImage != nil ? "是" : "否")")
         Diagnostics.log("capture: 剪贴板类型 = \(pasteboardTypes(pasteboard))")
         
         postCopyCommand()
@@ -67,7 +68,10 @@ enum SelectionProvider {
                 
                 // 给来源 App 一点时间把多种类型写完，再把用户原来的剪贴板还回去
                 try? await Task.sleep(nanoseconds: 20_000_000)
-                snapshot.restoreIfUnchanged(expected: capturedChangeCount)
+                // 原来那张如果是 KoK 自己写的图片（例如刚截的图），恢复之后要重新登记归属
+                if snapshot.restoreIfUnchanged(expected: capturedChangeCount), let existingOwnImage {
+                    ClipboardImageProvenance.noteWrite(to: pasteboard, label: existingOwnImage.label)
+                }
                 return capture
             }
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -78,12 +82,12 @@ enum SelectionProvider {
         
         // 超时说明「模拟 ⌘C 没抓到任何选中内容」。
         // 文本此时严格不用旧内容——否则会把上次复制的文字误当成选中内容。
-        // 图片是例外：图片本来就没有「选中」这个概念，用户的实际操作就是
-        // 先复制图片、再按快捷键，所以按之前就存在的图片应当采用。
-        if let existingImage {
-            Diagnostics.log("capture: 采用按之前已存在的图片作为上下文"
-                            + "  \(existingImage.dimensionText)  \(existingImage.sizeText)")
-            return Capture(text: nil, image: existingImage, sourceApp: sourceApp)
+        // 图片只认 KoK 自己在这一次会话里写进剪贴板的那张（⌥C 截图 / 从 KoK 复制图片）：
+        // 用户很久以前复制的图片不该被当成这次的上下文。
+        if let existingOwnImage {
+            Diagnostics.log("capture: 采用 KoK 自己写入剪贴板的图片作为上下文（\(existingOwnImage.label)）"
+                            + "  \(existingOwnImage.image.dimensionText)  \(existingOwnImage.image.sizeText)")
+            return Capture(text: nil, image: existingOwnImage.image, label: existingOwnImage.label, sourceApp: sourceApp)
         }
         
         return Capture(sourceApp: sourceApp)
@@ -96,28 +100,41 @@ enum SelectionProvider {
     
     // MARK: - 读取
     
-    private static func read(from pasteboard: NSPasteboard) -> Capture {
-        // 图片优先：复制图片 / 截图时剪贴板里是位图
-        if let image = ImageEncoder.encode(pasteboard: pasteboard) {
-            return Capture(text: nil, image: image)
-        }
+    /// 从剪贴板内容读出选中内容（内部可见：单元测试直接喂命名剪贴板）。
+    /// 图片和文字同时存在时两者都带上——原先图片优先直接 return，文字被静默丢掉。
+    static func read(from pasteboard: NSPasteboard) -> Capture {
+        var capture = Capture()
         
-        // Finder 里复制图片文件：拿到的是文件路径
-        if let fileImage = imageFromFileURL(on: pasteboard) {
-            return Capture(text: nil, image: fileImage)
+        // 复制图片 / 截图时剪贴板里是位图
+        if let image = ImageEncoder.encode(pasteboard: pasteboard) {
+            capture.image = image
+        } else if let fileImage = imageFromFileURL(on: pasteboard) {
+            // Finder 里复制图片文件：拿到的是文件路径
+            capture.image = fileImage
         }
         
         if let raw = pasteboard.string(forType: .string) {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
                 if text.count > maxTextLength {
-                    return Capture(text: String(text.prefix(maxTextLength)), truncated: true)
+                    capture.text = String(text.prefix(maxTextLength))
+                    capture.truncated = true
+                } else {
+                    capture.text = text
                 }
-                return Capture(text: text)
             }
         }
         
-        return Capture()
+        return capture
+    }
+    
+    /// 剪贴板里那张「KoK 自己刚写进去的图片」（⌥C 截图 / 从 KoK 复制图片）。
+    /// 只有剪贴板仍停在 KoK 写入的那一版（changeCount 未变）才算——很久以前复制的图片不接受。
+    static func ownClipboardImage(in pasteboard: NSPasteboard) -> (image: ImageAttachment, label: String)? {
+        guard let label = ClipboardImageProvenance.labelIfOwned(by: pasteboard),
+              let image = ImageEncoder.encode(pasteboard: pasteboard)
+        else { return nil }
+        return (image, label)
     }
     
     private static func imageFromFileURL(on pasteboard: NSPasteboard) -> ImageAttachment? {
@@ -170,6 +187,30 @@ enum SelectionProvider {
     private static func postCopyCommand() {
         postCommand(key: 0x08)   // C
     }
+}
+
+// MARK: - 剪贴板图片的归属
+
+/// 记录「KoK 自己刚放进剪贴板的那张图片」。
+///
+/// 抓取超时会回退采用剪贴板里已有的图片（截图后直接按住 ⌘3 就是把截图当上下文）。
+/// 但只认这一次自己写进去的：用户很久以前复制的图片不能被当成这次的上下文。
+@MainActor
+enum ClipboardImageProvenance {
+    private static var lastWrite: (changeCount: Int, label: String)?
+    
+    /// KoK 自己把图片写进剪贴板之后调用
+    static func noteWrite(to pasteboard: NSPasteboard, label: String) {
+        lastWrite = (pasteboard.changeCount, label)
+    }
+    
+    /// 剪贴板此刻还是不是 KoK 自己刚写进去的那张图
+    static func labelIfOwned(by pasteboard: NSPasteboard) -> String? {
+        guard let lastWrite, lastWrite.changeCount == pasteboard.changeCount else { return nil }
+        return lastWrite.label
+    }
+    
+    static func reset() { lastWrite = nil }
 }
 
 // MARK: - 剪贴板快照

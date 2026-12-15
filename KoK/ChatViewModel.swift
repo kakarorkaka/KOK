@@ -110,12 +110,22 @@ final class ChatViewModel: ObservableObject {
     /// 正在预览的附件图（点缩略图打开；Esc / 点背景 / 关闭按钮退出）
     @Published var previewImage: ImageAttachment?
     
-    let voice = VoiceInputService()
-    private var voiceTimeoutTask: Task<Void, Never>?
+    let voice: VoiceRecognizing
+    private var voiceCountdownTask: Task<Void, Never>?
     private var voiceStartTask: Task<Void, Never>?
     private var voiceFinalizeTask: Task<Void, Never>?
     /// 本次录音是否需要抓取选中内容
     private var wantsSelection = false
+    
+    /// 距离录音时长上限还剩多少秒（录音过程中更新；不在录时为 nil）
+    @Published private(set) var voiceSecondsRemaining: Int?
+    /// 录音时长上限（秒）。默认 60；单元测试把它调短，免得等一分钟。
+    var voiceMaxSeconds: TimeInterval = VoiceInputService.maxRecordingSeconds
+    /// 语音权限检查与申请：单元测试注入「不需要权限 / 已授权」，避免触发系统权限弹窗
+    var voicePermissionCheck: () -> Bool = { VoiceInputService.needsPermission }
+    var voicePermissionRequest: () async -> (microphone: Bool, speech: Bool) = {
+        await VoiceInputService.requestPermissions()
+    }
     
     /// 「把面板提到前台」的回调。
     /// 语音与截图都会先以不抢焦点的方式工作（否则抓不到原 App 的选中内容），
@@ -128,12 +138,18 @@ final class ChatViewModel: ObservableObject {
     /// 两个存储都可以注入（单元测试用临时目录）；不传就用生产环境的单例。
     /// 默认参数写成 nil 而不是 .shared：.shared 是 @MainActor 的静态属性，
     /// 在非隔离上下文里当默认参数会触发 Swift 6 的并发检查错误。
-    init(resultStore: ResultStore? = nil, conversationStore: ConversationStore? = nil) {
+    init(
+        resultStore: ResultStore? = nil,
+        conversationStore: ConversationStore? = nil,
+        voice: VoiceRecognizing? = nil
+    ) {
         self.resultStore = resultStore ?? .shared
         self.conversationStore = conversationStore ?? .shared
+        self.voice = voice ?? VoiceInputService()
         // voice 是内层 ObservableObject，它自己的变化不会触发外层视图刷新，
         // 这里把它的变更转发出去，聆听时的实时转写才能显示出来。
-        voice.objectWillChange
+        // 注意用 self.：init 的参数 voice 会遮蔽同名属性
+        self.voice.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
         
@@ -1051,6 +1067,7 @@ final class ChatViewModel: ObservableObject {
         clearError()
         isListening = true
         isTranscribing = false
+        voiceSecondsRemaining = VoiceCountdown.remainingSeconds(max: voiceMaxSeconds, elapsed: 0)
         wantsSelection = captureSelection
         
         Diagnostics.log("voice: 按下  录音权限(麦克风=\(VoiceInputService.microphoneAuthorized) 语音=\(VoiceInputService.speechAuthorized))")
@@ -1061,13 +1078,14 @@ final class ChatViewModel: ObservableObject {
         voiceStartTask = Task { [weak self] in
             guard let self else { return }
             
-            if VoiceInputService.needsPermission {
-                let granted = await VoiceInputService.requestPermissions()
+            if self.voicePermissionCheck() {
+                let granted = await self.voicePermissionRequest()
                 guard granted.microphone && granted.speech else {
                     self.voiceError = granted.microphone
                         ? VoiceInputService.VoiceError.speechDenied.localizedDescription
                         : VoiceInputService.VoiceError.microphoneDenied.localizedDescription
                     self.isListening = false
+                    self.voiceSecondsRemaining = nil
                     // 权限失败时把面板提到前台，否则错误只挂在一个没有焦点的浮层上
                     self.onNeedsForeground?()
                     return
@@ -1089,26 +1107,46 @@ final class ChatViewModel: ObservableObject {
             } catch {
                 self.voiceError = error.localizedDescription
                 self.isListening = false
+                self.voiceSecondsRemaining = nil
                 self.onNeedsForeground?()
             }
         }
         
-        // 兜底：万一「松开」事件丢了，录音也不能一直开着
-        voiceTimeoutTask?.cancel()
-        voiceTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(VoiceInputService.maxRecordingSeconds * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            self?.endVoiceAndSend()
+        // 倒计时：HUD 显示「还可说 Ns」（最后 10 秒变橙）。
+        // 到了上限也不替用户发送——结束录音、把识别结果放进输入框等确认（与松手同一条路）。
+        voiceCountdownTask?.cancel()
+        let startedAt = Date()
+        voiceCountdownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard let self, self.isListening else { return }
+                let remaining = VoiceCountdown.remainingSeconds(
+                    max: self.voiceMaxSeconds,
+                    elapsed: Date().timeIntervalSince(startedAt)
+                )
+                self.voiceSecondsRemaining = remaining
+                if remaining <= 0 {
+                    self.endVoiceAndSend(reason: .reachedLimit)
+                    return
+                }
+            }
         }
     }
     
-    /// 松开快捷键：结束录音，带上选中内容一起发出去
-    func endVoiceAndSend() {
+    /// 录音是怎么结束的：松开快捷键，还是到了时长上限
+    enum VoiceEndReason {
+        case released
+        case reachedLimit
+    }
+    
+    /// 松开快捷键：结束录音，带上抓到的选中内容，把识别结果放进输入框等用户确认。
+    func endVoiceAndSend(reason: VoiceEndReason = .released) {
         guard isListening else { return }
         isListening = false
         isTranscribing = true
-        voiceTimeoutTask?.cancel()
-        voiceTimeoutTask = nil
+        voiceSecondsRemaining = nil
+        voiceCountdownTask?.cancel()
+        voiceCountdownTask = nil
         
         let shouldCapture = wantsSelection
         wantsSelection = false
@@ -1148,33 +1186,62 @@ final class ChatViewModel: ObservableObject {
             let spoken = await spokenResult
             guard !Task.isCancelled else { return }
             
-            if let captured {
-                self.lastSourceApp = captured.sourceApp
-                if !captured.isEmpty {
-                    self.context = captured
-                    Diagnostics.log("voice: 附带上下文  文本=\(captured.text?.count ?? 0)字  图片=\(captured.image != nil ? "有" : "无")")
-                } else {
-                    Diagnostics.log("voice: 没有拿到上下文，只发语音指令")
-                }
-            }
-            
-            // 抓取已完成，现在可以安全地把面板提到前台
-            self.onNeedsForeground?()
-            
-            let text = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else {
-                self.voiceError = "没听清，再按住说一次"
-                self.requestFocus()
-                return
-            }
-            
-            self.input = text
-            self.send()
+            self.stageVoiceResult(spoken: spoken, captured: captured, reachedLimit: reason == .reachedLimit)
         }
+    }
+    
+    /// 语音识别完成后的落地（内部可见，单元测试直接调用）：
+    /// - 抓到的选中内容 / 图片写进 context —— 面板上以 chip 显示，发出前能看到、能单独移除
+    /// - 转写结果放进输入框，由用户确认后按 ↩ 发送（不再松手即发：识别错了可以先改）
+    /// - 到时长上限时同样停在这里，只把提示换成「已到上限」
+    func stageVoiceResult(spoken: String, captured: SelectionProvider.Capture?, reachedLimit: Bool) {
+        if let captured {
+            lastSourceApp = captured.sourceApp
+            if !captured.isEmpty {
+                context = captured
+                Diagnostics.log("voice: 附带上下文  文本=\(captured.text?.count ?? 0)字  图片=\(captured.image != nil ? "有" : "无")")
+            } else {
+                Diagnostics.log("voice: 没有拿到上下文，只发语音指令")
+            }
+        }
+        
+        // 抓取已完成，现在可以安全地把面板提到前台
+        onNeedsForeground?()
+        
+        let text = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            voiceError = reachedLimit
+                ? "已到 \(Int(voiceMaxSeconds)) 秒上限，但没有识别到内容"
+                : "没听清，再按住说一次"
+            requestFocus()
+            return
+        }
+        
+        input = text
+        requestFocus()
+        showNotice(reachedLimit
+                   ? "已到 \(Int(voiceMaxSeconds)) 秒上限，识别结果已放进输入框，按 ↩ 发送"
+                   : "已识别，可修改后按 ↩ 发送")
     }
     
     func removeContext() {
         context = nil
+    }
+    
+    /// 只移除上下文里的图片（保留选中的文字）
+    func removeContextImage() {
+        guard var current = context, current.image != nil else { return }
+        current.image = nil
+        context = current.isEmpty ? nil : current
+    }
+    
+    /// 只移除上下文里的文字（保留图片）
+    func removeContextText() {
+        guard var current = context, current.text != nil else { return }
+        current.text = nil
+        current.truncated = false
+        if current.image == nil { current.label = nil }
+        context = current.isEmpty ? nil : current
     }
     
     // MARK: - 附件预览
@@ -1192,8 +1259,9 @@ final class ChatViewModel: ObservableObject {
         voice.cancel()
         isListening = false
         isTranscribing = false
-        voiceTimeoutTask?.cancel()
-        voiceTimeoutTask = nil
+        voiceSecondsRemaining = nil
+        voiceCountdownTask?.cancel()
+        voiceCountdownTask = nil
         voiceStartTask?.cancel()
         voiceStartTask = nil
         voiceFinalizeTask?.cancel()

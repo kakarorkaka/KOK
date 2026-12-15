@@ -119,6 +119,10 @@ enum ScreenshotCapture {
             throw CaptureError.failed("写入剪贴板失败")
         }
 
+        // 记下这张图是 KoK 自己写的：之后按住 ⌘3 时只认这一张
+        // （用户很久以前复制的图片不会被当成这次的上下文）。
+        ClipboardImageProvenance.noteWrite(to: pasteboard, label: "截图")
+        
         let size = image.size
         Diagnostics.log("screenshot: 已复制到剪贴板  \(Int(size.width))×\(Int(size.height))")
         return CopyResult(

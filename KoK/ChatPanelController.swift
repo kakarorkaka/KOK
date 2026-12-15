@@ -45,6 +45,8 @@ final class ChatPanelController: PanelController {
     
     private var holdTask: Task<Void, Never>?
     private var isHolding = false
+    /// 语音进行期间临时装的全局 Esc 监听（此时面板不抢焦点，本地监听收不到 Esc）
+    private let voiceEscapeMonitor = VoiceEscapeMonitor()
     
     private override init() {
         super.init()
@@ -101,15 +103,38 @@ final class ChatPanelController: PanelController {
             }
             .store(in: &cancellables)
         
-        // 语音收尾成功、已经把问题发出去之后，再从 HUD 展开成对话面板。
+        // 语音结束后从 HUD 展开成对话面板：识别结果已经放进输入框（等用户确认），
+        // 或者已经带着用户消息发出去。
         viewModel.$isTranscribing
             .dropFirst()
             .sink { [weak self] transcribing in
                 guard !transcribing, let self else { return }
-                guard self.viewModel.messages.contains(where: { $0.role == .user }) else { return }
+                guard self.viewModel.messages.contains(where: { $0.role == .user }) || !self.viewModel.input.isEmpty else { return }
                 self.resizeForConversation()
             }
             .store(in: &cancellables)
+        
+        // 语音进行期间（录音 / 收尾）临时装全局 Esc 监听：这段时间面板不抢焦点，
+        // 本地 keyDown 监听收不到按键，Esc 会落到原来的 App 上。
+        viewModel.$isListening
+            .merge(with: viewModel.$isTranscribing)
+            .sink { [weak self] _ in self?.syncVoiceEscapeMonitor() }
+            .store(in: &cancellables)
+    }
+    
+    /// 按「语音是否进行中」开/关全局 Esc 监听
+    private func syncVoiceEscapeMonitor() {
+        let active = viewModel.isListening || viewModel.isTranscribing
+        if active {
+            voiceEscapeMonitor.start { [weak self] in
+                guard let self else { return }
+                // Esc：取消这次语音，不发送、不留痕迹
+                self.viewModel.cancelVoice()
+                self.hideWindow()
+            }
+        } else {
+            voiceEscapeMonitor.stop()
+        }
     }
     
     // MARK: - 高度
@@ -352,7 +377,7 @@ final class ChatPanelController: PanelController {
         voiceVM.prepareForNewOpening()
         voiceVM.activeAction = .chat
         voiceVM.isListening = true
-        voiceVM.voice.debugConfigure(transcript: "这个 API 的 error 怎么解？", level: 0.62)
+        (voiceVM.voice as? VoiceInputService)?.debugConfigure(transcript: "这个 API 的 error 怎么解？", level: 0.62)
         renderPreview(
             ChatView(viewModel: voiceVM),
             height: voiceHeight,

@@ -14,6 +14,20 @@ import AVFoundation
 import Speech
 import Combine
 
+/// 语音识别能力的抽象：ChatViewModel 依赖它，单元测试可以注入假的实现。
+@MainActor
+protocol VoiceRecognizing: AnyObject {
+    var objectWillChange: ObservableObjectPublisher { get }
+    var isRecording: Bool { get }
+    var transcript: String { get }
+    var errorMessage: String? { get }
+    var audioLevel: CGFloat { get }
+    var recordingDuration: TimeInterval { get }
+    func start(localeIdentifier: String, contextualStrings: [String]) throws
+    @discardableResult func finish() async -> String
+    func cancel()
+}
+
 /// 可选的识别语言。只列实测在这台机器上支持**离线**识别的：
 /// zh-TW / ja-JP 等虽然能识别，但没有本地资源，要走网络。
 enum VoiceLocale: String, CaseIterable, Identifiable {
@@ -263,3 +277,5 @@ final class VoiceInputService: ObservableObject {
         return CGFloat(min(1, max(0, normalized)))
     }
 }
+
+extension VoiceInputService: VoiceRecognizing {}

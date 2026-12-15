@@ -263,7 +263,7 @@ final class ChatPanelController: PanelController {
         StatusToast.shared.show(
             message: message,
             systemImage: "text.cursor",
-            tint: .orange,
+            tint: KOKColor.warning,
             actions: needsAccessibility
                 ? [
                     StatusToast.Action(title: "去授权") {
@@ -339,7 +339,7 @@ final class ChatPanelController: PanelController {
                 StatusToast.shared.show(
                     message: "截图没有成功：\(error.localizedDescription)",
                     systemImage: "exclamationmark.triangle.fill",
-                    tint: .orange
+                    tint: KOKColor.warning
                 )
             }
         }
@@ -361,7 +361,7 @@ final class ChatPanelController: PanelController {
                         StatusToast.shared.show(
                             message: "剪贴板之后被改过，没有恢复",
                             systemImage: "exclamationmark.triangle.fill",
-                            tint: .orange
+                            tint: KOKColor.warning
                         )
                     }
                 }
@@ -380,7 +380,7 @@ final class ChatPanelController: PanelController {
         StatusToast.shared.show(
             message: "截图需要「屏幕录制」权限。授权之后要退出 KoK 再打开才生效。",
             systemImage: "exclamationmark.triangle.fill",
-            tint: .orange,
+            tint: KOKColor.warning,
             actions: [
                 StatusToast.Action(title: "去授权") {
                     guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
@@ -430,6 +430,27 @@ final class ChatPanelController: PanelController {
             ChatView(viewModel: chatEmptyVM),
             height: conversationHeight,
             to: "/tmp/kok-preview-chat-empty.png"
+        )
+
+        let chatVM = ChatViewModel()
+        chatVM.prepareForNewOpening()
+        chatVM.activeAction = .chat
+        chatVM.messages = [
+            ChatMessage(role: .user, parts: [.text("这个 API 的 error 怎么解？")]),
+            ChatMessage(
+                role: .assistant,
+                parts: [.text("先看返回的 `error.code`：`401` 通常是 API Key 无效，`429` 则是限流。把完整报错贴上来，我可以继续帮你定位。")]
+            ),
+            ChatMessage(role: .user, parts: [.text("那 429 呢？")]),
+            ChatMessage(
+                role: .assistant,
+                parts: [.text("`429` 表示触发了限流。先读取响应头里的 `Retry-After`，做指数退避后再重试，不要立刻重发。")]
+            ),
+        ]
+        renderPreview(
+            ChatView(viewModel: chatVM),
+            height: conversationHeight,
+            to: "/tmp/kok-preview-chat.png"
         )
         
         let voiceVM = ChatViewModel()

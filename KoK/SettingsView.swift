@@ -15,6 +15,24 @@ import ApplicationServices
 /// 设置窗口的四个页签
 enum SettingsTab: String, Hashable, CaseIterable {
     case general, voice, engine, prompt
+
+    var title: String {
+        switch self {
+        case .general: return "通用"
+        case .voice: return "语音"
+        case .engine: return "引擎"
+        case .prompt: return "提示词"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .general: return "slider.horizontal.3"
+        case .voice: return "waveform"
+        case .engine: return "server.rack"
+        case .prompt: return "text.bubble"
+        }
+    }
 }
 
 /// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
@@ -25,36 +43,81 @@ final class SettingsRouter: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
-    @State private var selection: SettingsTab = .general
+    @State private var selection: SettingsTab = SettingsRouter.shared.tab
     
     var body: some View {
-        TabView(selection: $selection) {
-            // Tab 1: 通用
-            GeneralSettingsTab()
-                .tabItem { Label("通用", systemImage: "gear") }
-                .tag(SettingsTab.general)
-            
-            // Tab 2: 语音输入 / 词典 / 历史
-            VoiceSettingsTab()
-                .tabItem { Label("语音", systemImage: "waveform") }
-                .tag(SettingsTab.voice)
+        HStack(spacing: 0) {
+            SettingsSidebar(selection: $selection)
 
-            // Tab 3: 引擎管理
-            EngineSettingsTab()
-                .tabItem { Label("引擎", systemImage: "server.rack") }
-                .tag(SettingsTab.engine)
-            
-            // Tab 4: 提示词
-            PromptSettingsTab()
-                .tabItem { Label("提示词", systemImage: "text.bubble") }
-                .tag(SettingsTab.prompt)
+            Group {
+                switch selection {
+                case .general:
+                    GeneralSettingsTab()
+                case .voice:
+                    VoiceSettingsTab()
+                case .engine:
+                    EngineSettingsTab()
+                case .prompt:
+                    PromptSettingsTab()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 720, height: 520)
+        .frame(minWidth: 900, minHeight: 590)
+        .background(KOKColor.windowFallback)
+        .tint(KOKAccent.base)
         .onAppear { selection = router.tab }
         .onChange(of: router.tab) { _, newValue in selection = newValue }
         // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
         // 面板里的「去设置」就切不到目标页签了
         .onChange(of: selection) { _, newValue in router.tab = newValue }
+    }
+}
+
+private struct SettingsSidebar: View {
+    @Binding var selection: SettingsTab
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.10"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            List(selection: sidebarSelection) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    Label(tab.title, systemImage: tab.iconName)
+                        .tag(tab)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .padding(.top, 8)
+
+            Spacer(minLength: 12)
+
+            Text("v\(version)")
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(KOKColor.inkMuted)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
+        }
+        .frame(width: 184, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(KOKColor.sidebarBackground)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(KOKColor.hairline)
+                .frame(width: 1)
+        }
+    }
+
+    private var sidebarSelection: Binding<SettingsTab?> {
+        Binding(
+            get: { selection },
+            set: { newValue in
+                if let newValue { selection = newValue }
+            }
+        )
     }
 }
 
@@ -67,8 +130,8 @@ struct SettingsFooter: View {
     
     var body: some View {
         Text(text)
-            .font(.caption)
-            .foregroundColor(.secondary)
+            .font(KOKType.caption)
+            .foregroundStyle(KOKColor.inkSecondary)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -77,7 +140,6 @@ struct SettingsFooter: View {
 // MARK: - Tab 1: 通用设置
 
 struct GeneralSettingsTab: View {
-    @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
     @AppStorage("keep_conversation") private var keepConversation = false
     
     @State private var launchAtLogin: Bool = {
@@ -92,60 +154,49 @@ struct GeneralSettingsTab: View {
     @State private var axTrusted = false
     
     var body: some View {
-        Form {
-            Section {
-                ForEach(HotKeyAction.allCases) { action in
-                    VStack(alignment: .leading, spacing: 2) {
-                        LabeledContent(action.title) {
-                            ShortcutRecorder(action: action)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                pageHeader
+
+                sectionHeader("快捷键", trailing: "修改后立即生效")
+                sectionCard {
+                    ForEach(Array(HotKeyAction.allCases.enumerated()), id: \.element.id) { index, action in
+                        if index > 0 {
+                            rowDivider
                         }
-                        if let hint = action.hint {
-                            Text(hint)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
+                        shortcutRow(action)
                     }
                 }
-            } header: {
-                Text("快捷键")
-            } footer: {
-                SettingsFooter("翻译是主入口：选中文字按一下直接翻译；提问是合并键——点按打开、按住说话。语音输入则直接落字，不走面板。没反应时点「测试」。")
-            }
-            
-            Section {
-                Picker("识别语言", selection: $voiceLocale) {
-                    ForEach(VoiceLocale.allCases) { locale in
-                        Text(locale.title).tag(locale.rawValue)
+
+                sectionHeader("权限", trailing: "语音识别在本机完成")
+                sectionCard {
+                    permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
+                        Task {
+                            await Permissions.grantVoice()
+                            refreshPermissions()
+                        }
                     }
-                }
-                .onChange(of: voiceLocale) { _, newValue in
-                    VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
-                }
-                
-                permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
-                    Task {
-                        await Permissions.grantVoice()
+                    rowDivider
+                    permissionRow("屏幕录制（⌥C 截图）", granted: screenRecordingAuthorized) {
+                        Permissions.grantScreenRecording()
                         refreshPermissions()
                     }
+                    rowDivider
+                    permissionRow("辅助功能（选区、插入、Esc）", granted: axTrusted) {
+                        Permissions.grantAccessibility()
+                        refreshPermissions()
+                    }
+                    .help("读取选区、插入文字、Fn 监听、语音 Esc 取消")
                 }
-                
-                permissionRow("屏幕录制（截图并复制用）", granted: screenRecordingAuthorized) {
-                    Permissions.grantScreenRecording()
-                    refreshPermissions()
-                }
-                
-                permissionRow("辅助功能（读取选区、插入文字、Fn 监听、语音 Esc 取消）", granted: axTrusted) {
-                    Permissions.grantAccessibility()
-                    refreshPermissions()
-                }
-            } header: {
-                Text("权限")
-            } footer: {
-                SettingsFooter("语音识别在本机完成，录音不出设备；语音输入页里开启 AI 整理时，转写文字会发给当前对话引擎。授权后回到这里，状态会立刻更新。")
-            }
-            
-            Section {
-                Toggle("开机自动启动", isOn: $launchAtLogin)
+                sectionNote("开启 AI 整理时，转写文字会发给当前对话引擎；授权后回到这里，状态会立刻更新。")
+
+                sectionHeader("启动与记录", trailing: "全部只保存在本机")
+                sectionCard {
+                    toggleRow(
+                        title: "开机自动启动",
+                        subtitle: "登录后自动启动 KoK",
+                        isOn: $launchAtLogin
+                    )
                     .onChange(of: launchAtLogin) { _, newValue in
                         if #available(macOS 13.0, *) {
                             do {
@@ -160,23 +211,25 @@ struct GeneralSettingsTab: View {
                             }
                         }
                     }
-            }
-            
-            Section {
-                Toggle("退出后保留当前对话", isOn: $keepConversation)
+                    rowDivider
+                    toggleRow(
+                        title: "退出后保留当前对话",
+                        subtitle: "打开后存到本机，下次启动恢复",
+                        isOn: $keepConversation
+                    )
                     .onChange(of: keepConversation) { _, newValue in
                         if !newValue {
                             ConversationStore.shared.delete()
                         }
                     }
-            } header: {
-                Text("对话记录")
-            } footer: {
-                SettingsFooter("默认关闭：对话只存在内存里。打开后存到本机，下次启动恢复；"
-                     + "点「新对话」或关掉开关即删除（截图 / 参考图不会被保存）。")
+                }
+                sectionNote("点「新对话」或关掉开关即删除；截图 / 参考图不会被保存。")
             }
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+            .padding(.bottom, 22)
         }
-        .formStyle(.grouped)
+        .background(KOKColor.windowFallback)
         .onAppear {
             refreshPermissions()
             FunctionKeyMonitor.shared.ensureRunningIfEnabled()
@@ -190,21 +243,172 @@ struct GeneralSettingsTab: View {
             refreshPermissions()
         }
     }
-    
-    
-    /// 已授权显示绿勾；没授权显示橙色警告 + 「去授权」（按状态分流，见 Permissions）
-    @ViewBuilder
-    private func permissionRow(_ title: String, granted: Bool, request: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Label(title, systemImage: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundColor(granted ? .green : .orange)
-            Spacer()
-            if !granted {
-                Button("去授权", action: request)
-                    .controlSize(.small)
+
+    // MARK: - 通用页布局
+
+    private var pageHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("通用")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(KOKColor.ink)
+                Text("快捷键、权限与启动行为")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(KOKColor.success)
+                    .frame(width: 5, height: 5)
+                Text("自动保存")
+                    .font(KOKType.caption.weight(.semibold))
+                    .foregroundStyle(KOKColor.success)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(KOKColor.success.opacity(0.08), in: Capsule())
+            .padding(.top, 2)
+        }
+    }
+
+    private func sectionHeader(_ title: String, trailing: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(KOKType.label.weight(.semibold))
+                .foregroundStyle(KOKColor.inkSecondary)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkMuted)
             }
         }
+        .padding(.horizontal, 2)
+        .padding(.top, 16)
+        .padding(.bottom, 7)
+    }
+
+    private func sectionCard<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(
+            KOKColor.surface,
+            in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
+        )
+        .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(KOKColor.hairline)
+            .frame(height: 1)
+            .padding(.leading, 14)
+    }
+
+    private func sectionNote(_ text: String) -> some View {
+        Text(text)
+            .font(KOKType.caption)
+            .foregroundStyle(KOKColor.inkMuted)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2)
+            .padding(.top, 7)
+    }
+
+    private func shortcutRow(_ action: HotKeyAction) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(shortcutTitle(action))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(KOKColor.ink)
+                Text(shortcutHint(action))
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            ShortcutRecorder(action: action)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func shortcutTitle(_ action: HotKeyAction) -> String {
+        switch action {
+        case .translate: return "翻译选中内容"
+        case .chat: return "提问 / 语音"
+        case .voiceTyping: return "语音输入"
+        case .screenshot: return "截图并复制"
+        }
+    }
+
+    private func shortcutHint(_ action: HotKeyAction) -> String {
+        switch action {
+        case .translate: return "选中任意文字后按下快捷键"
+        case .chat: return "点按打开面板，按住说话"
+        case .voiceTyping: return "按住说话，整理后落入光标"
+        case .screenshot: return "框选屏幕区域，直接复制到剪贴板"
+        }
+    }
+
+    private func toggleRow(
+        title: String,
+        subtitle: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(KOKColor.ink)
+                Text(subtitle)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .accessibilityLabel(title)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    /// 已授权显示绿勾；没授权显示橙色警告 + 「去授权」（按状态分流，见 Permissions）
+    private func permissionRow(_ title: String, granted: Bool, request: @escaping () -> Void) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(granted ? KOKColor.success : KOKColor.warning)
+                .frame(width: 20)
+
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(KOKColor.ink)
+
+            Spacer(minLength: 8)
+
+            if granted {
+                Text("已授权")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.success)
+            } else {
+                Button("去授权", action: request)
+                    .buttonStyle(KOKSubtleButtonStyle())
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(minHeight: 38)
     }
     
     private func refreshPermissions() {
@@ -242,20 +446,30 @@ struct ShortcutRecorder: View {
             Button(action: {
                 startRecording()
             }) {
-                Text(isRecording ? "请输入快捷键..." : keyString)
-                    .frame(width: 140)
+                if isRecording {
+                    Text("请输入快捷键…")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKAccent.strong)
+                } else {
+                    KOKShortcutKeys(shortcut: keyString)
+                }
             }
-            .buttonStyle(.bordered)
-            .tint(isRecording ? .blue : .primary)
+            .buttonStyle(KOKSubtleButtonStyle())
             .background(KeyMonitor(isRecording: $isRecording, action: action))
+            .help("点击重新录制")
+            .accessibilityLabel(isRecording ? "请输入新的快捷键" : "当前快捷键 \(keyString)，点击重新录制")
             
             if isRecording {
                 Button("取消") { cancelRecording() }
-                    .font(.caption)
+                    .buttonStyle(IconButtonStyle())
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKAccent.strong)
+                    .padding(.horizontal, 4)
             } else {
                 Button("测试") { startTest() }
-                    .font(.caption)
+                    .buttonStyle(KOKSubtleButtonStyle())
                     .disabled(testState == .waiting)
+                    .opacity(testState == .waiting ? 0.55 : 1)
             }
             
             Group {
@@ -264,17 +478,18 @@ struct ShortcutRecorder: View {
                     EmptyView()
                 case .waiting:
                     Text("请按下快捷键…")
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 case .passed:
                     Label("生效", systemImage: "checkmark.circle.fill")
-                        .foregroundColor(.green)
+                        .foregroundStyle(KOKColor.success)
                 case .failed:
                     Label("未收到", systemImage: "xmark.circle.fill")
-                        .foregroundColor(.red)
+                        .foregroundStyle(KOKColor.danger)
                         .help("这个组合可能被其它 App 占用了，换一个再试")
                 }
             }
-            .font(.caption)
+            .font(KOKType.caption)
+            .fixedSize()
         }
         .onChange(of: isRecording) { _, recording in
             // 提交 / Esc / 取消 / 超时都把 isRecording 置成 false，统一在这里收尾

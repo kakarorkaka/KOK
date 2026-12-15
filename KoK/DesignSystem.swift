@@ -1,0 +1,494 @@
+//
+//  DesignSystem.swift
+//  KoK
+//
+//  「静电流 Quiet Current」视觉系统：颜色、字号、圆角、间距与可复用零部件。
+//
+//  强调色策略：
+//  - 默认主题色是固定的录音红（#FF3B30 / #FF453A），来自语音 HUD 的原始红；
+//  - K 标识、按钮、焦点环、选中态和监听波形共用同一红色体系；
+//  - 成功 / 警告 / 危险仍保留独立语义色，避免错误态只靠“另一种红”区分。
+//
+
+import AppKit
+import SwiftUI
+
+// MARK: - 间距、圆角、动效
+
+enum KOKSpace {
+    static let xxs: CGFloat = 4
+    static let xs: CGFloat = 8
+    static let sm: CGFloat = 12
+    static let md: CGFloat = 16
+    static let lg: CGFloat = 20
+    static let xl: CGFloat = 24
+}
+
+enum KOKRadius {
+    static let window: CGFloat = 18
+    static let card: CGFloat = 14
+    static let control: CGFloat = 12
+    static let chip: CGFloat = 8
+    static let keycap: CGFloat = 6
+}
+
+enum KOKMotion {
+    static let quick = Animation.easeOut(duration: 0.12)
+    static let state = Animation.easeOut(duration: 0.16)
+    static let panel = Animation.easeOut(duration: 0.18)
+}
+
+// MARK: - 字阶
+
+enum KOKType {
+    static let display = Font.system(size: 18.5, weight: .semibold)
+    static let title = Font.system(size: 15.5, weight: .semibold)
+    static let body = Font.system(size: 14, weight: .regular)
+    static let bubble = Font.system(size: 13, weight: .regular)
+    static let control = Font.system(size: 12.5, weight: .semibold)
+    static let label = Font.system(size: 11, weight: .medium)
+    static let caption = Font.system(size: 11, weight: .regular)
+    static let micro = Font.system(size: 10, weight: .semibold)
+    static let mono = Font.system(size: 10, weight: .semibold, design: .monospaced)
+    static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
+    static let hud = Font.system(size: 14.5, weight: .medium)
+}
+
+// MARK: - 固定品牌与语义色
+
+enum KOKColor {
+    static let brandStart = Color(nsColor: .kok(hex: 0xFF453A))
+    static let brandEnd = Color(nsColor: .kok(hex: 0xC91F16))
+    static let brandShadow = Color(nsColor: .kok(hex: 0x7A0E08, alpha: 0.28))
+
+    static let ink = Color.primary
+    static let inkSecondary = Color(nsColor: .kokSecondaryText)
+    static let inkMuted = Color(nsColor: .kokMutedText)
+
+    static let windowFallback = Color(nsColor: .kokWindowFallback)
+    static let surface = Color(nsColor: .kokSurface)
+    static let surfaceSubtle = Color(nsColor: .kokSurfaceSubtle)
+    static let sidebarBackground = Color(nsColor: .kokSidebarBackground)
+    static let keycapFill = Color(nsColor: .kokKeycapFill)
+    static let keycapBorder = Color(nsColor: .kokKeycapBorder)
+    static let codeBackground = Color(nsColor: .kokCodeBackground)
+    static let codeHeader = Color(nsColor: .kokCodeHeader)
+    static let inlineCodeBackground = Color(nsColor: .kokInlineCodeBackground)
+    static let inlineCodeBorder = Color(nsColor: .kokInlineCodeBorder)
+    static let disabledFill = Color(nsColor: .kokDisabledFill)
+    static let bubbleFill = Color.primary.opacity(0.065)
+
+    static let hairline = Color(nsColor: .kokHairline)
+    static let borderStrong = Color(nsColor: .kokBorderStrong)
+    static let windowShadow = Color(nsColor: .kokWindowShadow)
+    static let cardShadow = Color(nsColor: .kokCardShadow)
+    static let keycapShadow = Color(nsColor: .kokKeycapShadow)
+
+    static let success = Color(nsColor: .kokSuccess)
+    static let warning = Color(nsColor: .kokWarning)
+    static let danger = Color(nsColor: .kokDanger)
+    static let recording = Color(nsColor: .kokRecording)
+
+    static let hoverFill = Color.primary.opacity(0.06)
+    static let pressedFill = Color.primary.opacity(0.10)
+}
+
+// MARK: - 强调色
+
+enum KOKAccent {
+    /// 交互色本体：按钮底色、焦点环、选中底色、波形。
+    static var base: Color { Color(nsColor: .kokThemeAccent) }
+
+    /// 可读性有保证的强调文字：链接、活动导航文字、tonal 按钮文字。
+    static var strong: Color { Color(nsColor: .kokThemeAccentStrong) }
+
+    /// 实心强调色上的前景色。
+    static var onAccent: Color { .white }
+}
+
+// MARK: - NSColor 外观与对比度辅助
+
+private extension NSColor {
+    static func kok(hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
+
+    static func kok(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        }
+    }
+
+    static func kok(lightHex: UInt32, darkHex: UInt32, alpha: CGFloat = 1) -> NSColor {
+        kok(light: kok(hex: lightHex, alpha: alpha), dark: kok(hex: darkHex, alpha: alpha))
+    }
+
+    var kokSRGB: NSColor {
+        usingColorSpace(.sRGB) ?? self
+    }
+
+    var kokLuminance: CGFloat {
+        let color = kokSRGB
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(color.redComponent)
+            + 0.7152 * linear(color.greenComponent)
+            + 0.0722 * linear(color.blueComponent)
+    }
+
+    func kokContrast(with other: NSColor) -> CGFloat {
+        let a = kokLuminance
+        let b = other.kokLuminance
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    func kokBlended(toward other: NSColor, fraction: CGFloat) -> NSColor {
+        let a = kokSRGB
+        let b = other.kokSRGB
+        return NSColor(
+            srgbRed: a.redComponent + (b.redComponent - a.redComponent) * fraction,
+            green: a.greenComponent + (b.greenComponent - a.greenComponent) * fraction,
+            blue: a.blueComponent + (b.blueComponent - a.blueComponent) * fraction,
+            alpha: 1
+        )
+    }
+
+    /// 在不改变色相的前提下，把强调色推向黑 / 白直到文字对比度达标。
+    func kokReadable(against background: NSColor, toward target: NSColor, minimum: CGFloat) -> NSColor {
+        if kokContrast(with: background) >= minimum { return kokSRGB }
+        for step in 1...20 {
+            let candidate = kokBlended(toward: target, fraction: CGFloat(step) * 0.05)
+            if candidate.kokContrast(with: background) >= minimum { return candidate }
+        }
+        return target.kokSRGB
+    }
+
+    static let kokSecondaryText = kok(lightHex: 0x5F6673, darkHex: 0xA8AEBB)
+    static let kokMutedText = kok(lightHex: 0x6B7280, darkHex: 0x8B93A1)
+    static let kokWindowFallback = kok(lightHex: 0xF9FAFC, darkHex: 0x1B1F27)
+    static let kokSurface = kok(lightHex: 0xFFFFFF, darkHex: 0x232833)
+    static let kokSurfaceSubtle = kok(lightHex: 0xF4F6F9, darkHex: 0x1F242D)
+    static let kokSidebarBackground = kok(lightHex: 0xF0F3F8, darkHex: 0x171C25)
+    static let kokKeycapFill = kok(lightHex: 0xFFFFFF, darkHex: 0x2B313D)
+    static let kokKeycapBorder = kok(lightHex: 0x0F172A, darkHex: 0xFFFFFF, alpha: 0.14)
+    static let kokCodeBackground = kok(lightHex: 0xF4F6F9, darkHex: 0x1B2029)
+    static let kokCodeHeader = kok(lightHex: 0xEDF0F4, darkHex: 0x202631)
+    static let kokInlineCodeBackground = kok(lightHex: 0xF4F6F9, darkHex: 0x2C3340)
+    static let kokInlineCodeBorder = kok(lightHex: 0x0F172A, darkHex: 0xFFFFFF, alpha: 0.08)
+    static let kokDisabledFill = kok(lightHex: 0xDFE3EA, darkHex: 0x363D4A)
+
+    static let kokHairline = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.kok(hex: 0xFFFFFF, alpha: 0.10)
+            : NSColor.kok(hex: 0x0F172A, alpha: 0.09)
+    }
+    static let kokBorderStrong = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.kok(hex: 0xFFFFFF, alpha: 0.18)
+            : NSColor.kok(hex: 0x0F172A, alpha: 0.16)
+    }
+    static let kokWindowShadow = NSColor(name: nil) { appearance in
+        NSColor.kok(hex: 0x000000, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.38 : 0.16)
+    }
+    static let kokCardShadow = NSColor(name: nil) { appearance in
+        NSColor.kok(hex: 0x000000, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.28 : 0.055)
+    }
+    static let kokKeycapShadow = NSColor(name: nil) { appearance in
+        NSColor.kok(hex: 0x000000, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.22 : 0.07)
+    }
+
+    static let kokSuccess = kok(lightHex: 0x167A41, darkHex: 0x3DD68C)
+    static let kokWarning = kok(lightHex: 0x9A5B00, darkHex: 0xFFB84D)
+    static let kokDanger = kok(lightHex: 0xD92D20, darkHex: 0xFF6B6B)
+    static let kokRecording = kok(lightHex: 0xFF3B30, darkHex: 0xFF453A)
+    static let kokThemeAccent = kok(lightHex: 0xFF3B30, darkHex: 0xFF453A)
+
+    static let kokThemeAccentStrong: NSColor = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var accent = NSColor.kokThemeAccent
+        appearance.performAsCurrentDrawingAppearance {
+            accent = NSColor.kokThemeAccent.usingColorSpace(.sRGB) ?? NSColor.kokThemeAccent
+        }
+        let background = isDark ? NSColor.kok(hex: 0x232833) : NSColor.white
+        return accent.kokReadable(
+            against: background,
+            toward: isDark ? .white : .black,
+            minimum: 5.5
+        )
+    }
+}
+
+// MARK: - 小零件
+
+struct KOKBrandMark: View {
+    var size: CGFloat = 22
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [KOKColor.brandStart, KOKColor.brandEnd],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
+                        .stroke(Color.white.opacity(0.28), lineWidth: max(0.5, size * 0.025))
+                )
+            Image("KOKMark")
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size * 0.66, height: size * 0.64)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: KOKColor.brandShadow, radius: size * 0.16, y: size * 0.05)
+        .accessibilityLabel("KoK")
+    }
+}
+
+struct KOKKeyCap: View {
+    enum Size {
+        case regular
+        case large
+    }
+
+    let text: String
+    var size: Size = .regular
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size == .large ? 10.5 : 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(KOKColor.ink)
+            .padding(.horizontal, size == .large ? 7 : 5)
+            .frame(minWidth: size == .large ? 24 : 18, minHeight: size == .large ? 24 : 18)
+            .background(KOKColor.keycapFill, in: RoundedRectangle(cornerRadius: KOKRadius.keycap, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: KOKRadius.keycap, style: .continuous)
+                    .stroke(KOKColor.keycapBorder, lineWidth: 1)
+            )
+            .shadow(color: KOKColor.keycapShadow, radius: 0, y: 0.7)
+            .accessibilityHidden(true)
+    }
+}
+
+struct KOKShortcutKeys: View {
+    let shortcut: String
+    var size: KOKKeyCap.Size = .regular
+
+    var body: some View {
+        Group {
+            if shortcut.isEmpty || shortcut == "未设置" {
+                Text(shortcut.isEmpty ? "—" : shortcut)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkMuted)
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                        KOKKeyCap(text: part, size: size)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shortcut.isEmpty || shortcut == "未设置" ? "快捷键未设置" : "快捷键 \(shortcut)")
+    }
+
+    private var parts: [String] {
+        var remaining = Array(shortcut)
+        let modifiers: Set<Character> = ["⌃", "⌥", "⇧", "⌘"]
+        var result: [String] = []
+        while let first = remaining.first, modifiers.contains(first) {
+            result.append(String(first))
+            remaining.removeFirst()
+        }
+        if !remaining.isEmpty {
+            result.append(String(remaining))
+        }
+        return result.isEmpty ? [shortcut] : result
+    }
+}
+
+struct KOKWaveform: View {
+    let level: CGFloat
+    var bars: Int = 5
+    var barWidth: CGFloat = 3
+    var maxHeight: CGFloat = 26
+    var spacing: CGFloat = 3
+    var color: Color?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .center, spacing: spacing) {
+            ForEach(0..<bars, id: \.self) { index in
+                Capsule()
+                    .fill(color ?? KOKAccent.strong)
+                    .frame(width: barWidth, height: barHeight(index))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: level)
+            }
+        }
+        .frame(height: maxHeight)
+        .accessibilityHidden(true)
+    }
+
+    private func barHeight(_ index: Int) -> CGFloat {
+        let center = CGFloat(max(bars - 1, 1)) / 2
+        let distance = abs(CGFloat(index) - center) / center
+        let centerBoost = 1 - 0.62 * distance
+        let alternation: CGFloat = index % 2 == 0 ? 0.90 : 1.0
+        let clamped = min(1, max(0, level))
+        return max(4, maxHeight * centerBoost * alternation * max(0.18, clamped))
+    }
+}
+
+// MARK: - 按钮样式
+
+struct KOKTonalButtonStyle: ButtonStyle {
+    var compact = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, compact: compact)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        let compact: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(KOKType.label.weight(.semibold))
+                .foregroundStyle(KOKAccent.strong)
+                .padding(.horizontal, compact ? 8 : 12)
+                .frame(height: compact ? 26 : 32)
+                .background(
+                    KOKAccent.base.opacity(configuration.isPressed ? 0.20 : (hovering ? 0.16 : 0.12)),
+                    in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
+                .onHover { hovering = $0 }
+                .animation(KOKMotion.quick, value: hovering)
+        }
+    }
+}
+
+struct KOKPrimaryButtonStyle: ButtonStyle {
+    var height: CGFloat = 31
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, height: height)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        let height: CGFloat
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(KOKType.label.weight(.semibold))
+                .foregroundStyle(KOKAccent.onAccent)
+                .padding(.horizontal, 13)
+                .frame(height: height)
+                .background(
+                    KOKAccent.base.opacity(configuration.isPressed ? 0.82 : 1),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(KOKAccent.onAccent.opacity(0.16), lineWidth: 1)
+                )
+                .shadow(color: KOKAccent.base.opacity(hovering ? 0.28 : 0.20), radius: 6, y: 2)
+                .brightness(hovering ? 0.025 : 0)
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+struct KOKSubtleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(KOKType.label.weight(.medium))
+                .foregroundStyle(KOKColor.ink)
+                .padding(.horizontal, 13)
+                .frame(height: 31)
+                .background(
+                    configuration.isPressed ? KOKColor.surfaceSubtle : KOKColor.surface,
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(hovering ? KOKColor.borderStrong : KOKColor.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+struct KOKSendButtonStyle: ButtonStyle {
+    let isActive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, isActive: isActive)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        let isActive: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isActive ? KOKAccent.onAccent : KOKColor.inkSecondary.opacity(0.55))
+                .frame(width: 30, height: 30)
+                .background(
+                    (isActive ? KOKAccent.base : KOKColor.disabledFill),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(isActive ? KOKAccent.onAccent.opacity(0.12) : .clear, lineWidth: 1)
+                )
+                .shadow(color: isActive ? KOKAccent.base.opacity(0.22) : .clear, radius: 5, y: 2)
+                .opacity(configuration.isPressed ? 0.84 : 1)
+                .brightness(isActive && hovering ? 0.03 : 0)
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+// MARK: - 共用表面
+
+extension View {
+    func kokCard(padding: CGFloat = 12) -> some View {
+        self
+            .padding(padding)
+            .background(KOKColor.surface, in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                    .stroke(KOKColor.hairline, lineWidth: 1)
+            )
+            .shadow(color: KOKColor.cardShadow, radius: 8, y: 2)
+    }
+}

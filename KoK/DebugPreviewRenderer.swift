@@ -1,0 +1,89 @@
+//
+//  DebugPreviewRenderer.swift
+//  KoK
+//
+//  仅供 DEBUG：离屏渲染设置页与首次引导，方便在没有录屏权限时检查布局。
+//
+
+#if DEBUG
+import AppKit
+import SwiftUI
+
+@MainActor
+enum DebugPreviewRenderer {
+    static func renderSettingsAndOnboarding() {
+        for tab in SettingsTab.allCases {
+            SettingsRouter.shared.tab = tab
+            // 设置侧栏使用原生 List；挂到离屏窗口后，AppKit-backed 行才会真正生成。
+            renderInWindow(
+                SettingsView().frame(width: 900, height: 590),
+                size: NSSize(width: 900, height: 590),
+                to: "/tmp/kok-preview-settings-\(tab.rawValue).png"
+            )
+        }
+        SettingsRouter.shared.tab = .general
+
+        let onboarding = OnboardingView(onOpenSettings: { _ in }, onDismiss: {})
+            .fixedSize(horizontal: false, vertical: true)
+        let host = NSHostingView(rootView: onboarding)
+        host.layoutSubtreeIfNeeded()
+        let fitted = host.fittingSize
+        let size = NSSize(width: 380, height: max(240, fitted.height))
+        render(onboarding, size: size, to: "/tmp/kok-preview-onboarding.png")
+
+        let hudModel = VoiceTypingHUDModel()
+        hudModel.phase = .listening
+        hudModel.targetAppName = "备忘录"
+        hudModel.finishHint = "松开后落入当前光标"
+        let hudVoice = VoiceInputService()
+        hudVoice.debugConfigure(transcript: "这个 API 的 error 怎么解？", level: 0.62)
+        render(
+            VoiceTypingHUDView(model: hudModel, voice: hudVoice),
+            size: NSSize(width: 380, height: 140),
+            to: "/tmp/kok-preview-hud.png"
+        )
+    }
+
+    private static func render<V: View>(_ view: V, size: NSSize, to path: String) {
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: path))
+    }
+
+    private static func renderInWindow<V: View>(_ view: V, size: NSSize, to path: String) {
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.autoresizingMask = [.width, .height]
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        hosting.layoutSubtreeIfNeeded()
+
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+            window.close()
+            return
+        }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+        }
+        window.orderOut(nil)
+        window.close()
+    }
+}
+#endif

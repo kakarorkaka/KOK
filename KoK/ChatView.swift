@@ -64,13 +64,17 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial)
-        .cornerRadius(12)
+        .background {
+            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
+                .fill(.ultraThinMaterial)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .shadow(color: KOKColor.windowShadow, radius: 22, y: 10)
+        .tint(KOKAccent.base)
         .onAppear { focusInput() }
         .onChange(of: viewModel.focusRequest) { _, _ in focusInput() }
         .onChange(of: viewModel.input) { _, newValue in
@@ -88,28 +92,28 @@ struct ChatView: View {
         .overlay(alignment: .top) {
             if let notice = viewModel.notice {
                 Text(notice)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KOKType.label)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
-                    .padding(.top, 54)
+                    .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
+                    .padding(.top, 52)
                     .transition(.opacity.combined(with: .move(edge: .top)))
                     .allowsHitTesting(false)
             } else if viewModel.copyFeedback {
                 Text("已复制")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KOKType.label)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
-                    .padding(.top, 54)
+                    .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
+                    .padding(.top, 52)
                     .transition(.opacity.combined(with: .move(edge: .top)))
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: viewModel.copyFeedback)
-        .animation(.easeOut(duration: 0.15), value: viewModel.notice)
+        .animation(KOKMotion.state, value: viewModel.copyFeedback)
+        .animation(KOKMotion.state, value: viewModel.notice)
     }
 
     // MARK: - 语音 HUD
@@ -117,66 +121,85 @@ struct ChatView: View {
     /// 按住说话时，整个面板收成一张安静的「聆听卡」：
     /// 真实音量条 + 实时转写，不显示输入框和工具栏。
     private var listeningView: some View {
-        VStack(spacing: 12) {
-            HStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(viewModel.isListening ? Color.red : Color.orange)
-                        .frame(width: 7, height: 7)
+                    if viewModel.isListening {
+                        Circle()
+                            .fill(KOKColor.recording)
+                            .frame(width: 7, height: 7)
+                            .shadow(color: KOKColor.recording.opacity(0.35), radius: 3)
+                    } else {
+                        Circle()
+                            .fill(KOKColor.recording.opacity(0.55))
+                            .frame(width: 7, height: 7)
+                    }
                     Text(viewModel.isListening ? "正在听" : "正在整理")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .font(KOKType.label.weight(.semibold))
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
-
                 Spacer()
-
                 Button {
                     viewModel.cancelVoice()
                     onDismiss?()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 28, height: 28)
                 }
                 .buttonStyle(IconButtonStyle())
+                .foregroundStyle(KOKColor.inkSecondary)
                 .help("取消这次语音（不发送）")
+                .accessibilityLabel("取消这次语音")
             }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
 
-            Spacer(minLength: 0)
+            VStack(spacing: 12) {
+                Spacer(minLength: 0)
 
-            VoiceLevelView(level: viewModel.voice.audioLevel)
-                .opacity(viewModel.isListening ? 1 : 0.45)
+                KOKWaveform(
+                    level: viewModel.voice.audioLevel,
+                    bars: 7,
+                    barWidth: 4,
+                    maxHeight: 46,
+                    spacing: 4,
+                    color: KOKColor.recording
+                )
+                .frame(height: 54)
+                .opacity(viewModel.isListening ? 1 : 0.38)
 
-            Text(viewModel.voice.transcript.isEmpty
-                 ? (viewModel.isListening ? "说吧，松开后确认发送" : "正在整理…")
-                 : viewModel.voice.transcript)
-                .font(.system(size: 16, weight: .medium))
-                .multilineTextAlignment(.center)
-                .lineLimit(4)
-                .foregroundColor(viewModel.voice.transcript.isEmpty ? .secondary : .primary)
-                .padding(.horizontal, 28)
-                .animation(.easeOut(duration: 0.12), value: viewModel.voice.transcript)
+                Text(viewModel.voice.transcript.isEmpty
+                     ? (viewModel.isListening ? "说吧，松开后确认发送" : "正在整理…")
+                     : viewModel.voice.transcript)
+                    .font(KOKType.display)
+                    .lineSpacing(4)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .foregroundStyle(viewModel.voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
+                    .animation(KOKMotion.quick, value: viewModel.voice.transcript)
 
-            // 倒计时：最后 10 秒变橙提醒；到上限不自动发送，会停在输入框等确认。
-            if viewModel.isListening, let remaining = viewModel.voiceSecondsRemaining {
-                let warning = VoiceCountdown.isNearLimit(remainingSeconds: remaining)
-                Text(warning
-                     ? VoiceCountdown.warningText(remainingSeconds: remaining)
-                     : VoiceCountdown.remainingText(remainingSeconds: remaining))
-                    .font(.caption2)
-                    .foregroundColor(warning ? .orange : .secondary)
+                // 倒计时只在最后 10 秒出现；常驻计时会抢走转写的注意力。
+                if viewModel.isListening, let remaining = viewModel.voiceSecondsRemaining,
+                   VoiceCountdown.isNearLimit(remainingSeconds: remaining) {
+                    Text(VoiceCountdown.warningText(remainingSeconds: remaining))
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.warning)
+                }
+
+                Text(viewModel.voiceHint)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
             }
-
-            Text(viewModel.voiceHint)
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-
-            Spacer(minLength: 0)
+            .padding(.horizontal, 28)
+            .padding(.bottom, 16)
         }
-        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.red.opacity(0.03))
     }
         
     // MARK: - 工具栏
@@ -188,17 +211,20 @@ struct ChatView: View {
                 directionMenu
             }
             
-            Spacer()
+            Spacer(minLength: 4)
             
             // 历史按钮常驻（没记录时禁用），避免工具栏按钮左右跳动
             Button { showingHistory.toggle() } label: {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(IconButtonStyle())
+            .foregroundStyle(KOKColor.inkSecondary)
+            .opacity(canOpenHistory ? 1 : 0.36)
             .disabled(!canOpenHistory)
             .help(canOpenHistory ? "结果历史" : "暂无结果历史")
+            .accessibilityLabel("结果历史")
             .popover(isPresented: $showingHistory) {
                 HistoryPopover(viewModel: viewModel, isPresented: $showingHistory)
             }
@@ -207,24 +233,29 @@ struct ChatView: View {
             if viewModel.activeAction == .chat {
                 Button { viewModel.clear() } label: {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 28, height: 28)
                 }
                 .buttonStyle(IconButtonStyle())
+                .foregroundStyle(KOKColor.inkSecondary)
+                .opacity(viewModel.messages.isEmpty ? 0.36 : 1)
                 .help("新对话")
+                .accessibilityLabel("新对话")
                 .disabled(viewModel.messages.isEmpty)
             }
             
             Button { onDismiss?() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(IconButtonStyle())
+            .foregroundStyle(KOKColor.inkSecondary)
             .help("关闭 (Esc)")
+            .accessibilityLabel("关闭")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .frame(height: 44)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 3)
@@ -265,14 +296,16 @@ struct ChatView: View {
             }
         } label: {
             Text(viewModel.selectedEngineName)
-                .font(.system(size: 12))
-                .foregroundColor(.secondary)
+                .font(KOKType.control)
+                .foregroundStyle(KOKColor.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .padding(.vertical, 3)
-                .frame(maxWidth: 200, alignment: .leading)
+                .padding(.vertical, 5)
+                .frame(maxWidth: 168, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .tint(KOKColor.inkSecondary)
         .help("切换引擎")
     }
     
@@ -292,16 +325,27 @@ struct ChatView: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 10))
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KOKColor.inkMuted)
                 Text(viewModel.direction.title)
-                    .font(.system(size: 12))
+                    .font(KOKType.label)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
-            .foregroundColor(.secondary)
-            .padding(.vertical, 3)
         }
         .menuStyle(.borderlessButton)
+        .tint(KOKColor.inkSecondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(
+            KOKColor.surface.opacity(0.6),
+            in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
+        )
         .fixedSize()
         .help("翻译方向：\(viewModel.direction.title)")
     }
@@ -382,37 +426,84 @@ struct ChatView: View {
     
     /// 空面板不铺一串说明，只在中间放一句此刻最有用的话。
     private var emptyState: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+
             if viewModel.needsEngineSetup {
                 // 全新安装最容易卡在这里：没有模型，按什么都没用。
                 // 设置藏在状态栏右键菜单里，这里直接给一个入口。
-                Text("还没有可用的模型")
-                    .font(.system(size: 14, weight: .medium))
-                Text("去设置里添加一个服务商，填入 API Key 并勾选要用的模型")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                Button("打开设置") { viewModel.requestOpenEngineSettings() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .padding(.top, 4)
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 25, weight: .regular))
+                        .foregroundStyle(KOKColor.warning)
+                        .accessibilityHidden(true)
+                    Text("还没有可用的模型")
+                        .font(KOKType.title)
+                        .foregroundStyle(KOKColor.ink)
+                    Text("添加一个服务商，填好 API Key，就能开始翻译。")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("打开设置") { viewModel.requestOpenEngineSettings() }
+                        .buttonStyle(KOKPrimaryButtonStyle(height: 30))
+                        .padding(.top, 2)
+                }
+                .padding(.horizontal, 28)
             } else if viewModel.activeAction == .chat {
-                Text("直接输入问题，或按住 \(chatShortcutText) 说话")
-                    .font(.system(size: 14, weight: .medium))
-                Text("选中文字会一起带上")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                VStack(spacing: 0) {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 25, weight: .regular))
+                        .foregroundStyle(KOKColor.inkMuted)
+                        .accessibilityHidden(true)
+                    Text("问点什么")
+                        .font(KOKType.title)
+                        .foregroundStyle(KOKColor.ink)
+                        .padding(.top, 10)
+                    HStack(spacing: 5) {
+                        KOKShortcutKeys(shortcut: chatShortcutText)
+                        Text("按住说话")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+                    .padding(.top, 9)
+                    Text("选中文字会一起带上")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkMuted)
+                        .padding(.top, 7)
+                }
+                .padding(.horizontal, 24)
             } else {
-                Text("选中文字，按 \(translateShortcutText) 翻译")
-                    .font(.system(size: 14, weight: .medium))
-                Text(viewModel.direction == .auto
-                     ? "译文可 ⌘↩ 替换回原处"
-                     : "将译成 \(viewModel.direction.title) · 译文可 ⌘↩ 替换回原处")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                VStack(spacing: 0) {
+                    Image(systemName: "translate")
+                        .font(.system(size: 25, weight: .regular))
+                        .foregroundStyle(KOKColor.inkMuted)
+                        .accessibilityHidden(true)
+                    Text("选中文字，立即翻译")
+                        .font(KOKType.title)
+                        .foregroundStyle(KOKColor.ink)
+                        .padding(.top, 10)
+                    HStack(spacing: 5) {
+                        KOKShortcutKeys(shortcut: translateShortcutText)
+                        Text("选中后按下")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+                    .padding(.top, 9)
+                    Text(viewModel.direction == .auto
+                         ? "译文会出现在这里，可一键替换回原处"
+                         : "将译成 \(viewModel.direction.title) · 可一键替换回原处")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 7)
+                }
+                .padding(.horizontal, 24)
             }
+
+            Spacer(minLength: 0)
         }
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     
@@ -432,30 +523,63 @@ struct ChatView: View {
     
     // MARK: - 错误条
     
-    private func errorBanner(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+    private func noticeBar(
+        icon: String,
+        text: String,
+        tint: Color,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+                .padding(.top, 1)
+
             Text(text)
-                .font(.caption)
+                .font(KOKType.caption)
+                .foregroundStyle(KOKColor.ink)
                 .textSelection(.enabled)
-            
+                .fixedSize(horizontal: false, vertical: true)
+
             Spacer(minLength: 0)
-            
-            // 只有真的可重试的错误才给「重试」；
-            // 没选中文字 / 缺权限 / 没有引擎这三类重试是空操作，给能解决问题的动作。
-            if let action = viewModel.errorAction {
-                Button { viewModel.performErrorAction() } label: {
-                    Text(action.title).font(.caption)
+
+            if let actionTitle, let action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(KOKType.caption.weight(.semibold))
+                        .foregroundStyle(KOKAccent.strong)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
                 }
                 .buttonStyle(IconButtonStyle())
-                .foregroundColor(.blue)
+                .fixedSize()
             }
         }
-        .foregroundColor(.red)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.red.opacity(0.08))
+        .background(
+            tint.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+                .stroke(tint.opacity(0.16), lineWidth: 1)
+        )
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func errorBanner(_ text: String) -> some View {
+        // 只有真的可重试的错误才给「重试」；
+        // 没选中文字 / 缺权限 / 没有引擎这三类重试是空操作，给能解决问题的动作。
+        noticeBar(
+            icon: "exclamationmark.triangle.fill",
+            text: text,
+            tint: KOKColor.danger,
+            actionTitle: viewModel.errorAction?.title,
+            action: viewModel.errorAction == nil ? nil : { viewModel.performErrorAction() }
+        )
     }
     
     // MARK: - 输入区
@@ -465,23 +589,25 @@ struct ChatView: View {
         viewModel.isStreaming || viewModel.isGeneratingImage
     }
     
-    private var sendButtonIcon: String {
-        isBusy ? "stop.fill" : "arrow.up.circle.fill"
+    private var inputPlaceholder: String {
+        if viewModel.messages.isEmpty {
+            return viewModel.activeAction == .chat ? "问点什么…" : "也可以直接输入问题…"
+        }
+        return viewModel.activeAction == .chat ? "继续问…" : "继续追问…"
     }
-    
+
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 2) {
             TextField(
-                "问点什么…",
+                inputPlaceholder,
                 text: $viewModel.input, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(KOKType.body)
                 .lineLimit(1...6)
                 .focused($inputFocused)
-                .padding(.horizontal, 10)
+                .padding(.leading, 8)
                 .padding(.vertical, 7)
-                .background(Color.primary.opacity(0.05))
-                .cornerRadius(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .onKeyPress(.return, phases: .down) { press in
                     if press.modifiers.contains(.shift) { return .ignored }
                     viewModel.send()
@@ -493,11 +619,13 @@ struct ChatView: View {
                 viewModel.beginVoice(captureSelection: false)
             } label: {
                 Image(systemName: "mic")
-                    .font(.system(size: 17))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(IconButtonStyle())
+            .foregroundStyle(KOKColor.inkSecondary)
             .help("语音输入")
+            .accessibilityLabel("语音输入")
             
             Button {
                 if isBusy {
@@ -506,21 +634,39 @@ struct ChatView: View {
                     viewModel.send()
                 }
             } label: {
-                Image(systemName: sendButtonIcon)
-                    .font(.system(size: 20))
-                    .foregroundColor(isBusy ? .secondary : (viewModel.canSend ? .accentColor : Color.secondary.opacity(0.4)))
+                Image(systemName: isBusy ? "stop.fill" : "arrow.up")
             }
-            .buttonStyle(IconButtonStyle())
+            .buttonStyle(KOKSendButtonStyle(isActive: isBusy || viewModel.canSend))
             .disabled(!isBusy && !viewModel.canSend)
             .help(isBusy ? "停止生成" : "发送 (↵)")
+            .accessibilityLabel(isBusy ? "停止生成" : "发送")
         }
-        .padding(12)
+        .padding(4)
+        .background(
+            KOKColor.surface,
+            in: RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+                .stroke(
+                    inputFocused ? KOKAccent.base.opacity(0.70) : KOKColor.hairline,
+                    lineWidth: 1
+                )
+        )
+        .shadow(
+            color: KOKColor.cardShadow,
+            radius: 2,
+            y: 1
+        )
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .animation(KOKMotion.quick, value: inputFocused)
     }
     
     // MARK: - 上下文 / 聆听
     
     private var contextBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Group {
             if let context = viewModel.context {
                 // 每个上下文一块 chip，各自带一个小 ✕：可以只移除图片、或只移除选中文本。
                 // 语音松手后不会立刻发送，这块会显示在输入框上方——发出前看得到带上了什么。
@@ -531,23 +677,32 @@ struct ChatView: View {
                                 HStack(spacing: 6) {
                                     AttachmentThumbnail(image: image, maxSide: 34)
                                     Text("\(context.text == nil ? (context.label ?? "图片") : "图片") \(image.dimensionText) · \(image.sizeText)")
-                                        .font(.system(size: 11))
+                                        .font(KOKType.caption)
+                                        .foregroundStyle(KOKColor.ink)
                                 }
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 4)
-                                .background(Color.primary.opacity(0.08))
-                                .cornerRadius(6)
+                                .background(
+                                    KOKColor.surface,
+                                    in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                                        .stroke(KOKColor.hairline, lineWidth: 1)
+                                )
                             }
                             .buttonStyle(IconButtonStyle())
                             .help("点击预览这张图片")
                             
                             Button { viewModel.removeContextImage() } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.secondary)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(KOKColor.inkMuted)
+                                    .frame(width: 22, height: 22)
                             }
                             .buttonStyle(IconButtonStyle())
                             .help("只移除这张图片")
+                            .accessibilityLabel("移除图片")
                         }
                     }
                     if let text = context.text {
@@ -558,11 +713,13 @@ struct ChatView: View {
                             )
                             Button { viewModel.removeContextText() } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.secondary)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(KOKColor.inkMuted)
+                                    .frame(width: 22, height: 22)
                             }
                             .buttonStyle(IconButtonStyle())
                             .help("只移除这段选中文本")
+                            .accessibilityLabel("移除选中文本")
                         }
                     }
                     
@@ -571,83 +728,66 @@ struct ChatView: View {
                     if context.image != nil && context.text != nil {
                         Button { viewModel.removeContext() } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundColor(.secondary)
+                                .font(.system(size: 11))
+                                .foregroundStyle(KOKColor.inkMuted)
+                                .frame(width: 22, height: 22)
                         }
                         .buttonStyle(IconButtonStyle())
                         .help("全部移除")
+                        .accessibilityLabel("移除全部上下文")
                     }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(KOKColor.surfaceSubtle.opacity(0.72))
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(KOKColor.hairline)
+                        .frame(height: 1)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.06))
     }
     
     private func contextChip(icon: String, text: String) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 10))
-            Text(text).font(.system(size: 11))
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(KOKColor.inkSecondary)
+            Text(text)
+                .font(KOKType.caption)
+                .foregroundStyle(KOKColor.ink)
+                .lineLimit(1)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.08))
-        .cornerRadius(6)
+        .padding(.vertical, 5)
+        .background(
+            KOKColor.surface,
+            in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
+        )
     }
     
     @ViewBuilder
     private func voiceErrorBanner(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "mic.slash.fill").font(.system(size: 11))
-            Text(text).font(.caption).textSelection(.enabled)
-            Spacer(minLength: 0)
-            
-            // 权限被拒是死路：原先这里没有任何按钮，
-            // 用户拒绝过一次之后每次按住说话都只得到一句没有下一步的提示
-            if viewModel.voiceErrorIsPermission {
-                Button { viewModel.requestVoicePermission() } label: {
-                    Text("去授权").font(.caption)
-                }
-                .buttonStyle(IconButtonStyle())
-                .foregroundColor(.blue)
-            }
-        }
-        .foregroundColor(.orange)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.08))
+        // 权限被拒是死路：原先这里没有任何按钮，
+        // 用户拒绝过一次之后每次按住说话都只得到一句没有下一步的提示
+        noticeBar(
+            icon: "mic.slash.fill",
+            text: text,
+            tint: KOKColor.warning,
+            actionTitle: viewModel.voiceErrorIsPermission ? "去授权" : nil,
+            action: viewModel.voiceErrorIsPermission ? { viewModel.requestVoicePermission() } : nil
+        )
     }
     
     private func focusInput() {
         DispatchQueue.main.async {
             inputFocused = true
         }
-    }
-}
-
-// MARK: - 语音音量条
-
-/// 真实麦克风电平驱动的五根小竖条。比转圈更能让人确认「它在听」。
-private struct VoiceLevelView: View {
-    let level: CGFloat
-
-    private let factors: [CGFloat] = [0.45, 0.8, 1.0, 0.65, 0.4]
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(factors.enumerated()), id: \.offset) { _, factor in
-                Capsule()
-                    .fill(Color.red.opacity(0.85))
-                    .frame(width: 3, height: 6 + 30 * clamped * factor)
-            }
-        }
-        .frame(height: 38)
-        .accessibilityHidden(true)
-    }
-
-    private var clamped: CGFloat {
-        min(1, max(0, level))
     }
 }
 
@@ -668,11 +808,12 @@ struct IconButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.08 : 0)))
+                    RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                        .fill(configuration.isPressed ? KOKColor.pressedFill : (hovering ? KOKColor.hoverFill : .clear))
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
                 .onHover { if hovering != $0 { hovering = $0 } }
+                .animation(KOKMotion.quick, value: hovering)
         }
     }
 }
@@ -692,8 +833,24 @@ struct MessageRow: View {
     
     /// 就地反馈：点哪个按钮就在哪个按钮上显示「已复制」
     @State private var copied = false
-    /// 变换卡片的原文默认折叠 3 行，长文本可展开
+    /// 变换卡片的原文默认折叠 1 行，长文本可展开
     @State private var sourceExpanded = false
+
+    /// 卡片的结果名：翻译卡片显示「译文」，其余动作显示对应结果名。
+    private var cardOutputTitle: String {
+        switch message.transformAction {
+        case .translate: return "译文"
+        case .summarize: return "总结"
+        case .polish: return "润色"
+        default: return "结果"
+        }
+    }
+
+    /// 原文只有一行时不提供无意义的展开入口。
+    private var canToggleSource: Bool {
+        guard let source = message.transformSource else { return false }
+        return source.contains("\n") || source.count > 36
+    }
     
     var body: some View {
         switch message.role {
@@ -711,18 +868,27 @@ struct MessageRow: View {
                             onPreview(attachment)
                         }
                         Text("参考图 \(attachment.dimensionText) · \(attachment.sizeText)")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
                     }
                 }
                 if !message.content.isEmpty {
                     Text(message.content)
-                        .font(.system(size: 13))
+                        .font(KOKType.bubble)
+                        .foregroundStyle(KOKColor.ink)
                         .textSelection(.enabled)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-                        .background(Color.accentColor.opacity(0.16))
-                        .cornerRadius(10)
+                        .background(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: KOKRadius.card,
+                                bottomLeadingRadius: KOKRadius.card,
+                                bottomTrailingRadius: 4,
+                                topTrailingRadius: KOKRadius.card,
+                                style: .continuous
+                            )
+                            .fill(KOKColor.bubbleFill)
+                        )
                 }
                 }
             }
@@ -752,56 +918,70 @@ struct MessageRow: View {
         } label: {
             Label(copied ? "已复制" : "复制",
                   systemImage: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 11))
+                .font(KOKType.caption)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
         }
         .buttonStyle(IconButtonStyle())
-        .foregroundColor(copied ? .green : .secondary)
-        .animation(.easeInOut(duration: 0.15), value: copied)
+        .foregroundStyle(copied ? KOKColor.success : KOKColor.inkSecondary)
+        .animation(KOKMotion.quick, value: copied)
     }
     
     private var transformCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(message.transformAction?.title ?? "处理")
-                    .font(.system(size: 11, weight: .medium))
+            HStack(spacing: 4) {
+                Text(cardOutputTitle)
+                    .font(KOKType.label.weight(.semibold))
+                    .foregroundStyle(KOKColor.inkSecondary)
                 Spacer(minLength: 0)
+                if canToggleSource {
+                    Button {
+                        withAnimation(KOKMotion.state) { sourceExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("原文")
+                            Image(systemName: sourceExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 7, weight: .semibold))
+                        }
+                        .font(KOKType.caption)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .help(sourceExpanded ? "收起原文" : "展开原文")
+                    .accessibilityLabel(sourceExpanded ? "收起原文" : "展开原文")
+                }
             }
-            .foregroundColor(.secondary)
             
             if let source = message.transformSource {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(source)
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .lineLimit(sourceExpanded ? nil : 3)
-                        .textSelection(.enabled)
-                        .padding(.leading, 8)
-                        .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(Color.secondary.opacity(0.3))
-                                .frame(width: 2)
-                        }
-                    
-                    if source.count > 120 {
-                        Button(sourceExpanded ? "收起" : "展开原文") {
-                            withAnimation(.easeInOut(duration: 0.15)) { sourceExpanded.toggle() }
-                        }
-                        .buttonStyle(IconButtonStyle())
-                        .font(.system(size: 10))
-                        .foregroundColor(.accentColor)
-                        .padding(.leading, 8)
+                Text(source)
+                    .font(KOKType.caption)
+                    .lineSpacing(3)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .lineLimit(sourceExpanded ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.leading, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(KOKColor.borderStrong)
+                            .frame(width: 2)
                     }
-                }
             }
             
             if message.content.isEmpty && message.transformState == nil {
                 HStack(spacing: 6) {
                     ProgressView().scaleEffect(0.5)
-                    Text("正在处理…").font(.caption).foregroundColor(.secondary)
+                    Text("正在处理…")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
             } else {
                 Text(message.content)
-                    .font(.system(size: 13))
+                    .font(KOKType.body)
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -809,27 +989,32 @@ struct MessageRow: View {
                 if let state = message.transformState {
                     // 收尾状态必须写出来：否则用户会以为这就是完整译文，
                     // 顺手按 ⌘↩ 把它写回原文。
-                    HStack(spacing: 4) {
-                        Image(systemName: state == .failed ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
-                        Text(state.title)
-                    }
-                    .font(.system(size: 11))
-                    .foregroundColor(state == .failed ? .red : .orange)
+                    Label(
+                        state.title,
+                        systemImage: state == .failed ? "xmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(KOKType.caption)
+                    .foregroundStyle(state == .failed ? KOKColor.danger : KOKColor.warning)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 
                 if !isStreaming {
                     // 「替换」是翻译的主动作，放第一位；复制和重译次之。
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         // 只有完整完成的卡片才给「替换」：
                         // 失败 / 中止 / 未完成的写回去会破坏用户的原文。
                         if message.canReplaceSource {
                             Button { onReplace() } label: {
-                                Label("替换", systemImage: "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 11, weight: .medium))
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text("替换原处")
+                                    KOKKeyCap(text: "⌘↩")
+                                }
                             }
-                            .buttonStyle(IconButtonStyle())
-                            .foregroundColor(.accentColor)
+                            .buttonStyle(KOKTonalButtonStyle())
                             .help("替换回原处（⌘↩）；可在来源 App 按 ⌘Z 撤销")
+                            .accessibilityLabel("替换回原处")
                         }
                         
                         // 失败卡片上只有一句错误说明，复制它没有意义
@@ -839,10 +1024,12 @@ struct MessageRow: View {
                         
                         Button { onRetranslate() } label: {
                             Label("重译", systemImage: "arrow.clockwise")
-                                .font(.system(size: 11))
+                                .font(KOKType.caption)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
                         }
                         .buttonStyle(IconButtonStyle())
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                         .help("重新翻译这段（⌘R）")
                         
                         Spacer(minLength: 0)
@@ -850,64 +1037,58 @@ struct MessageRow: View {
                 }
             }
         }
-        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04))
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
-        )
+        .kokCard()
     }
     
     // MARK: - 普通助手回复
     
     private var assistantRow: some View {
-            VStack(alignment: .leading, spacing: 6) {
-                if message.content.isEmpty && !message.hasGeneratedImage {
+        VStack(alignment: .leading, spacing: 8) {
+            if message.content.isEmpty && !message.hasGeneratedImage {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.5)
+                    Text(isGeneratingImage ? "正在生成图片…（约 10–20 秒）" : "正在思考…")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
+                }
+            } else {
+                if !message.content.isEmpty {
+                    MarkdownText(raw: message.content)
+                    
+                    if message.incomplete {
+                        // 流式中途退出 / 中断的回答：必须写出来，
+                        // 否则用户会把半截内容当成完整答案
+                        Label("内容不完整", systemImage: "exclamationmark.triangle.fill")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.warning)
+                    }
+
+                    if !isStreaming && message.canCopyContent {
+                        copyButton(message.content)
+                    }
+                }
+
+                let images = message.parts.compactMap { part -> GeneratedImage? in
+                    if case .generatedImage(let image) = part { return image }
+                    return nil
+                }
+                ForEach(Array(images.enumerated()), id: \.element.fileURL) { _, image in
+                    GeneratedImageView(image: image)
+                }
+
+                // 文字已经流完、图还在路上：明确告诉用户还在生成
+                if isImagePending && !message.hasGeneratedImage {
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.5)
-                        Text(isGeneratingImage ? "正在生成图片…（约 10–20 秒）" : "Thinking…")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                } else {
-                    if !message.content.isEmpty {
-                        MarkdownText(raw: message.content)
-                        
-                        if message.incomplete {
-                            // 流式中途退出 / 中断的回答：必须写出来，
-                            // 否则用户会把半截内容当成完整答案
-                            Label("内容不完整", systemImage: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11))
-                                .foregroundColor(.orange)
-                        }
-                        
-                        if !isStreaming && message.canCopyContent {
-                            copyButton(message.content)
-                        }
-                    }
-                    
-                    let images = message.parts.compactMap { part -> GeneratedImage? in
-                        if case .generatedImage(let image) = part { return image }
-                        return nil
-                    }
-                    ForEach(Array(images.enumerated()), id: \.element.fileURL) { _, image in
-                        GeneratedImageView(image: image)
-                    }
-                    
-                    // 文字已经流完、图还在路上：明确告诉用户还在生成
-                    if isImagePending && !message.hasGeneratedImage {
-                        HStack(spacing: 6) {
-                            ProgressView().scaleEffect(0.5)
-                            Text("正在生成图片…（约 10–20 秒）")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
+                        Text("正在生成图片…（约 10–20 秒）")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -927,7 +1108,8 @@ struct MarkdownText: View {
                 switch block {
                 case .text(let text):
                     Text(attributed(text))
-                        .font(.system(size: 13))
+                        .font(KOKType.body)
+                        .lineSpacing(4)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -961,7 +1143,10 @@ struct MarkdownText: View {
                     inCode = false
                 } else {
                     if !buffer.isEmpty {
-                        result.append(.text(buffer))
+                        let trimmed = buffer.trimmingCharacters(in: .newlines)
+                        if !trimmed.isEmpty {
+                            result.append(.text(trimmed))
+                        }
                         buffer = ""
                     }
                     let lang = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
@@ -981,7 +1166,10 @@ struct MarkdownText: View {
         if inCode {
             result.append(.code(language: language, content: code))
         } else if !buffer.isEmpty {
-            result.append(.text(buffer))
+            let trimmed = buffer.trimmingCharacters(in: .newlines)
+            if !trimmed.isEmpty {
+                result.append(.text(trimmed))
+            }
         }
         
         return result
@@ -1000,8 +1188,8 @@ struct CodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language ?? "code")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .font(KOKType.label)
+                    .foregroundStyle(KOKColor.inkSecondary)
                 
                 Spacer()
                 
@@ -1013,27 +1201,29 @@ struct CodeBlock: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 } label: {
                     Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10))
+                        .font(KOKType.caption)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
                 }
                 .buttonStyle(IconButtonStyle())
-                .foregroundColor(copied ? .green : .secondary)
+                .foregroundStyle(copied ? KOKColor.success : KOKColor.inkSecondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.05))
+            .background(KOKColor.codeHeader)
             
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(content)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(KOKType.code)
                     .textSelection(.enabled)
-                    .padding(10)
+                    .padding(12)
             }
         }
-        .background(Color.primary.opacity(0.03))
-        .cornerRadius(8)
+        .background(KOKColor.codeBackground)
+        .clipShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
         )
     }
 }
@@ -1068,22 +1258,22 @@ struct AttachmentThumbnail: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
             } else {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.primary.opacity(0.06))
+                RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                    .fill(KOKColor.surfaceSubtle)
                     .overlay(
                         Image(systemName: "photo")
                             .font(.system(size: 12))
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(KOKColor.inkSecondary)
                     )
             }
         }
         .frame(maxWidth: maxSide, maxHeight: maxSide)
-        .cornerRadius(8)
+        .clipShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+            RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                .stroke(KOKColor.borderStrong, lineWidth: 1)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
     }
 }
 
@@ -1115,48 +1305,50 @@ struct ImagePreviewOverlay: View {
                 
                 HStack(spacing: 12) {
                     Text("\(image.dimensionText) · \(image.sizeText)")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                     
                     Spacer(minLength: 0)
                     
                     Button { copyImage() } label: {
-                        Label("复制", systemImage: "doc.on.doc").font(.system(size: 11))
+                        Label("复制", systemImage: "doc.on.doc").font(KOKType.caption)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
                     .help("复制到剪贴板")
                     
                     Button { saveImage() } label: {
-                        Label("保存", systemImage: "square.and.arrow.down").font(.system(size: 11))
+                        Label("保存", systemImage: "square.and.arrow.down").font(KOKType.caption)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
                     .help("另存为…")
                     
                     Button { openImage() } label: {
-                        Label("打开", systemImage: "arrow.up.forward.app").font(.system(size: 11))
+                        Label("打开", systemImage: "arrow.up.forward.app").font(KOKType.caption)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
                     .help("用默认应用打开")
                     
                     Button { onClose() } label: {
-                        Label("关闭", systemImage: "xmark").font(.system(size: 11))
+                        Label("关闭", systemImage: "xmark").font(KOKType.caption)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
                     .help("关闭预览 (Esc)")
                 }
             }
             .padding(12)
-            .background(.ultraThinMaterial)
-            .cornerRadius(12)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+            .background(
+                .regularMaterial,
+                in: RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
             )
-            .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+            .overlay(
+                RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
+                    .stroke(KOKColor.hairline, lineWidth: 1)
+            )
+            .shadow(color: KOKColor.windowShadow, radius: 18, y: 8)
             .padding(18)
         }
         .onAppear { nsImage = image.previewImage }
@@ -1217,10 +1409,10 @@ struct GeneratedImageView: View {
                 Image(nsImage: nsImage)
                     .resizable()
                     .frame(width: displaySize.width, height: displaySize.height)
-                    .cornerRadius(8)
+                    .cornerRadius(KOKRadius.chip)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
+                            .stroke(KOKColor.hairline, lineWidth: 1)
                     )
                     .onTapGesture {
                         NSWorkspace.shared.open(image.fileURL)
@@ -1228,41 +1420,41 @@ struct GeneratedImageView: View {
                     .help("点击用默认应用打开原图")
             } else {
                 Text("图片加载失败")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             // 操作按钮左对齐（与变换卡片的「复制 / 替换」在同一条基线），
             // 尺寸信息放到右侧
             HStack(spacing: 12) {
                 Button { copyToPasteboard() } label: {
-                    Label("复制", systemImage: "doc.on.doc").font(.system(size: 11))
+                    Label("复制", systemImage: "doc.on.doc").font(KOKType.caption)
                 }
                 .buttonStyle(IconButtonStyle())
-                .foregroundColor(.secondary)
+                .foregroundStyle(KOKColor.inkSecondary)
                 .help("复制原图到剪贴板")
                 
                 Button { saveToDownloads() } label: {
-                    Label("保存", systemImage: "square.and.arrow.down").font(.system(size: 11))
+                    Label("保存", systemImage: "square.and.arrow.down").font(KOKType.caption)
                 }
                 .buttonStyle(IconButtonStyle())
-                .foregroundColor(.secondary)
+                .foregroundStyle(KOKColor.inkSecondary)
                 .help("保存到「下载」文件夹")
                 
                 Button {
                     NSWorkspace.shared.open(image.fileURL)
                 } label: {
-                    Label("打开", systemImage: "eye").font(.system(size: 11))
+                    Label("打开", systemImage: "eye").font(KOKType.caption)
                 }
                 .buttonStyle(IconButtonStyle())
-                .foregroundColor(.secondary)
+                .foregroundStyle(KOKColor.inkSecondary)
                 .help("用默认应用打开原图")
                 
                 Spacer(minLength: 0)
                 
                 Text("\(image.dimensionText) · \(image.sizeText)")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1320,18 +1512,22 @@ struct HistoryPopover: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("结果历史")
-                    .font(.headline)
+                    .font(KOKType.title)
+                    .foregroundStyle(KOKColor.ink)
                 Text("最近 100 条")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
                 Spacer()
                 if confirmingClear {
                     Button("取消") { confirmingClear = false }
-                        .font(.caption)
+                        .buttonStyle(IconButtonStyle())
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 } else if !viewModel.history.isEmpty {
                     Button("清空") { confirmingClear = true }
-                        .font(.caption)
-                        .foregroundColor(.red)
+                        .buttonStyle(IconButtonStyle())
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.danger)
                 }
             }
             .padding(.horizontal, 12)
@@ -1341,7 +1537,8 @@ struct HistoryPopover: View {
             if confirmingClear {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("将删除 \(viewModel.history.count) 条记录和 \(imageCount) 张图片。删除后 3 秒内可以撤销。")
-                        .font(.caption)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer()
@@ -1363,17 +1560,20 @@ struct HistoryPopover: View {
             if viewModel.resultStore.canUndoClear {
                 HStack(spacing: 8) {
                     Image(systemName: "trash")
-                        .font(.system(size: 11))
-                        .foregroundColor(.orange)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(KOKColor.warning)
                     Text("已清空 \(viewModel.resultStore.pendingClearCount) 条记录")
-                        .font(.caption)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.ink)
                     Spacer()
                     Button("撤销") { viewModel.undoClearHistory() }
-                        .font(.caption)
+                        .buttonStyle(IconButtonStyle())
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKAccent.strong)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.08))
+                .background(KOKColor.warning.opacity(0.08))
                 
                 Divider()
             }
@@ -1382,11 +1582,11 @@ struct HistoryPopover: View {
                 VStack {
                     Spacer()
                     Text("还没有结果")
-                        .foregroundColor(.secondary)
-                        .font(.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
+                        .font(KOKType.caption)
                     Text("处理过的内容会自动留在这里")
-                        .foregroundColor(.secondary)
-                        .font(.caption2)
+                        .foregroundStyle(KOKColor.inkMuted)
+                        .font(KOKType.caption)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -1414,40 +1614,40 @@ struct HistoryRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: record.kind.icon)
-                .font(.system(size: 11))
-                .foregroundColor(.accentColor)
-                .frame(width: 14)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(KOKColor.inkSecondary)
+                .frame(width: 16)
                 .padding(.top, 2)
             
             VStack(alignment: .leading, spacing: 4) {
                 Text(record.sourceText.isEmpty ? "（无原文）" : record.sourceText)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(KOKColor.ink)
                 
                 if record.isImage {
                     Text("点击预览 · 右键可在访达中显示")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 } else {
                     Text(record.outputText)
-                        .font(.system(size: 11))
+                        .font(KOKType.caption)
                         .lineLimit(1)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
                 
                 HStack(spacing: 6) {
                     Text(record.kind.title)
-                        .font(.caption2)
-                        .foregroundColor(.accentColor)
+                        .font(KOKType.caption.weight(.medium))
+                        .foregroundStyle(KOKColor.inkSecondary)
                     Text(record.engineName)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                         .lineLimit(1)
                     Spacer()
                     Text(record.timestamp, style: .relative)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
             }
             .contentShape(Rectangle())
@@ -1461,21 +1661,25 @@ struct HistoryRow: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11))
-                    .foregroundColor(copied ? .green : .secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(copied ? KOKColor.success : KOKColor.inkSecondary)
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(IconButtonStyle())
             .help("复制结果")
+            .accessibilityLabel(copied ? "已复制" : "复制结果")
             
             Button {
                 viewModel.deleteHistoryRecord(record.id)
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(IconButtonStyle())
             .help("删除这条")
+            .accessibilityLabel("删除这条")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -1512,24 +1716,26 @@ struct HistoryDetailView: View {
                     viewModel.closeHistoryRecord()
                 } label: {
                     Label("返回", systemImage: "chevron.left")
-                        .font(.caption)
+                        .font(KOKType.caption)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
+                .buttonStyle(IconButtonStyle())
+                .foregroundStyle(KOKAccent.strong)
                 .help("回到结果历史列表")
                 
                 Spacer()
                 
                 Text(record.kind.title)
-                    .font(.caption2)
-                    .foregroundColor(.accentColor)
+                    .font(KOKType.caption.weight(.medium))
+                    .foregroundStyle(KOKColor.inkSecondary)
                 Text(record.engineName)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
                     .lineLimit(1)
                 Text(record.timestamp, style: .relative)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
@@ -1541,10 +1747,10 @@ struct HistoryDetailView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("原文")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .font(KOKType.label)
+                            .foregroundStyle(KOKColor.inkSecondary)
                         Text(record.sourceText.isEmpty ? "（无原文）" : record.sourceText)
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1552,10 +1758,11 @@ struct HistoryDetailView: View {
                     
                     VStack(alignment: .leading, spacing: 4) {
                         Text(outputTitle)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .font(KOKType.label)
+                            .foregroundStyle(KOKColor.inkSecondary)
                         Text(record.outputText.isEmpty ? "（无结果）" : record.outputText)
-                            .font(.system(size: 13))
+                            .font(KOKType.body)
+                            .lineSpacing(3)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1574,10 +1781,12 @@ struct HistoryDetailView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                     } label: {
                         Label(copied ? "已复制" : "复制结果", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11))
+                            .font(KOKType.caption)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .foregroundColor(copied ? .green : .secondary)
+                    .foregroundStyle(copied ? KOKColor.success : KOKColor.inkSecondary)
                     
                     Spacer(minLength: 0)
                     
@@ -1586,17 +1795,19 @@ struct HistoryDetailView: View {
                         onDismissAfterRegenerate()
                     } label: {
                         Label("重新生成", systemImage: "arrow.clockwise")
-                            .font(.system(size: 11))
+                            .font(KOKType.caption)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(KOKAccent.strong)
                     .disabled(record.sourceText.isEmpty)
                 }
                 
                 // 常驻可见的额度说明：tooltip 在 macOS 上不一定看得到
                 Text("「重新生成」会用同一段原文再次调用模型（会再消耗一次额度）")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 12)

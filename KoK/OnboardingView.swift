@@ -44,78 +44,160 @@ struct OnboardingView: View {
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "character.book.closed.fill")
-                    .foregroundColor(.blue)
-                Text("欢迎使用 KoK")
-                    .font(.headline)
-            }
-            
+        VStack(alignment: .leading, spacing: 0) {
+            header
+
             if needsEngine {
-                // 最重要的一步：没有服务商，App 什么都做不了。
-                // 按钮直接落到设置 ▸ 引擎，而不是让人自己去状态栏右键菜单里找。
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("还差一步：添加一个模型服务商", systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundColor(.orange)
-                    Text("填一把 API Key，勾选要用的模型，就能开始翻译。")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                    Button("去添加服务商") { onOpenSettings(.engine) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.08))
-                .cornerRadius(8)
+                engineCallout
+                    .padding(.top, 14)
             }
-            
-            VStack(alignment: .leading, spacing: 6) {
-                shortcutRow(shortcut(for: .translate), "翻译选中文字")
-                shortcutRow(shortcut(for: .chat), "点按提问，按住说话")
-                shortcutRow(shortcut(for: .voiceTyping), "按住说话，整理后插入光标")
-            }
-            .padding(10)
-            .background(Color.primary.opacity(0.04))
-            .cornerRadius(8)
-            
-            Text("译文出来后可 ⌘↩ 替换回原处；选中文字后按住说话，问的也是这段内容。语音输入不需要选区，会直接落进当前光标；Fn 默认点按开始、再点结束（可在设置里改）。")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            
-            if missingPermissions.isEmpty {
-                Label("权限齐全", systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundColor(.green)
-            } else {
-                Label("还差权限：\(missingPermissions.joined(separator: "、"))",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundColor(.orange)
-            }
-            
-            HStack {
-                Button("打开设置") { onOpenSettings(needsEngine ? .engine : .general) }
-                Spacer()
-                Button("知道了") { onDismiss() }
-                    .buttonStyle(.borderedProminent)
+
+            commandList
+                .padding(.top, 14)
+
+            permissionSummary
+                .padding(.top, 12)
+
+            actionRow
+                .padding(.top, 14)
+        }
+        .padding(17)
+        .frame(width: 380)
+        .tint(KOKAccent.base)
+    }
+
+    private var header: some View {
+        HStack(spacing: 11) {
+            KOKBrandMark(size: 39)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("欢迎使用 KoK")
+                    .font(KOKType.title)
+                    .foregroundStyle(KOKColor.ink)
+                Text("翻译 · 提问 · 说话落字")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
         }
-        .padding(16)
-        .frame(width: 340)
     }
-    
-    private func shortcutRow(_ key: String, _ description: String) -> some View {
-        HStack {
-            Text(key)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundColor(.blue)
-                .frame(width: 48, alignment: .leading)
-            Text(description)
-                .font(.system(size: 12))
+
+    private var engineCallout: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("还差一步：添加一个模型服务商", systemImage: "exclamationmark.triangle.fill")
+                .font(KOKType.label.weight(.semibold))
+                .foregroundStyle(KOKColor.warning)
+            Text("填好 API Key，勾选要用的模型，就能开始翻译。")
+                .font(KOKType.caption)
+                .foregroundStyle(KOKColor.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KOKColor.warning.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+                .stroke(KOKColor.warning.opacity(0.16), lineWidth: 1)
+        )
+    }
+
+    private var commandList: some View {
+        VStack(spacing: 0) {
+            commandRow(
+                index: 1,
+                title: "选中文字即翻译",
+                subtitle: "译文可一键替换回原处",
+                shortcut: shortcut(for: .translate)
+            )
+            Divider()
+            commandRow(
+                index: 2,
+                title: "提问或语音",
+                subtitle: "点按提问，按住说话",
+                shortcut: shortcut(for: .chat)
+            )
+            Divider()
+            commandRow(
+                index: 3,
+                title: "说话直接落字",
+                subtitle: "整理后落入当前光标",
+                shortcut: shortcut(for: .voiceTyping)
+            )
+        }
+        .background(
+            KOKColor.surface,
+            in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
+        )
+    }
+
+    private func commandRow(
+        index: Int,
+        title: String,
+        subtitle: String,
+        shortcut: String
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(String(format: "%02d", index))
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(KOKColor.inkMuted)
+                .frame(width: 16, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KOKColor.ink)
+                Text(subtitle)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+            }
+
+            Spacer(minLength: 8)
+
+            KOKShortcutKeys(shortcut: shortcut)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title)，\(subtitle)，快捷键 \(shortcut)")
+    }
+
+    private var permissionSummary: some View {
+        HStack(spacing: 8) {
+            if missingPermissions.isEmpty {
+                Label("权限齐全", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KOKColor.success)
+                Spacer(minLength: 0)
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KOKColor.warning)
+                Text("还差权限：\(missingPermissions.joined(separator: "、"))")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            Button("打开设置") { onOpenSettings(.general) }
+                .buttonStyle(KOKSubtleButtonStyle())
+            Spacer(minLength: 0)
+            if needsEngine {
+                Button("去添加服务商") { onOpenSettings(.engine) }
+                    .buttonStyle(KOKPrimaryButtonStyle())
+            } else {
+                Button("开始使用") { onDismiss() }
+                    .buttonStyle(KOKPrimaryButtonStyle())
+            }
         }
     }
 }

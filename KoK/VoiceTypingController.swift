@@ -520,7 +520,7 @@ final class VoiceTypingController {
         StatusToast.shared.show(
             message: "语音输入需要麦克风与语音识别权限",
             systemImage: "mic.slash.fill",
-            tint: .orange,
+            tint: KOKColor.warning,
             actions: [
                 StatusToast.Action(title: "去授权") {
                     Task { await Permissions.grantVoice() }

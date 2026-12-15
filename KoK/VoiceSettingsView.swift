@@ -55,7 +55,7 @@ struct VoiceSettingsTab: View {
 
                 LabeledContent("识别引擎") {
                     Text(VoiceInputService.preferredVoiceEngineDescription)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
 
                 Toggle("语音输入后 AI 整理", isOn: $voiceTypingPolish)
@@ -65,7 +65,7 @@ struct VoiceSettingsTab: View {
                 LabeledContent("语音整理模型") {
                     if engineManager.chatEngines.isEmpty {
                         Text("先添加对话引擎")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(KOKColor.inkSecondary)
                     } else {
                         Menu {
                             Button {
@@ -102,7 +102,7 @@ struct VoiceSettingsTab: View {
                         systemImage: axTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
-                    .foregroundColor(axTrusted ? .green : .orange)
+                    .foregroundStyle(axTrusted ? KOKColor.success : KOKColor.warning)
 
                     Spacer()
 
@@ -131,7 +131,7 @@ struct VoiceSettingsTab: View {
                 if dictionary.terms.isEmpty {
                     Text("还没有自定义词")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 } else {
                     ForEach(dictionary.terms, id: \.self) { term in
                         HStack {
@@ -166,7 +166,7 @@ struct VoiceSettingsTab: View {
                 if history.entries.isEmpty {
                     Text("还没有语音输入记录")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 } else {
                     ForEach(history.entries) { entry in
                         VoiceHistoryRow(entry: entry) {
@@ -213,7 +213,7 @@ struct VoiceSettingsTab: View {
                 } else {
                     Text("还没有性能数据，用几次语音输入后回来查看")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
             } header: {
                 Text("性能与用量")
@@ -284,7 +284,7 @@ private struct VoiceHistoryRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text("\(entry.targetApp.isEmpty ? "未知 App" : entry.targetApp) · \(entry.createdAt.formatted(date: .numeric, time: .shortened))")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
 
             Spacer(minLength: 8)

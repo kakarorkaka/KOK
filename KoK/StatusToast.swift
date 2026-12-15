@@ -35,12 +35,13 @@ final class StatusToast {
     func show(
         message: String,
         systemImage: String = "checkmark.circle.fill",
-        tint: Color = .green,
+        tint: Color? = nil,
         actions: [Action] = []
     ) {
         guard let anchorView = anchor?() else { return }
 
         dismiss()
+        let resolvedTint = tint ?? KOKColor.success
 
         let popover = NSPopover()
         // 截图时 KoK 不在前台，.transient 会被系统立刻收掉，所以自己管关闭
@@ -50,7 +51,7 @@ final class StatusToast {
         let view = StatusToastView(
             message: message,
             systemImage: systemImage,
-            tint: tint,
+            tint: resolvedTint,
             actions: actions,
             onClose: { [weak self] in self?.dismiss() }
         )

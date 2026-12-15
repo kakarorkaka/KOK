@@ -47,6 +47,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+
+        #if DEBUG
+        // 开发用：离屏渲染界面截图，不启动快捷键 / 状态栏，便于在无录屏权限时做视觉回归。
+        if ProcessInfo.processInfo.environment["KOK_DEBUG_RENDER"] == "1" {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                if ProcessInfo.processInfo.environment["KOK_DEBUG_DARK"] == "1" {
+                    NSApp.appearance = NSAppearance(named: .darkAqua)
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+                ChatPanelController.shared.debugRenderPreview()
+                DebugPreviewRenderer.renderSettingsAndOnboarding()
+                exit(0)
+            }
+            return
+        }
+        #endif
         
         // 2. 注册全局快捷键（每个动作一个）
         //   ⌘2 = 抓取选中内容 → 按当前动作立即处理
@@ -240,12 +257,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 590),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "KoK 设置"
+        window.contentMinSize = NSSize(width: 900, height: 590)
         window.center()
         window.contentView = NSHostingView(rootView: SettingsView())
         window.isReleasedWhenClosed = false

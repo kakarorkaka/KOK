@@ -108,12 +108,12 @@ struct EngineSettingsTab: View {
             Spacer()
             Image(systemName: "server.rack")
                 .font(.system(size: 32))
-                .foregroundColor(.secondary.opacity(0.6))
+                .foregroundStyle(KOKColor.inkMuted.opacity(0.6))
             Text("还没有配置服务商")
                 .font(.headline)
             Text("填一把 API Key，勾选要用的模型即可。")
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(KOKColor.inkSecondary)
                 .multilineTextAlignment(.center)
             Button("添加服务商") { showingAdd = true }
                 .buttonStyle(.borderedProminent)
@@ -133,7 +133,7 @@ private struct ProviderRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(provider.isEnabled ? Color.green : Color.secondary.opacity(0.4))
+                .fill(provider.isEnabled ? KOKColor.success : KOKColor.inkMuted.opacity(0.4))
                 .frame(width: 7, height: 7)
             
             VStack(alignment: .leading, spacing: 1) {
@@ -145,13 +145,13 @@ private struct ProviderRow: View {
                     if !provider.hasAPIKey {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 9))
-                            .foregroundColor(.orange)
+                            .foregroundStyle(KOKColor.warning)
                             .help("还没有填 API Key")
                     }
                 }
                 Text(provider.summary)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             Spacer(minLength: 0)
@@ -218,7 +218,7 @@ private struct ProviderDetailView: View {
                 if let reason = testMissingReason {
                     Label(reason, systemImage: "info.circle")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
                 
                 testResultRow
@@ -270,7 +270,7 @@ private struct ProviderDetailView: View {
                     if provider.models.isEmpty {
                         Text("还没有模型。")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(KOKColor.inkSecondary)
                     } else {
                         ForEach(provider.models) { model in
                             ModelRow(
@@ -299,7 +299,7 @@ private struct ProviderDetailView: View {
                                 .font(.system(size: 12))
                         }
                         .buttonStyle(.plain)
-                        .foregroundColor(.accentColor)
+                        .foregroundStyle(KOKAccent.strong)
                         .disabled(!provider.hasAPIKey)
                         .help(provider.hasAPIKey ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key")
                         
@@ -310,7 +310,7 @@ private struct ProviderDetailView: View {
                                 .font(.system(size: 12))
                         }
                         .buttonStyle(.plain)
-                        .foregroundColor(.accentColor)
+                        .foregroundStyle(KOKAccent.strong)
                     }
                 } header: {
                     Text("模型")
@@ -346,7 +346,7 @@ private struct ProviderDetailView: View {
                     if provider.type == .gemini {
                         Text("地址里的 {{MODEL}} 会被替换成所选模型 ID。")
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(KOKColor.inkSecondary)
                     }
                 }
             }
@@ -397,17 +397,17 @@ private struct ProviderDetailView: View {
         case .running:
             HStack(spacing: 6) {
                 ProgressView().scaleEffect(0.5)
-                Text("正在测试…").font(.caption).foregroundColor(.secondary)
+                Text("正在测试…").font(.caption).foregroundStyle(KOKColor.inkSecondary)
             }
         case .ok(let message):
             Label(message, systemImage: "checkmark.circle.fill")
                 .font(.caption)
-                .foregroundColor(.green)
+                .foregroundStyle(KOKColor.success)
                 .lineLimit(2)
         case .failed(let message):
             Label(message, systemImage: "xmark.circle.fill")
                 .font(.caption)
-                .foregroundColor(.red)
+                .foregroundStyle(KOKColor.danger)
                 .lineLimit(3)
         }
     }
@@ -510,7 +510,7 @@ private struct ModelRow: View {
                 if model.modelName != model.name {
                     Text(model.modelName)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
             }
             
@@ -547,8 +547,8 @@ private struct ModelRow: View {
             Text(title)
                 .font(.system(size: 10, weight: .medium))
                 .frame(width: 20, height: 17)
-                .background(active ? Color.accentColor : Color.primary.opacity(0.07))
-                .foregroundColor(active ? .white : .secondary)
+                .background(active ? KOKAccent.base : KOKColor.hoverFill)
+                .foregroundStyle(active ? KOKAccent.onAccent : KOKColor.inkSecondary)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
         }
         .buttonStyle(.plain)
@@ -583,7 +583,7 @@ private struct ModelEditorSheet: View {
             
             Text("会原样发给接口，需与服务商文档一致。")
                 .font(.caption2)
-                .foregroundColor(.secondary)
+                .foregroundStyle(KOKColor.inkSecondary)
             
             HStack {
                 Spacer()
@@ -707,7 +707,7 @@ struct AddProviderSheet: View {
                 LabeledContent("接口地址") {
                     Text(template.apiURL)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                         .textSelection(.enabled)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -716,12 +716,12 @@ struct AddProviderSheet: View {
                 if let note = template.note {
                     Text(note)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
             } else {
                 Text("先选一个服务商，再填 Key。")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             HStack(spacing: 8) {
@@ -740,7 +740,7 @@ struct AddProviderSheet: View {
             if let reason = testMissingReason {
                 Label(reason, systemImage: "info.circle")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             Divider()
@@ -761,7 +761,7 @@ struct AddProviderSheet: View {
                     }
                     .font(.caption)
                     .buttonStyle(.plain)
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(KOKAccent.strong)
                 }
                 
                 Button {
@@ -781,7 +781,7 @@ struct AddProviderSheet: View {
             if models.isEmpty {
                 Text("点「获取模型」自动拉取，或稍后手动填写。")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ScrollView {
@@ -795,7 +795,7 @@ struct AddProviderSheet: View {
                                 Spacer()
                                 Text(item.id)
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(KOKColor.inkSecondary)
                             }
                             .contentShape(Rectangle())
                             .onTapGesture { toggle(item.id) }
@@ -807,7 +807,7 @@ struct AddProviderSheet: View {
                 
                 Text("已选 \(selectedModels.count)/\(models.count)")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             HStack {
@@ -831,17 +831,17 @@ struct AddProviderSheet: View {
         case .running:
             HStack(spacing: 6) {
                 ProgressView().scaleEffect(0.5)
-                Text("正在获取模型…").font(.caption2).foregroundColor(.secondary)
+                Text("正在获取模型…").font(.caption2).foregroundStyle(KOKColor.inkSecondary)
             }
         case .ok(let message):
             Label(message, systemImage: "checkmark.circle.fill")
                 .font(.caption2)
-                .foregroundColor(.green)
+                .foregroundStyle(KOKColor.success)
                 .lineLimit(2)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption2)
-                .foregroundColor(.orange)
+                .foregroundStyle(KOKColor.warning)
                 .lineLimit(3)
         }
     }
@@ -873,17 +873,17 @@ struct AddProviderSheet: View {
         case .running:
             HStack(spacing: 6) {
                 ProgressView().scaleEffect(0.5)
-                Text("正在测试…").font(.caption2).foregroundColor(.secondary)
+                Text("正在测试…").font(.caption2).foregroundStyle(KOKColor.inkSecondary)
             }
         case .ok(let message):
             Label(message, systemImage: "checkmark.circle.fill")
                 .font(.caption2)
-                .foregroundColor(.green)
+                .foregroundStyle(KOKColor.success)
                 .lineLimit(2)
         case .failed(let message):
             Label(message, systemImage: "xmark.circle.fill")
                 .font(.caption2)
-                .foregroundColor(.red)
+                .foregroundStyle(KOKColor.danger)
                 .lineLimit(3)
         }
     }
@@ -1013,7 +1013,7 @@ struct FetchModelsSheet: View {
                     ProgressView().scaleEffect(0.6)
                     Text("正在调用模型列表接口…")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
                 
@@ -1021,10 +1021,10 @@ struct FetchModelsSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundColor(.orange)
+                        .foregroundStyle(KOKColor.warning)
                     Text("关掉后用「手动添加」。")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
                 
@@ -1032,7 +1032,7 @@ struct FetchModelsSheet: View {
                 if candidates.isEmpty {
                     Text("返回的模型都已在列表里。")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(KOKColor.inkSecondary)
                         .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
                 } else {
                     HStack {
@@ -1048,7 +1048,7 @@ struct FetchModelsSheet: View {
                         }
                         .font(.caption)
                         .buttonStyle(.plain)
-                        .foregroundColor(.accentColor)
+                        .foregroundStyle(KOKAccent.strong)
                     }
                     
                     ScrollView {
@@ -1062,7 +1062,7 @@ struct FetchModelsSheet: View {
                                     Spacer()
                                     Text(item.id)
                                         .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(.secondary)
+                                        .foregroundStyle(KOKColor.inkSecondary)
                                 }
                                 .contentShape(Rectangle())
                                 .onTapGesture {

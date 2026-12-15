@@ -83,7 +83,7 @@ struct PromptSettingsTab: View {
                 systemImage: "exclamationmark.triangle.fill"
             )
             .font(.caption)
-            .foregroundColor(.orange)
+            .foregroundStyle(KOKColor.warning)
         }
     }
 }

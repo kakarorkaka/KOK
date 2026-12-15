@@ -17,7 +17,7 @@ struct EngineMenuContent: View {
         if groups.isEmpty {
             Text("没有可用的引擎")
                 .font(.system(size: 12))
-                .foregroundColor(.secondary)
+                .foregroundStyle(KOKColor.inkSecondary)
         } else if groups.count == 1 {
             ForEach(groups[0].engines) { engine in
                 row(engine)

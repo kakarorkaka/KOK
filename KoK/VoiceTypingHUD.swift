@@ -71,9 +71,10 @@ struct VoiceTypingHUDView: View {
 
     private var iconColor: Color {
         switch model.phase {
-        case .done: return .green
-        case .failed, .requestingPermission, .preparing: return .orange
-        default: return .red
+        case .done: return KOKColor.success
+        case .failed, .requestingPermission, .preparing: return KOKColor.warning
+        case .listening: return KOKColor.recording
+        default: return KOKColor.recording
         }
     }
 
@@ -119,75 +120,92 @@ struct VoiceTypingHUDView: View {
         }
     }
 
+    @ViewBuilder
+    private var statusIndicator: some View {
+        if model.phase == .listening {
+            Circle()
+                .fill(KOKColor.recording)
+                .frame(width: 6, height: 6)
+                .shadow(color: KOKColor.recording.opacity(0.35), radius: 3)
+        } else {
+            Image(systemName: iconName)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(iconColor)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: iconName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(iconColor)
+                statusIndicator
                 Text(model.phase.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .font(KOKType.label.weight(.semibold))
+                    .foregroundStyle(KOKColor.inkSecondary)
 
                 Spacer(minLength: 8)
 
                 if !model.targetAppName.isEmpty {
                     Text("→ \(model.targetAppName)")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KOKColor.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            KOKColor.surfaceSubtle.opacity(0.85),
+                            in: RoundedRectangle(cornerRadius: KOKRadius.keycap, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: KOKRadius.keycap, style: .continuous)
+                                .stroke(KOKColor.hairline, lineWidth: 1)
+                        )
                 }
             }
 
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .center, spacing: 9) {
                 if model.phase == .listening {
-                    VoiceTypingWaveform(level: voice.audioLevel)
-                        .padding(.top, 2)
+                    KOKWaveform(
+                        level: voice.audioLevel,
+                        bars: 5,
+                        barWidth: 3,
+                        maxHeight: 26,
+                        spacing: 2,
+                        color: KOKColor.recording
+                    )
                 }
 
                 Text(primaryText)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(model.phase == .listening && voice.transcript.isEmpty ? .secondary : .primary)
+                    .font(KOKType.hud)
+                    .lineSpacing(3)
+                    .foregroundStyle(model.phase == .listening && voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Text(hintText)
-                .font(.system(size: 10))
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-
             Spacer(minLength: 0)
+
+            Text(hintText)
+                .font(KOKType.caption)
+                .foregroundStyle(KOKColor.inkSecondary)
+                .lineLimit(1)
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 11)
         .frame(width: 380, height: 140, alignment: .topLeading)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
-    }
-}
-
-private struct VoiceTypingWaveform: View {
-    let level: CGFloat
-
-    private let weights: [CGFloat] = [0.42, 0.76, 1.0, 0.72, 0.4]
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 3) {
-            ForEach(0..<weights.count, id: \.self) { index in
-                Capsule()
-                    .fill(Color.red.opacity(0.85))
-                    .frame(width: 3, height: max(4, 24 * weights[index] * max(0.18, min(1, level))))
-                    .animation(.easeOut(duration: 0.1), value: level)
-            }
+        .background {
+            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
+                .fill(.ultraThinMaterial)
         }
-        .frame(width: 27, height: 24)
+        .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
+        )
+        .shadow(color: KOKColor.windowShadow, radius: 18, y: 8)
+        .accessibilityElement(children: .combine)
     }
 }
 

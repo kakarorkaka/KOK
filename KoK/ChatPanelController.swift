@@ -246,10 +246,38 @@ final class ChatPanelController: PanelController {
         }
         viewModel.requestFocus()
     }
+
+    /// 语音输入（说话落字）没有找到可插入的窗口时，把文字退回 KoK 面板。
+    /// 这是失败兜底，不能静默把用户刚说的话弄丢。
+    func presentDictationFallback(
+        text: String,
+        message: String,
+        needsAccessibility: Bool
+    ) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+
+        openChat()
+        viewModel.input = text
+
+        StatusToast.shared.show(
+            message: message,
+            systemImage: "text.cursor",
+            tint: .orange,
+            actions: needsAccessibility
+                ? [
+                    StatusToast.Action(title: "去授权") {
+                        Permissions.grantAccessibility()
+                    }
+                ]
+                : []
+        )
+    }
     
     /// 按下：面板先以不抢焦点的方式弹出（按住时要模拟 ⌘C，焦点必须留在原 App），
     /// 同时启动判别计时器。
     func chatKeyDown() {
+        guard !VoiceTypingController.shared.isActive else { return }
         guard !isHolding else { return }
         
         resizeForConversation()

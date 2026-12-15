@@ -44,6 +44,8 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
     case translate
     /// 合并键：点按打开提问面板，按住开始录音
     case chat
+    /// 按住说话，整理后直接插入当前光标
+    case voiceTyping
     /// 框选屏幕区域作为上下文
     case screenshot
     
@@ -53,6 +55,7 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
         switch self {
         case .translate: return "翻译"
         case .chat: return "提问"
+        case .voiceTyping: return "语音输入"
         case .screenshot: return "截图并复制"
         }
     }
@@ -61,6 +64,7 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
     var hint: String? {
         switch self {
         case .chat: return "点按提问，按住说话（带选中内容）"
+        case .voiceTyping: return "按住说话，整理后直接插入当前光标"
         case .screenshot: return "框选屏幕区域，直接复制到剪贴板"
         default: return nil
         }
@@ -75,6 +79,7 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
         switch self {
         case .translate: return (.two, [.command])
         case .chat: return (.three, [.command])
+        case .voiceTyping: return (.v, [.option])
         // ⌥S / ⌥A 都被 iShot 占了（区域截图 / 快速截图）
         case .screenshot: return (.c, [.option])
         }

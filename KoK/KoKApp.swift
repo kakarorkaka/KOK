@@ -50,6 +50,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.releaseHandlers[.chat] = {
             ChatPanelController.shared.chatKeyUp()
         }
+        // ⌥V = 语音输入：按住说话，整理后直接插入当前光标，不走提问面板
+        HotKeyManager.shared.handlers[.voiceTyping] = {
+            VoiceTypingController.shared.keyDown()
+        }
+        HotKeyManager.shared.releaseHandlers[.voiceTyping] = {
+            VoiceTypingController.shared.keyUp()
+        }
         HotKeyManager.shared.handlers[.screenshot] = {
             ChatPanelController.shared.captureScreenshot()
         }
@@ -79,6 +86,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         //    等用户第一次按下快捷键时，面板早已就绪。
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             _ = ChatPanelController.shared
+            _ = VoiceTypingController.shared
         }
         
         #if DEBUG
@@ -249,4 +257,3 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 }
-

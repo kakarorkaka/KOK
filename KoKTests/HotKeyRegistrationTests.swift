@@ -3,7 +3,7 @@
 //  KoKTests
 //
 //  快捷键「录制 → 暂停全部 → 只重建一个」这条链路，
-//  原先会让另外两个全局快捷键在本次运行内静默失效。
+//  原先会让其它全局快捷键在本次运行内静默失效。
 //
 //  系统侧用假的 HotKeySystem：只记账，不真的去抢系统的 ⌘2 / ⌘3 / ⌥C
 // （用户正在运行的 KoK 已经占着它们）。
@@ -63,13 +63,14 @@ final class HotKeyRegistrationTests: XCTestCase {
         return manager
     }
 
-    // MARK: - 改完一个键，另外两个立即可用
+    // MARK: - 改完一个键，其它动作立即可用
 
-    func testRecordingOneShortcutRestoresTheOtherTwo() {
+    func testRecordingOneShortcutRestoresTheOthers() {
         let system = FakeSystem()
         let manager = makeManager(system)
 
-        XCTAssertEqual(system.made.count, 3, "三个动作各注册一次")
+        let expectedCount = HotKeyAction.allCases.count
+        XCTAssertEqual(system.made.count, expectedCount, "每个动作各注册一次")
         XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "初始都应该在册")
 
         manager.beginRecording(.translate)
@@ -78,11 +79,11 @@ final class HotKeyRegistrationTests: XCTestCase {
         manager.register(.translate, key: .t, modifiers: [.option])
 
         let live = system.made.filter { !$0.isPaused }
-        XCTAssertEqual(live.count, 3, "改完一个键，另外两个必须立即恢复可用")
+        XCTAssertEqual(live.count, expectedCount, "改完一个键，其它动作必须立即恢复可用")
         XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, "⌥T")
     }
 
-    // MARK: - 取消录制：三个键全部恢复，而且恢复的是原键
+    // MARK: - 取消录制：所有键全部恢复，而且恢复的是原键
 
     func testCancellingRecordingRestoresEveryShortcut() {
         let system = FakeSystem()
@@ -92,8 +93,8 @@ final class HotKeyRegistrationTests: XCTestCase {
         XCTAssertTrue(system.made.allSatisfy { $0.isPaused })
 
         XCTAssertTrue(manager.endRecording(), "正在录制时结束录制应当返回 true")
-        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "取消后三个键都要恢复")
-        XCTAssertEqual(system.made.count, 3, "取消不会新建热键——恢复的是原键")
+        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "取消后所有键都要恢复")
+        XCTAssertEqual(system.made.count, HotKeyAction.allCases.count, "取消不会新建热键——恢复的是原键")
 
         XCTAssertFalse(manager.endRecording(), "没在录制时是空操作")
     }
@@ -113,8 +114,8 @@ final class HotKeyRegistrationTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
 
         XCTAssertFalse(manager.isRecording, "超时后应当自动放弃录制")
-        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "超时放弃后三个热键都要恢复")
-        XCTAssertEqual(system.made.count, 3, "放弃不会新建热键——恢复的是原键")
+        XCTAssertTrue(system.made.allSatisfy { !$0.isPaused }, "超时放弃后所有热键都要恢复")
+        XCTAssertEqual(system.made.count, HotKeyAction.allCases.count, "放弃不会新建热键——恢复的是原键")
     }
 
     // MARK: - 同一时刻只允许一个录制器
@@ -150,7 +151,7 @@ final class HotKeyRegistrationTests: XCTestCase {
         let manager = makeManager(system)
 
         manager.pause()
-        XCTAssertEqual(system.made.filter(\.isPaused).count, 3)
+        XCTAssertEqual(system.made.filter(\.isPaused).count, HotKeyAction.allCases.count)
 
         manager.resume()
         XCTAssertEqual(system.made.filter(\.isPaused).count, 0)

@@ -73,6 +73,7 @@ struct SettingsFooter: View {
 
 struct GeneralSettingsTab: View {
     @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
+    @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
     @AppStorage("keep_conversation") private var keepConversation = false
     
     @State private var launchAtLogin: Bool = {
@@ -104,7 +105,7 @@ struct GeneralSettingsTab: View {
             } header: {
                 Text("快捷键")
             } footer: {
-                SettingsFooter("翻译是主入口：选中文字按一下直接翻译；提问是合并键——点按打开、按住说话。没反应时点「测试」。")
+                SettingsFooter("翻译是主入口：选中文字按一下直接翻译；提问是合并键——点按打开、按住说话。语音输入则直接落字，不走面板。没反应时点「测试」。")
             }
             
             Section {
@@ -126,14 +127,22 @@ struct GeneralSettingsTab: View {
                     refreshPermissions()
                 }
                 
-                permissionRow("辅助功能（读取选区、语音 Esc 取消）", granted: axTrusted) {
+                permissionRow("辅助功能（读取选区、插入文字、语音 Esc 取消）", granted: axTrusted) {
                     Permissions.grantAccessibility()
                     refreshPermissions()
                 }
             } header: {
                 Text("权限")
             } footer: {
-                SettingsFooter("语音识别在本机完成，录音不出设备。授权后回到这里，状态会立刻更新。")
+                SettingsFooter("语音识别在本机完成，录音不出设备；开启「语音输入后 AI 整理」时，转写文字会发给当前对话引擎。授权后回到这里，状态会立刻更新。")
+            }
+
+            Section {
+                Toggle("语音输入后 AI 整理", isOn: $voiceTypingPolish)
+            } header: {
+                Text("语音输入")
+            } footer: {
+                SettingsFooter("按住「语音输入」快捷键说话，松开后插入当前光标；整理使用当前对话引擎，关闭则直接插入原始转写。")
             }
             
             Section {

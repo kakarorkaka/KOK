@@ -75,12 +75,13 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 6) {
                 shortcutRow(shortcut(for: .translate), "翻译选中文字")
                 shortcutRow(shortcut(for: .chat), "点按提问，按住说话")
+                shortcutRow(shortcut(for: .voiceTyping), "按住说话，整理后插入光标")
             }
             .padding(10)
             .background(Color.primary.opacity(0.04))
             .cornerRadius(8)
             
-            Text("译文出来后可 ⌘↩ 替换回原处；选中文字后按住说话，问的也是这段内容。")
+            Text("译文出来后可 ⌘↩ 替换回原处；选中文字后按住说话，问的也是这段内容。语音输入不需要选区，会直接落进当前光标。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

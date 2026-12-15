@@ -37,6 +37,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 1. 引擎配置必须立刻加载：它负责把旧版扁平结构迁移成「服务商 → 模型」，
         //    越早跑越不容易和用户的首次操作撞上。实测耗时 < 10ms。
         _ = EngineManager.shared
+        VoiceDictionaryStore.shared.seedStarterTermsIfNeeded()
 
         // 开发用：KOK_EVAL_MANIFEST 指定清单时只跑离线评测，不启动快捷键/状态栏。
         if VoiceEvaluationRunner.isRequested {
@@ -88,6 +89,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         // 3. 初始化状态栏
         setupStatusBar()
+
+        // macOS 26：后台预热当前语言的 SpeechAnalyzer 模型，降低第一次听写冷启动。
+        VoiceInputService.prewarmVoiceModel(localeIdentifier: EngineManager.shared.voiceLocale)
         // 状态栏轻提示（截图成功 / 缺权限）挂在状态栏按钮下面
         StatusToast.shared.anchor = { [weak self] in self?.statusItem?.button }
         

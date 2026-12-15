@@ -36,7 +36,7 @@ final class VoiceFlowTests: XCTestCase {
         private(set) var finishCount = 0
         private(set) var cancelCount = 0
 
-        func start(localeIdentifier: String, contextualStrings: [String]) throws {
+        func start(localeIdentifier: String, contextualStrings: [String]) async throws {
             startCount += 1
             if let startError { throw startError }
             isRecording = true

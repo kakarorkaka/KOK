@@ -18,6 +18,7 @@ import SwiftUI
 enum VoiceTypingPhase: Equatable {
     case idle
     case requestingPermission
+    case preparing
     case listening
     case transcribing
     case polishing
@@ -29,6 +30,7 @@ enum VoiceTypingPhase: Equatable {
         switch self {
         case .idle: return ""
         case .requestingPermission: return "等待授权"
+        case .preparing: return "准备中"
         case .listening: return "正在听"
         case .transcribing: return "正在转写"
         case .polishing: return "正在整理"
@@ -56,6 +58,7 @@ struct VoiceTypingHUDView: View {
     private var iconName: String {
         switch model.phase {
         case .requestingPermission: return "bell.badge"
+        case .preparing: return "hourglass"
         case .listening: return "waveform"
         case .transcribing: return "text.viewfinder"
         case .polishing: return "sparkles"
@@ -69,7 +72,7 @@ struct VoiceTypingHUDView: View {
     private var iconColor: Color {
         switch model.phase {
         case .done: return .green
-        case .failed, .requestingPermission: return .orange
+        case .failed, .requestingPermission, .preparing: return .orange
         default: return .red
         }
     }
@@ -80,6 +83,8 @@ struct VoiceTypingHUDView: View {
             return ""
         case .requestingPermission:
             return "请在系统弹窗中允许麦克风与语音识别"
+        case .preparing:
+            return "正在准备语音识别…"
         case .listening:
             return voice.transcript.isEmpty ? "说吧，说完会落入当前光标" : voice.transcript
         case .transcribing:
@@ -99,6 +104,8 @@ struct VoiceTypingHUDView: View {
         switch model.phase {
         case .requestingPermission:
             return "授权完成后再开始"
+        case .preparing:
+            return "准备好后会自动开始听"
         case .listening:
             return model.finishHint.isEmpty ? "松开后落入当前光标" : model.finishHint
         case .transcribing, .polishing, .inserting:

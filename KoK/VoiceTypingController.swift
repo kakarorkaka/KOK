@@ -151,15 +151,22 @@ final class VoiceTypingController {
                 seen.insert($0.lowercased()).inserted
             }
 
+            self.model.phase = .preparing
+
             do {
-                try self.voice.start(
+                try await self.voice.start(
                     localeIdentifier: self.engineManager.voiceLocale,
                     contextualStrings: Array(hints.prefix(24))
                 )
+                guard !Task.isCancelled else {
+                    self.voice.cancel()
+                    return
+                }
                 self.recordingStartedAt = Date()
                 self.model.phase = .listening
                 self.startMaxDurationTimer()
             } catch {
+                guard !Task.isCancelled else { return }
                 self.fail(error.localizedDescription)
             }
         }
@@ -174,8 +181,8 @@ final class VoiceTypingController {
         switch model.phase {
         case .listening:
             finish()
-        case .requestingPermission:
-            // 在系统权限弹窗还没处理完就松手了：不要留下一个没有按住的录音。
+        case .requestingPermission, .preparing:
+            // 在系统权限弹窗/识别器还在准备时松手了：不要留下一个没有按住的录音。
             startTask?.cancel()
             startTask = nil
             cancelPendingStart()
@@ -193,7 +200,7 @@ final class VoiceTypingController {
             if model.phase == .idle, finalizeTask == nil {
                 keyDown(.functionKey)
             } else if activeTrigger == .functionKey,
-                      model.phase == .requestingPermission || model.phase == .listening {
+                      model.phase == .requestingPermission || model.phase == .preparing || model.phase == .listening {
                 keyUp(.functionKey)
             }
         case .hold:
@@ -524,7 +531,7 @@ final class VoiceTypingController {
     }
 
     private func cancelPendingStart() {
-        guard model.phase == .requestingPermission else { return }
+        guard model.phase == .requestingPermission || model.phase == .preparing else { return }
         model.phase = .idle
         model.targetAppName = ""
         model.finishHint = ""
@@ -539,7 +546,7 @@ final class VoiceTypingController {
     /// Esc 取消当前这轮语音：不落字、不写历史、不把半截转写塞进面板。
     /// 只处理录音/等权限阶段；转写中或已经插入的阶段不在这里硬取消。
     private func cancel() {
-        guard model.phase == .listening || model.phase == .requestingPermission else { return }
+        guard model.phase == .listening || model.phase == .requestingPermission || model.phase == .preparing else { return }
         Diagnostics.log("voice-typing: cancel")
 
         startTask?.cancel()

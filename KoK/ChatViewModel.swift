@@ -1132,11 +1132,18 @@ final class ChatViewModel: ObservableObject {
             }
             
             do {
-                try self.voice.start(
+                try await self.voice.start(
                     localeIdentifier: self.engineManager.voiceLocale,
                     contextualStrings: Array(hints.prefix(24))
                 )
+                guard !Task.isCancelled else {
+                    self.voice.cancel()
+                    self.isListening = false
+                    self.voiceSecondsRemaining = nil
+                    return
+                }
             } catch {
+                guard !Task.isCancelled else { return }
                 self.voiceError = error.localizedDescription
                 self.isListening = false
                 self.voiceSecondsRemaining = nil

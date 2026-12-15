@@ -23,7 +23,7 @@ protocol VoiceRecognizing: AnyObject {
     var errorMessage: String? { get }
     var audioLevel: CGFloat { get }
     var recordingDuration: TimeInterval { get }
-    func start(localeIdentifier: String, contextualStrings: [String]) throws
+    func start(localeIdentifier: String, contextualStrings: [String]) async throws
     @discardableResult func finish() async -> String
     func cancel()
 }
@@ -38,8 +38,8 @@ enum VoiceLocale: String, CaseIterable, Identifiable {
     
     var title: String {
         switch self {
-        case .chinese: return "中文"
-        case .english: return "English"
+        case .chinese: return "中文（zh-CN）"
+        case .english: return "English（en-US）"
         }
     }
 }
@@ -96,6 +96,7 @@ final class VoiceInputService: ObservableObject {
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    private var analyzerSession: SpeechAnalyzerSessionProtocol?
     private var isTapInstalled = false
     private var isFinal = false
     private var startedAt: Date?
@@ -118,26 +119,89 @@ final class VoiceInputService: ObservableObject {
     static func requestPermissions() async -> (microphone: Bool, speech: Bool) {
         await Permissions.requestVoice()
     }
+
+    static var preferredVoiceEngineDescription: String {
+        if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
+            return "SpeechAnalyzer（macOS 26+，优先）"
+        }
+        return "SFSpeechRecognizer"
+    }
+
+    /// 提前准备 macOS 26 SpeechAnalyzer 的当前语言模型，降低首次听写冷启动。
+    static func prewarmVoiceModel(localeIdentifier: String) {
+        guard speechAuthorized else { return }
+        guard #available(macOS 26.0, *) else { return }
+        Task { @MainActor in
+            await SpeechAnalyzerSupport.prewarm(identifier: localeIdentifier)
+        }
+    }
     
     // MARK: - 录音
     
-    func start(localeIdentifier: String, contextualStrings: [String] = []) throws {
+    func start(localeIdentifier: String, contextualStrings: [String] = []) async throws {
         guard !isRecording else { return }
         
         guard Self.microphoneAuthorized else { throw VoiceError.microphoneDenied }
         guard Self.speechAuthorized else { throw VoiceError.speechDenied }
         
+        transcript = ""
+        errorMessage = nil
+        audioLevel = 0
+        isFinal = false
+        analyzerSession?.cancel()
+        analyzerSession = nil
+
+        if #available(macOS 26.0, *) {
+            if let locale = await SpeechAnalyzerSupport.installedLocale(identifier: localeIdentifier) {
+                try Task.checkCancellation()
+                let session = SpeechAnalyzerLiveSession()
+                do {
+                    try await session.start(
+                        locale: locale,
+                        contextualStrings: contextualStrings,
+                        onTranscript: { [weak self] text in self?.transcript = text },
+                        onAudioLevel: { [weak self] level in self?.audioLevel = level },
+                        onError: { [weak self] message in
+                            self?.errorMessage = message
+                            self?.isFinal = true
+                        }
+                    )
+                    if Task.isCancelled {
+                        session.cancel()
+                        throw CancellationError()
+                    }
+                    analyzerSession = session
+                    startedAt = Date()
+                    isRecording = true
+                    Diagnostics.log("voice: engine=SpeechAnalyzer locale=\(localeIdentifier)")
+                    return
+                } catch {
+                    session.cancel()
+                    if Task.isCancelled { throw CancellationError() }
+                    Diagnostics.log("voice: SpeechAnalyzer 启动失败，回落 SFSpeechRecognizer：\(error.localizedDescription)")
+                    errorMessage = nil
+                }
+            } else {
+                // 语言模型还没装好：本次先用旧 API，后台准备下一次。
+                Task { await SpeechAnalyzerSupport.prewarm(identifier: localeIdentifier) }
+            }
+        }
+
+        try startWithSFSpeech(localeIdentifier: localeIdentifier, contextualStrings: contextualStrings)
+        if Task.isCancelled {
+            cancel()
+            throw CancellationError()
+        }
+    }
+
+    /// 旧系统 / SpeechAnalyzer 模型未就绪 / 启动失败时的回落路径。
+    private func startWithSFSpeech(localeIdentifier: String, contextualStrings: [String]) throws {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)) else {
             throw VoiceError.recognizerUnavailable(localeIdentifier)
         }
         guard recognizer.isAvailable else {
             throw VoiceError.recognizerUnavailable(localeIdentifier)
         }
-        
-        transcript = ""
-        errorMessage = nil
-        audioLevel = 0
-        isFinal = false
         
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -192,11 +256,22 @@ final class VoiceInputService: ObservableObject {
         
         startedAt = Date()
         isRecording = true
+        Diagnostics.log("voice: engine=SFSpeechRecognizer locale=\(localeIdentifier)")
     }
     
     /// 松开快捷键：停止录音，等最终转写（最多 1.2 秒）
     @discardableResult
     func finish() async -> String {
+        if let session = analyzerSession {
+            analyzerSession = nil
+            isRecording = false
+            let text = await session.finish()
+            startedAt = nil
+            audioLevel = 0
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            transcript = trimmed
+            return trimmed
+        }
         guard isRecording else { return transcript }
         
         isRecording = false
@@ -219,6 +294,15 @@ final class VoiceInputService: ObservableObject {
     }
     
     func cancel() {
+        if let session = analyzerSession {
+            analyzerSession = nil
+            isRecording = false
+            session.cancel()
+            startedAt = nil
+            audioLevel = 0
+            transcript = ""
+            return
+        }
         isRecording = false
         teardownAudio()
         request?.endAudio()
@@ -259,7 +343,7 @@ final class VoiceInputService: ObservableObject {
     #endif
     
     /// 把一小段 PCM 的 RMS 映射到 0...1，用来驱动音量条。
-    private static func level(from buffer: AVAudioPCMBuffer) -> CGFloat {
+    static func level(from buffer: AVAudioPCMBuffer) -> CGFloat {
         guard let channel = buffer.floatChannelData?[0] else { return 0 }
         let count = Int(buffer.frameLength)
         guard count > 0 else { return 0 }

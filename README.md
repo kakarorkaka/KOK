@@ -33,7 +33,8 @@
 - **语音提问**：按住说话；实时电平与转写、倒计时、Esc 取消（需「辅助功能」授权，未授权时 HUD 会如实提示，可点 ✕ 取消）；松手后抓选区与最终转写并行；
   中英混说会带技术词提示；松手后仍有「正在整理」状态，不会闪回空面板；识别结果放进输入框，
   可修改后确认发送
-- **语音输入（说话落字）**：按住 `⌥V` 或点按 `Fn` 说话；可用当前对话引擎或单独指定的语音整理模型整理成书面文字，
+- **语音输入（说话落字）**：按住 `⌥V` 或点按 `Fn` 说话；macOS 26 上优先使用 SpeechAnalyzer，较旧系统回落
+  SFSpeechRecognizer；可用当前对话引擎或单独指定的语音整理模型整理成书面文字，
   然后直接插入录制前的前台 App 光标处。HUD 不抢焦点；失败或没找到插入位置时退回 KoK 输入框，不丢话；
   剪贴板用完恢复；最长 60 秒（系统识别的上限）；整理 8 秒超时会直接用原始转写；设置里可以关掉 AI 整理。
   Fn 默认点按开关，也可以在「设置 ▸ 语音」改成按住；AI 整理会按目标 App 调整语气；
@@ -181,7 +182,7 @@ open /Applications/KoK.app
 | `MARKETING_VERSION` | 用户可见版本（`CFBundleShortVersionString`） | 功能更新 / 修复发布 `+0.1`；重大重构 / 不兼容变更 `+1.0` |
 | `CURRENT_PROJECT_VERSION` | 构建号（`CFBundleVersion`） | **每次 Archive 或分发都 `+1`**，只增不减 |
 
-当前为 `5.9 (44)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
+当前为 `5.10 (45)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
 `2.1` 为 2026-09 的快速问答面板，`2.2` 把引擎配置改成「服务商 → 模型」两层结构，
 `2.3` 补齐模型自动发现与账号备注，`2.4` 移除了从不生效的服务商级提示词，
 `2.5` 修好提示词变量替换，`2.6` 翻译改为流式输出，`2.7` 精简设置界面文案，
@@ -221,7 +222,9 @@ HUD 不抢焦点；失败退回 KoK 输入框；剪贴板恢复；AI 整理 8 �
 `5.8` 对标 Typeless 的听写体验：Fn 默认点按开始/再点结束（可切回按住）；Esc 取消；按目标 App 调语气；
 个人词典；本地语音历史（保留时长 / 复制 / 删除）；安全输入时不再误称已插入；
 `5.9` 语音输入性能与用量：记录每轮耗时 / token 并在语音页汇总；移除插入完成后多等的 1.2 秒；
-语音整理可单独固定模型，默认对 DeepSeek 官方 API 关闭 thinking。
+语音整理可单独固定模型，默认对 DeepSeek 官方 API 关闭 thinking；
+`5.10` macOS 26 实时听写接入 SpeechAnalyzer（旧系统回落 SFSpeechRecognizer）；语音页增加识别语言切换；
+启动/切换语言时后台预热模型；预置一批可删除的技术词；语音整理提示改为更保守的最小修改。
 
 > 内置默认快捷键也带版本号（`shortcut_defaults_version`）：更换默认键时，只有保存值
 > 恰好等于「历史默认值」的配置才会自动升级，用户手动改过的组合不受影响。
@@ -237,14 +240,18 @@ KoK/                     # 源码（Xcode 同步文件夹）
 ├── EngineStore.swift    # 引擎数据层：EngineConfig / Provider / ProviderModel + 预设目录
 ├── ModelDiscovery.swift # 调 /models 自动发现可用模型（含按状态码分类的错误提示）
 ├── PromptTemplate.swift # 提示词变量替换（大小写 / 单双括号容错 + 未知占位符检测）
-├── VoiceInputService.swift      # 按住说话：录音 + 系统语音识别（离线）
+├── VoiceInputService.swift      # 按住说话：录音 + SpeechAnalyzer / SFSpeechRecognizer 回落
+├── SpeechAnalyzerLiveSession.swift # macOS 26+ 实时 SpeechAnalyzer 会话
 ├── VoiceTypingController.swift  # 语音输入：按住/点按 → 转写 → 可选整理 → 插入光标
 ├── VoiceTypingHUD.swift         # 语音输入的轻量 HUD（不抢焦点）
 ├── FunctionKeyMonitor.swift     # Fn 键全局监听（点按/按住，CGEvent tap + NSEvent 降级）
 ├── VoiceDictionaryStore.swift   # 语音输入个人词典（本机）
 ├── VoiceHistoryStore.swift      # 语音输入本地历史 + 保留时长
 ├── VoiceMetricsStore.swift      # 语音输入耗时 / token 账本 + 30 天汇总
-├── VoiceSettingsView.swift      # 设置 ▸ 语音：听写 / 词典 / 历史
+├── VoiceFileRecognizer.swift    # 开发用离线文件识别（SFSpeech / SpeechAnalyzer）
+├── VoiceEvaluationRunner.swift  # 开发用离线评测入口（环境变量触发）
+├── VoicePolishPrompt.swift      # 语音整理提示词（实时与离线评测共用）
+├── VoiceSettingsView.swift      # 设置 ▸ 语音：听写 / 语言 / 词典 / 历史 / 用量
 ├── ScreenshotCapture.swift      # 截图并复制到剪贴板
 ├── ImageGenerationService.swift # 生图：腾讯混元 wand 协议 + 尺寸预设
 ├── Diagnostics.swift    # 可开关的诊断日志（默认不写）
@@ -452,8 +459,10 @@ emoji 或切换输入法。现在的识别精度仍是系统 `SFSpeechRecognizer
 
 打开「设置 ▸ 语音」：
 
-- **听写**：Fn 开关、Fn 触发方式（点按 / 按住）、AI 整理、语音整理模型、关闭 thinking 开关、
-  按目标 App 调语气、辅助功能授权状态。
+- **听写**：Fn 开关、Fn 触发方式（点按 / 按住）、识别语言（中文 / English）、AI 整理、语音整理模型、
+  关闭 thinking 开关、按目标 App 调语气、辅助功能授权状态。
+- **识别路径**：macOS 26 上优先 SpeechAnalyzer；语言模型未就绪或旧系统时回落 SFSpeechRecognizer。
+  启动和切换语言时会后台预热模型。
 - **个人词典**：最多 100 个词，保存在本机；同时作为识别提示（contextualStrings）和 AI 整理提示词，
   用来保住人名、项目名、缩写和术语。
 - **历史**：只存最终文字、来源 App 和时间，不存录音；保留时长可选 1 天 / 7 天 / 30 天 / 永久 / 不保存。

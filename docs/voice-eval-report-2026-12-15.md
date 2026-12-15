@@ -1,6 +1,6 @@
 # 语音输入评测报告
 
-> **后续补充（同日）**：同一批 20 条用 macOS 26 的 `SpeechAnalyzer` 重跑后明显更好：识别成功 **20/20**，原始 CER **11.6%**，术语命中 **56.8% → 75.0%**。详情见 [SpeechAnalyzer 对照评测](voice-eval-speechanalyzer-2026-12-15.md)。当前实际安装版的实时听写尚未切换到这个新 API。
+> **后续补充（同日）**：同一批 20 条用 macOS 26 的 `SpeechAnalyzer` 重跑后明显更好：识别成功 **20/20**，原始 CER **11.6%**，术语命中 **56.8% → 75.0%**。详情见 [SpeechAnalyzer 对照评测](voice-eval-speechanalyzer-2026-12-15.md)。5.10 起实时听写已接入 SpeechAnalyzer（macOS 26+），旧系统回落 SFSpeechRecognizer。
 
 - 日期：2026-12-15 21:38–21:45（北京时间）
 - App：KoK 5.9（本地构建）

@@ -1,5 +1,7 @@
 # SpeechAnalyzer 对照评测
 
+> **后续**：KoK 5.10 已把 SpeechAnalyzer 接入实时听写（macOS 26+，旧系统回落 SFSpeechRecognizer）；本报告指标来自同一批音频的离线文件识别，实时路径还需要听写实测。
+
 - 日期：2026-12-15
 - 对比对象：当前 `SFSpeechRecognizer`（本地 / 服务端）与 macOS 26 的 [`SpeechAnalyzer`](https://developer.apple.com/documentation/speech/speechanalyzer) + [`SpeechTranscriber`](https://developer.apple.com/documentation/speech/speechtranscriber)
 - 测试集：同一批 20 条录音，共 253.6 秒
@@ -73,6 +75,31 @@
 3. **整理 prompt 增强约束**：不要删除原文中的名词/术语；对 Q01 这种元叙述句也要保留。当前清理会主动删掉这类内容。
 4. **语言切换/自动检测**：en-US 仍比 zh-CN 更合适；可以考虑自动检测或按 App/场景切换。
 5. **继续评估 SenseVoice**：SpeechAnalyzer 已是明显提升，但公司名和技术词仍未完全解决；SenseVoice 可以作为下一项对照，但要注意云端隐私。
+
+## 5.10 补充：保守提示词 + 预置词典
+
+同一批 20 条音频，SpeechAnalyzer + 新保守整理提示 + 预置词典（DeepSeek Flash，thinking 关）：
+
+- 整理后 CER：**15.4% → 8.8%**
+- 术语命中：**33/44 → 41/44（75.0% → 93.2%）**
+- 识别仍 20/20 成功；原始转写基本没变（词典没有明显改善这批 raw）。
+
+修回来的典型：
+
+- S04：`loadUserProfile` 不再被拆开；
+- F02：`V4.1 Flash`、`SenseVoice` 恢复；
+- N06：`build` 恢复；
+- M02：`JSON` 恢复；
+- M03：深言科技/月之暗面/硅基流动恢复；
+- Q01：保留了“这是一段小声说话的内容”首句。
+
+仍缺：
+
+- N01：“识别服务”仍成了“十月服务”；
+- N03：`SenseVoice` 仍识别为 `Sinsel.oice`；
+- M02：“王小明”仍成了“王晓明”。
+
+保守提示的取舍：F01 保留了“我想说的是”“然后”等少量口头语；N02 的“验收”仍被听成“延收”。这是“不猜、不删”的代价，需要继续靠词典和更好的识别解决，而不是让整理模型自由改写。
 
 ## 产物
 

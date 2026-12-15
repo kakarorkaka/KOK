@@ -118,6 +118,9 @@ struct GeneralSettingsTab: View {
                         Text(locale.title).tag(locale.rawValue)
                     }
                 }
+                .onChange(of: voiceLocale) { _, newValue in
+                    VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
+                }
                 
                 permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
                     Task {

@@ -48,6 +48,17 @@ final class VoiceStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.terms, ["OpenAI"])
     }
 
+    func testStarterTermsSeedOnceAndStayRemovable() {
+        let store = keep(VoiceDictionaryStore(defaults: defaults))
+        store.seedStarterTermsIfNeeded()
+        XCTAssertEqual(store.terms.count, VoiceDictionaryStore.starterTerms.count)
+        XCTAssertTrue(store.terms.contains("SenseVoice"))
+
+        store.remove("SenseVoice")
+        store.seedStarterTermsIfNeeded()
+        XCTAssertFalse(store.terms.contains("SenseVoice"))
+    }
+
     func testHistoryStoresAndReloadsLocalText() {
         defaults.set(VoiceHistoryRetention.oneWeek.rawValue, forKey: VoiceHistoryStore.retentionKey)
         let url = tempDirectory.appendingPathComponent("history.json")

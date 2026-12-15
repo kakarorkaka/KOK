@@ -12,6 +12,7 @@ import SwiftUI
 
 struct VoiceSettingsTab: View {
     @AppStorage("voice_typing_fn_enabled") private var voiceTypingFnEnabled = true
+    @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
     @AppStorage("voice_typing_fn_mode") private var voiceTypingFnMode = VoiceTypingController.FnMode.toggle.rawValue
     @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
     @AppStorage("voice_typing_app_tone") private var voiceTypingAppTone = true
@@ -42,6 +43,20 @@ struct VoiceSettingsTab: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(!voiceTypingFnEnabled)
+
+                Picker("识别语言", selection: $voiceLocale) {
+                    ForEach(VoiceLocale.allCases) { locale in
+                        Text(locale.title).tag(locale.rawValue)
+                    }
+                }
+                .onChange(of: voiceLocale) { _, newValue in
+                    VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
+                }
+
+                LabeledContent("识别引擎") {
+                    Text(VoiceInputService.preferredVoiceEngineDescription)
+                        .foregroundColor(.secondary)
+                }
 
                 Toggle("语音输入后 AI 整理", isOn: $voiceTypingPolish)
                 Toggle("按目标 App 调整语气", isOn: $voiceTypingAppTone)
@@ -102,7 +117,7 @@ struct VoiceSettingsTab: View {
             } header: {
                 Text("听写")
             } footer: {
-                SettingsFooter("Fn 默认点按一次开始、再点一次结束；⌥V 仍然是按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。「语音整理模型」可单独固定一个轻量模型；关闭思考目前只对 DeepSeek 官方 API 生效，适合做质量/延迟对比。")
+                SettingsFooter("Fn 默认点按一次开始、再点一次结束；⌥V 仍然是按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。macOS 26 上优先使用 SpeechAnalyzer，较旧系统或模型尚未就绪时回落到 SFSpeechRecognizer；切换语言后首次使用会先准备模型。语音整理模型可单独固定；关闭思考目前只对 DeepSeek 官方 API 生效。")
             }
 
             Section {

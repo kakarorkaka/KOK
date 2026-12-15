@@ -32,9 +32,13 @@ final class ChatPanelController: PanelController {
     override var maximumSize: NSSize { NSSize(width: 1000, height: 1000) }
     
     /// 翻译卡片只需要一张紧凑的卡；语音聆听再收成 HUD；提问/追问展开。
-    private let compactHeight: CGFloat = 240
-    private let voiceHeight: CGFloat = 320
-    private let conversationHeight: CGFloat = 420
+    private static let compactHeight: CGFloat = 240
+    private static let voiceHeight: CGFloat = 320
+    private static let conversationHeight: CGFloat = 420
+    /// 翻译态按内容长高时，已经需要过的目标高度；避免动画期间重复触发，也避免手动拉高后被缩回。
+    private var translationAutoHeightTarget: CGFloat = 0
+    /// 新翻译还在抓选区、旧卡片仍留在视图里时，先不要把旧内容的高度算到下一次面板上。
+    private var isPreparingTransform = false
     private var cancellables = Set<AnyCancellable>()
     
     /// 点按与按住的分界。快速点按通常 50–150ms，刻意按住一般超过 250ms。
@@ -71,6 +75,12 @@ final class ChatPanelController: PanelController {
         contentView.onDismiss = { [weak self] in
             self?.hideWindow()
         }
+        contentView.onTranscriptOverflowChange = { [weak self] overflow in
+            // 让 SwiftUI 完成这一轮布局后再改窗口高度，避免在视图更新中重入布局。
+            DispatchQueue.main.async {
+                self?.growTranslationForOverflow(overflow)
+            }
+        }
         installContent(contentView)
         bindViewModel()
     }
@@ -80,7 +90,10 @@ final class ChatPanelController: PanelController {
         viewModel.onNeedsForeground = { [weak self] in
             // 抓取阶段结束后再显示并激活面板：
             // 显示早了会被截进图里，激活早了会抢走原 App 的焦点
-            self?.showWindow(activate: true)
+            guard let self else { return }
+            // 抓取失败、没有进入新一轮流式时，解除对旧卡片的增长抑制。
+            if !self.viewModel.isStreaming { self.isPreparingTransform = false }
+            self.showWindow(activate: true)
         }
         
         viewModel.onRequestHide = { [weak self] in
@@ -129,6 +142,14 @@ final class ChatPanelController: PanelController {
                 self.resizeForConversation()
             }
             .store(in: &cancellables)
+
+        viewModel.$isStreaming
+            .dropFirst()
+            .sink { [weak self] streaming in
+                // 新内容开始流式后，旧卡片已被替换；本轮结束后可以重新按内容长高。
+                if streaming { self?.isPreparingTransform = false }
+            }
+            .store(in: &cancellables)
         
         // 语音进行期间（录音 / 收尾）临时装全局 Esc 监听：这段时间面板不抢焦点，
         // 本地 keyDown 监听收不到按键，Esc 会落到原来的 App 上。
@@ -171,16 +192,39 @@ final class ChatPanelController: PanelController {
     // MARK: - 高度
     
     private func resizeForTranslation() {
-        setPanelHeight(compactHeight, animated: panel?.isVisible == true)
+        translationAutoHeightTarget = 0
+        setPanelHeight(Self.compactHeight, animated: panel?.isVisible == true)
+    }
+
+    /// 按内容溢出量计算翻译态目标高度。只用于长高，且永远不超过对话态高度；
+    /// 用户手动拉得更高时返回当前高度。
+    static func translationTargetHeight(current: CGFloat, overflow: CGFloat) -> CGFloat {
+        let base = max(current, Self.compactHeight)
+        let target = base + max(0, overflow)
+        return max(current, min(Self.conversationHeight, target))
+    }
+
+    /// 翻译态的内容超出视口时向上试探，最多展开到对话态高度；
+    /// 只增长、不因后续内容变短或手动缩小而自动缩回。
+    private func growTranslationForOverflow(_ overflow: CGFloat) {
+        guard viewModel.activeAction == .translate, !viewModel.isStreaming else { return }
+        guard !isPreparingTransform else { return }
+        guard overflow > 0.5, let panel else { return }
+        let current = panel.frame.height
+        let target = Self.translationTargetHeight(current: current, overflow: overflow)
+        guard target > current + 0.5 else { return }
+        guard target > translationAutoHeightTarget + 0.5 else { return }
+        translationAutoHeightTarget = target
+        setPanelHeight(target, animated: panel.isVisible)
     }
     
     private func resizeForVoice() {
-        setPanelHeight(voiceHeight, animated: panel?.isVisible == true)
+        setPanelHeight(Self.voiceHeight, animated: panel?.isVisible == true)
     }
     
     private func resizeForConversation() {
-        let current = panel?.frame.height ?? conversationHeight
-        setPanelHeight(max(current, conversationHeight), animated: panel?.isVisible == true)
+        let current = panel?.frame.height ?? Self.conversationHeight
+        setPanelHeight(max(current, Self.conversationHeight), animated: panel?.isVisible == true)
     }
     
     // MARK: - 面板内快捷键
@@ -225,6 +269,7 @@ final class ChatPanelController: PanelController {
     func triggerTransform() {
         // 面板开着的时候按 ⌘2，先让位，否则模拟 ⌘C 会打在 KoK 自己身上
         if isVisible { hideWindow() }
+        isPreparingTransform = true
         resizeForTranslation()
         viewModel.prepareForNewOpening()
         viewModel.activeAction = .translate
@@ -410,8 +455,31 @@ final class ChatPanelController: PanelController {
         ]
         renderPreview(
             ChatView(viewModel: translateVM),
-            height: compactHeight,
+            height: Self.compactHeight,
             to: "/tmp/kok-preview-translate.png"
+        )
+
+        let longSource = "This is a long selected passage used to check how the compact translation panel behaves when the result needs more room."
+        let longResult = String(
+            repeating: "这是一段较长的示例译文，用来检查翻译结果超过紧凑高度时，面板能否按内容长到合适的阅读高度，超过上限后再转为可滚动查看。",
+            count: 8
+        )
+        let longTranslateVM = ChatViewModel()
+        longTranslateVM.prepareForNewOpening()
+        longTranslateVM.activeAction = .translate
+        longTranslateVM.messages = [
+            ChatMessage(role: .user, parts: [.text(longSource)], hidden: true),
+            ChatMessage(
+                role: .assistant,
+                parts: [.text(longResult)],
+                transformSource: longSource,
+                transformActionId: ChatAction.translate.rawValue
+            ),
+        ]
+        renderPreview(
+            ChatView(viewModel: longTranslateVM),
+            height: Self.conversationHeight,
+            to: "/tmp/kok-preview-translate-long.png"
         )
         
         let emptyVM = ChatViewModel()
@@ -419,7 +487,7 @@ final class ChatPanelController: PanelController {
         emptyVM.activeAction = .translate
         renderPreview(
             ChatView(viewModel: emptyVM),
-            height: compactHeight,
+            height: Self.compactHeight,
             to: "/tmp/kok-preview-empty.png"
         )
         
@@ -428,7 +496,7 @@ final class ChatPanelController: PanelController {
         chatEmptyVM.activeAction = .chat
         renderPreview(
             ChatView(viewModel: chatEmptyVM),
-            height: conversationHeight,
+            height: Self.conversationHeight,
             to: "/tmp/kok-preview-chat-empty.png"
         )
 
@@ -449,7 +517,7 @@ final class ChatPanelController: PanelController {
         ]
         renderPreview(
             ChatView(viewModel: chatVM),
-            height: conversationHeight,
+            height: Self.conversationHeight,
             to: "/tmp/kok-preview-chat.png"
         )
         
@@ -460,7 +528,7 @@ final class ChatPanelController: PanelController {
         (voiceVM.voice as? VoiceInputService)?.debugConfigure(transcript: "这个 API 的 error 怎么解？", level: 0.62)
         renderPreview(
             ChatView(viewModel: voiceVM),
-            height: voiceHeight,
+            height: Self.voiceHeight,
             to: "/tmp/kok-preview-voice.png"
         )
         

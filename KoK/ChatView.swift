@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 struct ChatView: View {
     @ObservedObject var viewModel: ChatViewModel
     var onDismiss: (() -> Void)?
+    /// 结果区内容超出视口时上报溢出量，由面板控制器决定是否长高。
+    var onTranscriptOverflowChange: ((CGFloat) -> Void)?
     
     /// 空状态里显示真实快捷键（用户可能在设置里改过）
     @ObservedObject private var hotKeys = HotKeyManager.shared
@@ -18,6 +20,8 @@ struct ChatView: View {
     @FocusState private var inputFocused: Bool
     @State private var dragOffset: CGPoint?
     @State private var showingHistory = false
+    /// 只在越过底部阈值时翻转；不保存连续滚动位置，避免整棵消息列表随滚动重算。
+    @State private var showsBottomFade = false
     
     /// 滚动判定状态。
     ///
@@ -27,6 +31,7 @@ struct ChatView: View {
     /// 主线程 100% 空转、界面彻底卡死（实测 3 小时 45 分 100% CPU）。
     /// 放进普通类实例后，改字段不会触发视图刷新，这条回路就断了。
     @State private var scrollState = ScrollState()
+    @State private var transcriptMetrics = TranscriptMetrics()
     
     final class ScrollState {
         var isAtBottom = true
@@ -34,6 +39,10 @@ struct ChatView: View {
         var userScrolling = false
         var lastMessageCount = 0
         var lastScrollAt = Date.distantPast
+    }
+
+    final class TranscriptMetrics {
+        var overflow: CGFloat = 0
     }
     
     private let bottomAnchor = "chat-bottom"
@@ -77,6 +86,10 @@ struct ChatView: View {
         .tint(KOKAccent.base)
         .onAppear { focusInput() }
         .onChange(of: viewModel.focusRequest) { _, _ in focusInput() }
+        .onChange(of: viewModel.isStreaming) { _, streaming in
+            // 流式期间不逐 token 改窗口高度；一轮结束后再按最终内容长高。
+            if !streaming { reportTranscriptOverflow() }
+        }
         .onChange(of: viewModel.input) { _, newValue in
             // 开始打字 = 从「翻译」切到「提问」。翻译是主入口，
             // 但只要用户开始打字，就是在追问，不需要再点别的东西。
@@ -378,6 +391,7 @@ struct ChatView: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollIndicators(.visible, axes: .vertical)
             .onScrollPhaseChange { _, phase in
                 // 只有「用户自己在滑」时才重新判定要不要跟随，
                 // 程序滚动 / 内容增长引起的几何变化不算（否则流式输出会把跟随关掉）
@@ -394,6 +408,30 @@ struct ChatView: View {
             } action: { _, atBottom in
                 scrollState.isAtBottom = atBottom
                 if scrollState.userScrolling { scrollState.followTail = atBottom }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentSize.height - geometry.containerSize.height)
+            } action: { _, overflow in
+                transcriptMetrics.overflow = overflow
+                reportTranscriptOverflow()
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height > 8
+            } action: { _, shows in
+                guard showsBottomFade != shows else { return }
+                showsBottomFade = shows
+            }
+            .overlay(alignment: .bottom) {
+                if showsBottomFade {
+                    LinearGradient(
+                        colors: [.clear, KOKColor.windowFallback.opacity(0.96)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 26)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+                }
             }
             .onChange(of: viewModel.messages) { _, newValue in
                 let isNewMessage = newValue.count != scrollState.lastMessageCount
@@ -422,6 +460,11 @@ struct ChatView: View {
     /// 「变换卡片」的原文是一条隐藏消息（内容已经显示在卡片里了），不渲染
     private var visibleMessages: [ChatMessage] {
         viewModel.messages.filter { !$0.hidden }
+    }
+
+    private func reportTranscriptOverflow() {
+        guard viewModel.activeAction == .translate, !viewModel.isStreaming else { return }
+        onTranscriptOverflowChange?(transcriptMetrics.overflow)
     }
     
     /// 空面板不铺一串说明，只在中间放一句此刻最有用的话。
@@ -649,7 +692,7 @@ struct ChatView: View {
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
                 .stroke(
-                    inputFocused ? KOKAccent.base.opacity(0.70) : KOKColor.hairline,
+                    inputFocused ? KOKColor.borderStrong : KOKColor.hairline,
                     lineWidth: 1
                 )
         )

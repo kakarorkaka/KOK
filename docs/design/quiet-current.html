@@ -343,8 +343,9 @@
     gap: 5px;
     padding: 0 9px;
     border-radius: 7px;
-    background: var(--blue-tint);
-    color: var(--blue);
+    border: 1px solid rgba(15, 23, 42, .09);
+    background: rgba(15, 23, 42, .065);
+    color: var(--ink);
     font-size: 11px;
     line-height: 1;
     font-weight: 650;
@@ -379,7 +380,7 @@
     font-weight: 600;
     color: var(--ink);
   }
-  .btn-tonal .keycap { height: 17px; border-color: rgba(255, 59, 48, .16); background: rgba(255,255,255,.55); color: var(--blue); box-shadow: none; }
+  .btn-tonal .keycap { height: 17px; border-color: rgba(15, 23, 42, .14); background: rgba(255,255,255,.7); color: var(--ink); box-shadow: none; }
 
   /* ---------- composer ---------- */
   .composer-area {
@@ -1420,7 +1421,7 @@
       </div>
       <div class="notes">
         <div class="note"><span>译文是主角：正文升到 <b>14 / 22</b>，原文默认折叠成一行，需要时再展开。</span></div>
-        <div class="note"><span>「替换原处」是唯一主动作，做成 <b>tonal button</b>；复制、重译退为次级文字动作。</span></div>
+        <div class="note"><span>「替换原处」是唯一主动作，做成 <b>中性 tonal button</b>；复制、重译退为次级文字动作。</span></div>
         <div class="note"><span>翻译态用紧凑输入框，不抢结果卡；提问再展开为多行。</span></div>
       </div>
     </div>
@@ -1519,7 +1520,7 @@
         </div>
       </div>
       <div class="hud-wrap">
-        <div class="hud-label"><span>Direct-insert HUD</span><span>380 × 140</span></div>
+        <div class="hud-label"><span>Direct-insert HUD</span><span>380 × 140 (grows)</span></div>
         <div class="hud">
           <div class="hud-head">
             <span class="rec-dot" style="width:6px;height:6px;box-shadow:none"></span>
@@ -1537,7 +1538,7 @@
       </div>
       <div class="notes">
         <div class="note"><span>两个尺寸共用同一套状态语法、波形和间距；在这个面板里，红色只标记「正在听」。</span></div>
-        <div class="note"><span>录音红只负责主操作与语音；K 标识收回到图标和首次引导。</span></div>
+        <div class="note"><span>录音红只负责语音与录音；主面板的「替换原处」改为中性石墨，K 标识收回到图标和首次引导。</span></div>
         <div class="note"><span>HUD 里把目标 App 做成 chip，让「会落进哪里」一眼可见。</span></div>
       </div>
     </div>

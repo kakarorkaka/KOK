@@ -31,12 +31,14 @@ final class VoiceFlowTests: XCTestCase {
         var recordingDuration: TimeInterval = 5
 
         var scriptedTranscript = ""
+        var startError: Error?
         private(set) var startCount = 0
         private(set) var finishCount = 0
         private(set) var cancelCount = 0
 
         func start(localeIdentifier: String, contextualStrings: [String]) throws {
             startCount += 1
+            if let startError { throw startError }
             isRecording = true
         }
 
@@ -58,6 +60,23 @@ final class VoiceFlowTests: XCTestCase {
     nonisolated final class Counter {
         private(set) var value = 0
         func increment() { value += 1 }
+    }
+
+    /// 假的全局 Esc 监听：记录安装 / 卸载次数，绝不碰 NSEvent 真实全局监听
+    nonisolated final class MonitorSpy {
+        private(set) var installCount = 0
+        private(set) var removeCount = 0
+        private(set) var installedHandler: ((NSEvent) -> Void)?
+
+        func install(_ handler: @escaping (NSEvent) -> Void) -> Any? {
+            installCount += 1
+            installedHandler = handler
+            return "token" as NSString
+        }
+
+        func remove(_ token: Any) {
+            removeCount += 1
+        }
     }
 
     private var tempDirectory: URL!
@@ -377,12 +396,269 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertEqual(removeCount, 1, "重复 stop 不会重复移除")
     }
 
+    // MARK: - #32 / #12 返工：控制器接线层与待确认取消
+
+    func testVoiceEscapeMonitorInstalledWhenRecordingAndRemovedWhenFinished() async throws {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        _ = makeController(monitor: monitor)
+        XCTAssertFalse(monitor.isMonitoring, "语音之外不得装有全局监听")
+        XCTAssertEqual(spy.installCount, 0)
+
+        fakeVoice.scriptedTranscript = "这一句"
+        viewModel.beginVoice(captureSelection: false)
+        XCTAssertTrue(monitor.isMonitoring, "一开始录音就装上全局 Esc 监听")
+        XCTAssertEqual(spy.installCount, 1)
+
+        viewModel.endVoiceAndSend()
+        XCTAssertTrue(viewModel.isTranscribing)
+        XCTAssertTrue(monitor.isMonitoring, "收尾阶段监听保持")
+        XCTAssertEqual(spy.installCount, 1, "录音 → 收尾不重复安装")
+        XCTAssertEqual(spy.removeCount, 0)
+
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertFalse(monitor.isMonitoring, "正常结束后监听必须卸掉")
+        XCTAssertEqual(spy.removeCount, 1)
+        XCTAssertEqual(spy.installCount, 1)
+    }
+
+    func testVoiceEscapeMonitorRemovedWhenVoiceStartThrows() async throws {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        _ = makeController(monitor: monitor)
+        fakeVoice.startError = NSError(domain: "KoKTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "没有可用的麦克风"])
+
+        viewModel.beginVoice(captureSelection: false)
+        XCTAssertTrue(monitor.isMonitoring)
+
+        try await waitUntil { !self.viewModel.isListening && self.viewModel.voiceError != nil }
+        XCTAssertFalse(monitor.isMonitoring, "启动报错后监听必须卸掉")
+        XCTAssertEqual(spy.removeCount, 1)
+        XCTAssertEqual(spy.installCount, 1)
+    }
+
+    func testVoiceEscapeMonitorRemovedWhenPermissionDenied() async throws {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        _ = makeController(monitor: monitor)
+        viewModel.voicePermissionCheck = { true }
+        viewModel.voicePermissionRequest = { (microphone: false, speech: true) }
+
+        viewModel.beginVoice(captureSelection: false)
+        XCTAssertTrue(monitor.isMonitoring)
+
+        try await waitUntil { !self.viewModel.isListening && self.viewModel.voiceError != nil }
+        XCTAssertFalse(monitor.isMonitoring, "权限被拒后监听必须卸掉")
+        XCTAssertEqual(spy.removeCount, 1)
+        XCTAssertEqual(spy.installCount, 1)
+    }
+
+    func testGlobalEscapeCancelsVoiceAndDoesNotLeakMonitor() {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        _ = makeController(monitor: monitor)
+
+        viewModel.beginVoice(captureSelection: false)
+        XCTAssertTrue(monitor.isMonitoring)
+        let handler = spy.installedHandler
+
+        // 不是 Esc：不取消，监听还在
+        handler?(keyEvent(keyCode: 0))
+        XCTAssertTrue(viewModel.isListening)
+        XCTAssertTrue(monitor.isMonitoring)
+
+        // Esc：取消这一次语音，并自动卸掉监听
+        handler?(keyEvent(keyCode: 53))
+        XCTAssertFalse(viewModel.isListening)
+        XCTAssertFalse(viewModel.isTranscribing)
+        XCTAssertFalse(monitor.isMonitoring)
+        XCTAssertEqual(spy.removeCount, 1)
+        XCTAssertEqual(spy.installCount, 1)
+
+        // 卸掉之后再按 Esc（相当于别的 App 里按）：不会再触发任何取消
+        let cancelsAfterStop = fakeVoice.cancelCount
+        handler?(keyEvent(keyCode: 53))
+        XCTAssertEqual(fakeVoice.cancelCount, cancelsAfterStop, "语音结束后不影响别的 App 的 Esc")
+    }
+
+    func testClosingPanelDuringRecordingCancelsVoiceAndRemovesMonitor() {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+
+        viewModel.beginVoice(captureSelection: false)
+        XCTAssertTrue(monitor.isMonitoring)
+
+        controller.hideWindow() // 点击外部 / ✕ / 新快捷键都走这里
+        XCTAssertFalse(viewModel.isListening)
+        XCTAssertFalse(viewModel.isTranscribing)
+        XCTAssertFalse(monitor.isMonitoring, "面板关闭后监听必须卸掉")
+        XCTAssertEqual(fakeVoice.cancelCount, 1, "语音进行中关闭面板要取消这次语音")
+        XCTAssertEqual(spy.removeCount, 1)
+    }
+
+    func testClosingPanelWhileTranscribingCancelsAndLeavesNoResidue() async throws {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+        fakeVoice.scriptedTranscript = "不该落进输入框"
+
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.startCount == 1 }
+        XCTAssertTrue(monitor.isMonitoring)
+
+        viewModel.endVoiceAndSend()
+        XCTAssertTrue(viewModel.isTranscribing)
+        controller.hideWindow()
+        XCTAssertFalse(viewModel.isTranscribing)
+        XCTAssertFalse(viewModel.isListening)
+        XCTAssertFalse(monitor.isMonitoring)
+
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertTrue(viewModel.input.isEmpty, "取消后的旧收尾不会再写回输入框")
+        XCTAssertNil(viewModel.notice)
+        XCTAssertNil(viewModel.context)
+        XCTAssertEqual(spy.removeCount, 1)
+    }
+
+    func testEscapeCancelsPendingVoiceRoundAndRestoresUserState() {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+
+        viewModel.followUp(source: "原文内容", translated: "译文内容")
+        let followUp = viewModel.context
+        viewModel.input = "我自己打的字"
+
+        viewModel.stageVoiceResult(
+            spoken: "语音转写一句",
+            captured: SelectionProvider.Capture(text: "选中的原文"),
+            reachedLimit: false
+        )
+        XCTAssertEqual(viewModel.input, "语音转写一句")
+        XCTAssertEqual(viewModel.context?.text, "选中的原文")
+        XCTAssertEqual(viewModel.notice, "已识别，可修改后按 ↩ 发送")
+        XCTAssertEqual(spy.installCount, 0, "待确认状态没有语音进行中，不装全局监听")
+
+        controller.onEscape?()
+        XCTAssertEqual(viewModel.input, "我自己打的字", "用户自己打的字不能被误清")
+        XCTAssertEqual(viewModel.context?.text, followUp?.text, "从翻译卡片「追问」带进来的上下文不能被误清")
+        XCTAssertEqual(viewModel.context?.label, "原文 + 译文")
+        XCTAssertNil(viewModel.notice)
+        XCTAssertNil(viewModel.voiceError)
+        XCTAssertFalse(monitor.isMonitoring)
+    }
+
+    func testEscapeClearsPendingTranscriptContextAndNotice() {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+
+        viewModel.stageVoiceResult(
+            spoken: "上一句",
+            captured: SelectionProvider.Capture(text: "上一轮的选区"),
+            reachedLimit: false
+        )
+        XCTAssertEqual(viewModel.input, "上一句")
+        XCTAssertEqual(viewModel.context?.text, "上一轮的选区")
+        XCTAssertNotNil(viewModel.notice)
+
+        controller.onEscape?()
+        XCTAssertTrue(viewModel.input.isEmpty, "这一轮转写清掉")
+        XCTAssertNil(viewModel.context, "这一轮上下文 chip 清掉")
+        XCTAssertNil(viewModel.notice, "顶部提示清掉")
+        XCTAssertNil(viewModel.voiceError)
+
+        controller.openChat()
+        XCTAssertTrue(viewModel.input.isEmpty, "下次打开面板不会看到上一句")
+        XCTAssertNil(viewModel.context)
+    }
+
+    func testDismissingEmptyVoiceErrorAlsoClearsCapturedContext() {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+
+        viewModel.stageVoiceResult(
+            spoken: "   ",
+            captured: SelectionProvider.Capture(text: "上一轮的选区"),
+            reachedLimit: false
+        )
+        XCTAssertEqual(viewModel.voiceError, "没听清，再按住说一次")
+        XCTAssertEqual(viewModel.context?.text, "上一轮的选区")
+
+        controller.hideWindow()
+        XCTAssertNil(viewModel.voiceError)
+        XCTAssertNil(viewModel.context)
+    }
+
+    func testSecondHoldToTalkDoesNotCarryPreviousRoundContextOrTranscript() async throws {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        _ = makeController(monitor: monitor)
+
+        viewModel.stageVoiceResult(
+            spoken: "第一轮的话",
+            captured: SelectionProvider.Capture(text: "第一轮的选区"),
+            reachedLimit: false
+        )
+        XCTAssertEqual(viewModel.input, "第一轮的话")
+        XCTAssertEqual(viewModel.context?.text, "第一轮的选区")
+
+        fakeVoice.scriptedTranscript = "第二轮的话"
+        viewModel.beginVoice(captureSelection: false)
+        XCTAssertTrue(viewModel.input.isEmpty, "第二轮开始不带上一轮转写")
+        XCTAssertNil(viewModel.context, "第二轮开始不带上一轮 chip")
+        XCTAssertNil(viewModel.notice)
+        XCTAssertTrue(monitor.isMonitoring)
+
+        try await waitUntil { self.fakeVoice.startCount == 1 }
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing && self.viewModel.input == "第二轮的话" }
+        XCTAssertEqual(viewModel.input, "第二轮的话")
+        XCTAssertNil(viewModel.context)
+        XCTAssertEqual(viewModel.notice, "已识别，可修改后按 ↩ 发送")
+        XCTAssertFalse(monitor.isMonitoring)
+    }
+
+    // MARK: - 返工补充：上限空转写提示统一 & 未授权辅助功能时的 HUD 提示
+
+    func testEmptyTranscriptAtLimitUsesSameHint() {
+        viewModel.stageVoiceResult(spoken: "   ", captured: nil, reachedLimit: true)
+        XCTAssertEqual(viewModel.voiceError, "没听清，再按住说一次")
+        XCTAssertTrue(viewModel.input.isEmpty)
+        XCTAssertNil(viewModel.notice)
+    }
+
+    func testVoiceHUDCopyIsHonestWhenAccessibilityIsMissing() {
+        let trusted = VoiceHUDCopy.hint(accessibilityTrusted: true, listening: true)
+        XCTAssertTrue(trusted.contains("Esc 取消"))
+        XCTAssertFalse(trusted.contains("未授权"))
+
+        let untrusted = VoiceHUDCopy.hint(accessibilityTrusted: false, listening: true)
+        XCTAssertTrue(untrusted.contains("未授权辅助功能"))
+        XCTAssertTrue(untrusted.contains("Esc 取消不可用"))
+        XCTAssertTrue(untrusted.contains("✕"))
+        XCTAssertNotEqual(trusted, untrusted)
+
+        let untrustedTranscribing = VoiceHUDCopy.hint(accessibilityTrusted: false, listening: false)
+        XCTAssertTrue(untrustedTranscribing.contains("Esc 取消不可用"))
+
+        viewModel.accessibilityTrustCheck = { false }
+        viewModel.isListening = true
+        XCTAssertTrue(viewModel.voiceHint.contains("未授权辅助功能"))
+        viewModel.accessibilityTrustCheck = { true }
+        XCTAssertEqual(viewModel.voiceHint, VoiceHUDCopy.hint(accessibilityTrusted: true, listening: true))
+        viewModel.isListening = false
+    }
+
     // MARK: - 辅助
 
-    /// VoiceEscapeMonitor 是默认 MainActor 隔离的类。同步测试方法里没有 task 上下文，
-    /// 方法结束时释放它会撞上隔离析构的运行时问题（同 HotKeyManager）。
-    /// 这些用例只需要活着的实例，所以让它们活到进程结束。
+    /// VoiceEscapeMonitor / ChatPanelController 都是默认 MainActor 隔离的类。
+    /// 同步测试方法里没有 task 上下文，方法结束时释放它们会撞上隔离析构的运行时问题
+    /// （同 HotKeyManager）。这些用例只需要活着的实例，所以让它们活到进程结束。
     private static var retainedMonitors: [VoiceEscapeMonitor] = []
+    private static var retainedControllers: [ChatPanelController] = []
 
     private func makeRetainedMonitor(
         install: @escaping (@escaping (NSEvent) -> Void) -> Any?,
@@ -391,6 +667,13 @@ final class VoiceFlowTests: XCTestCase {
         let monitor = VoiceEscapeMonitor(install: install, remove: remove)
         Self.retainedMonitors.append(monitor)
         return monitor
+    }
+
+    /// 控制器接线层：只装对 viewModel 的订阅与回调，不创建真实面板、不装系统监听
+    private func makeController(monitor: VoiceEscapeMonitor) -> ChatPanelController {
+        let controller = ChatPanelController(viewModel: viewModel, voiceEscapeMonitor: monitor)
+        Self.retainedControllers.append(controller)
+        return controller
     }
 
     private func makeTiff() -> Data {

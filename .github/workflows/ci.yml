@@ -1,0 +1,35 @@
+name: CI
+
+# 最小 CI：只跑构建和测试，不发布、不使用任何 secrets。
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # 工程使用 Xcode 26 的工程格式（objectVersion 77），需要带 Xcode 26 的 macOS runner。
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using $newest"
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+
+      - name: Build (Debug, unsigned)
+        run: >
+          xcodebuild -project KoK.xcodeproj -scheme KoK -configuration Debug
+          -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO build
+
+      - name: Test (KoKTests)
+        run: >
+          xcodebuild -project KoK.xcodeproj -scheme KoK -configuration Debug
+          -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO test

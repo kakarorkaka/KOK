@@ -125,10 +125,12 @@ final class SpeechAnalyzerLiveSession: SpeechAnalyzerSessionProtocol {
         currentLevel = 0
         lastLevelPublish = .distantPast
 
+        // fastResults 是实时文字能及时显示的关键：只用 volatileResults 时，
+        // 本机实测会在整段话快说完时才成批吐出结果。
         let transcriber = SpeechTranscriber(
             locale: locale,
             transcriptionOptions: [],
-            reportingOptions: [.volatileResults],
+            reportingOptions: [.volatileResults, .fastResults],
             attributeOptions: [.audioTimeRange]
         )
         self.transcriber = transcriber
@@ -147,8 +149,17 @@ final class SpeechAnalyzerLiveSession: SpeechAnalyzerSessionProtocol {
         let (inputSequence, builder) = AsyncStream<AnalyzerInput>.makeStream()
         inputBuilder = builder
 
-        resultTask = Task { @MainActor [weak self, transcriber] in
-            await self?.consumeResults(from: transcriber)
+        resultTask = Task.detached(priority: .high) { [weak self, transcriber] in
+            do {
+                for try await result in transcriber.results {
+                    let chunk = String(result.text.characters)
+                    let isFinal = result.isFinal
+                    await self?.acceptResult(chunk: chunk, isFinal: isFinal)
+                }
+                await self?.markResultsFinished()
+            } catch {
+                await self?.markResultsFailed(error.localizedDescription)
+            }
         }
 
         try await analyzer.start(inputSequence: inputSequence)
@@ -190,23 +201,23 @@ final class SpeechAnalyzerLiveSession: SpeechAnalyzerSessionProtocol {
         isActive = true
     }
 
-    private func consumeResults(from transcriber: SpeechTranscriber) async {
-        do {
-            for try await result in transcriber.results {
-                let chunk = String(result.text.characters)
-                if result.isFinal {
-                    finalizedText += chunk
-                    volatileText = ""
-                } else {
-                    volatileText = chunk
-                }
-                onTranscript?(finalizedText + volatileText)
-            }
-            resultsFinished = true
-        } catch {
-            resultsFinished = true
-            onError?(error.localizedDescription)
+    private func acceptResult(chunk: String, isFinal: Bool) {
+        if isFinal {
+            finalizedText += chunk
+            volatileText = ""
+        } else {
+            volatileText = chunk
         }
+        onTranscript?(finalizedText + volatileText)
+    }
+
+    private func markResultsFinished() {
+        resultsFinished = true
+    }
+
+    private func markResultsFailed(_ message: String) {
+        resultsFinished = true
+        onError?(message)
     }
 
     func finish() async -> String {

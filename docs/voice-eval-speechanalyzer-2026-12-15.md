@@ -1,6 +1,6 @@
 # SpeechAnalyzer 对照评测
 
-> **后续**：KoK 5.10 已把 SpeechAnalyzer 接入实时听写（macOS 26+，旧系统回落 SFSpeechRecognizer）；本报告指标来自同一批音频的离线文件识别，实时路径还需要听写实测。
+> **后续**：KoK 5.10 已把 SpeechAnalyzer 接入实时听写（macOS 26+，旧系统回落 SFSpeechRecognizer）；本报告主体指标来自同一批音频的离线文件识别；实时路径中间结果另用 TTS 验证，最终质量仍待人工听写测试。
 
 - 日期：2026-12-15
 - 对比对象：当前 `SFSpeechRecognizer`（本地 / 服务端）与 macOS 26 的 [`SpeechAnalyzer`](https://developer.apple.com/documentation/speech/speechanalyzer) + [`SpeechTranscriber`](https://developer.apple.com/documentation/speech/speechtranscriber)
@@ -101,9 +101,27 @@
 
 保守提示的取舍：F01 保留了“我想说的是”“然后”等少量口头语；N02 的“验收”仍被听成“延收”。这是“不猜、不删”的代价，需要继续靠词典和更好的识别解决，而不是让整理模型自由改写。
 
+### 实时 HUD 与 fastResults
+
+实时 HUD 需要说话过程中就出现文字。本机用同一段 12.6 秒 TTS 验证：
+
+- 只用 `.volatileResults`：中间结果在约 12 秒后才成批出现，说话过程中看不到实时文字。
+- 同时启用 `.volatileResults` + `.fastResults` 后：中间结果约 1 秒开始、约每秒更新，HUD 能实时显示。
+
+同一批 20 条文件模式只切 fastResults 的对照：
+
+| 模式 | raw CER | 整理后 CER | 术语命中 |
+|---|---:|---:|---:|
+| 精度模式（无 fastResults） | 11.6% | 8.8% | 41/44 |
+| fastResults | 11.8% | 9.0% | 40/44 |
+
+实时路径默认启用 fastResults（Apple 的 `progressiveTranscription` preset 也是 volatile+fast），接受很小的精度取舍换取实时反馈。
+
 ## 产物
 
 - 本次 20 条 SpeechAnalyzer JSONL：`/Users/kakar/Documents/kok-eval/results/speechanalyzer-thinking-off.jsonl`
+- 5.10 默认（精度模式 + 新提示 + 词典）：`/Users/kakar/Documents/kok-eval/results/speechanalyzer-5.10-default.jsonl`
+- 5.10 fastResults 对照：`/Users/kakar/Documents/kok-eval/results/speechanalyzer-5.10-fast.jsonl`
 - N05 en-US：`/Users/kakar/Documents/kok-eval/results/speechanalyzer-n05-en-US.jsonl`
 - 三条路线逐条对照 CSV：`/Users/kakar/Documents/kok-eval/results/speechanalyzer-summary.csv`
 - 旧报告：[voice-eval-report-2026-12-15.md](voice-eval-report-2026-12-15.md)

@@ -101,10 +101,12 @@ enum VoiceFileRecognizer {
             throw VoiceFileRecognitionError.recognizerUnavailable(localeIdentifier)
         }
 
+        // 开发用：KOK_EVAL_FAST=1 时和实时 progressive 模式一样启用 fastResults，便于比较最终准确率。
+        let fastResults = ProcessInfo.processInfo.environment["KOK_EVAL_FAST"] == "1"
         let transcriber = SpeechTranscriber(
             locale: locale,
             transcriptionOptions: [],
-            reportingOptions: [],
+            reportingOptions: fastResults ? [.fastResults] : [],
             attributeOptions: [.audioTimeRange]
         )
 

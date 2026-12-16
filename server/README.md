@@ -1,0 +1,125 @@
+# KoK Relay
+
+KoK 内置服务的服务端中转：客户端不保存任何上游 API Key，统一通过
+`api.openvoice.top` 请求；服务端持有上游 Key，并把请求转发到 DeepSeek 的
+OpenAI 兼容接口。
+
+## 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/v1/chat/completions` | OpenAI 兼容对话/翻译，支持 SSE 流式 |
+| `GET` | `/v1/usage` | 当前设备今日剩余额度（需 `Authorization: Bearer <安装 UUID>`） |
+| `GET` | `/v1/models` | 公开模型 id |
+| `GET` | `/healthz` | 健康检查 |
+
+`/kok/v1/...` 也接受，方便挂在已有域名下的 `/kok/` 前缀后面。
+
+客户端用随机安装 UUID 作为 `Authorization: Bearer`。这个 UUID 不是密钥，
+只用于按设备限流；真正的限流兜底是按 IP 和全局每日上限。
+
+## 本地运行
+
+```bash
+cd server
+cp .env.example .env
+# 编辑 .env：填入 UPSTREAM_API_KEY，必要时改 UPSTREAM_URL / UPSTREAM_MODEL
+node --env-file=.env server.mjs
+```
+
+需要 Node 18+（推荐 20）。测试流式请求：
+
+```bash
+curl -N http://127.0.0.1:8787/v1/chat/completions \
+  -H 'Authorization: Bearer 00000000-0000-4000-8000-000000000001' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"kok-flash","messages":[{"role":"user","content":"Reply with pong"}],"stream":true}'
+```
+
+## 部署到 Ubuntu
+
+服务器已有 Nginx 时，用 systemd 跑 relay、Nginx 反代最省资源：
+
+```bash
+sudo useradd --system --home /opt/kok-relay --shell /usr/sbin/nologin kokrelay
+sudo mkdir -p /opt/kok-relay
+sudo cp server.mjs package.json /opt/kok-relay/
+sudo cp kok-relay.service /etc/systemd/system/kok-relay.service
+sudo cp .env.example /etc/kok-relay.env
+sudo chmod 600 /etc/kok-relay.env
+sudo editor /etc/kok-relay.env
+sudo systemctl daemon-reload
+sudo systemctl enable --now kok-relay
+```
+
+确认 `node` 路径是 `/usr/bin/node`（若不是，改 `kok-relay.service` 的
+`ExecStart`）。给 `api.openvoice.top` 配置证书和反代，可参考
+`nginx.api.openvoice.top.conf`；先用 `nginx -t` 验证，再 `systemctl reload nginx`。
+
+如果使用 Docker：
+
+```bash
+docker compose up -d --build
+```
+
+Compose 只把 relay 绑定到 `127.0.0.1:8787`，公网入口仍由 Nginx 终止 TLS。
+
+## HTTPS 证书（DNS-01 / DNSPod）
+
+如果 `api.openvoice.top` 的 HTTP-01 验证被 DNS 解析阻断（例如 DNSPod 在境外返回
+webblock 页面），可以用 DNSPod 的 DNS API 做 DNS-01 验证，证书和后续续期都不再
+依赖 port 80 的验证请求。
+
+在 DNSPod 控制台创建一个 DNSPod Token（ID + Token），写到服务端仅 root 可读的
+`/etc/kok-dnspod.env`：
+
+```dotenv
+DNSPOD_TOKEN_ID=...
+DNSPOD_TOKEN=...
+KOK_DNS_ZONE=openvoice.top
+```
+
+安装 `acme-dnspod.py` 和两个 hook 名称：
+
+```bash
+sudo install -o root -g root -m 755 acme-dnspod.py /usr/local/sbin/kok-acme-dnspod
+sudo ln -sfn /usr/local/sbin/kok-acme-dnspod /usr/local/sbin/kok-acme-auth
+sudo ln -sfn /usr/local/sbin/kok-acme-dnspod /usr/local/sbin/kok-acme-cleanup
+```
+
+签发（首次）：
+
+```bash
+sudo certbot certonly --manual --preferred-challenges dns \
+  --manual-auth-hook /usr/local/sbin/kok-acme-auth \
+  --manual-cleanup-hook /usr/local/sbin/kok-acme-cleanup \
+  -d api.openvoice.top --cert-name api.openvoice.top \
+  --agree-tos --register-unsafely-without-email --non-interactive
+```
+
+certbot 会把两个 hook 写进续期配置；再安装一个 Nginx 重载 hook：
+
+```bash
+sudo install -d /etc/letsencrypt/renewal-hooks/deploy
+printf '#!/bin/sh\nsystemctl reload nginx\n' | \
+  sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-nginx >/dev/null
+sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
+```
+
+最后按 `nginx.api.openvoice.top.conf` 里的 `ssl_certificate` / `ssl_certificate_key`
+路径配置 Nginx。`nginx -t` 通过后再重载。
+
+> DNSPod 的 TXT 变更通常几秒钟生效。不要在短时间内反复失败重试：ACME 验证器的
+> 递归解析器可能缓存 NXDOMAIN（由 zone SOA 的 minimum TTL 决定），等缓存过期后
+> 再试成功率更高。hook 会在创建 TXT 后等待它出现在权威 DNS 上。
+
+## 限额、日志与隐私
+
+- 默认每个安装 UUID 每天 50 次、每个 IP 每天 150 次、全局每天 2000 次；
+  用 `.env` 调整，`0` 表示不限。
+- 单次请求正文上限 2 MB，单次输出上限 2048 tokens（服务端强制）。
+- 请求正文不落盘、不写日志；用量文件只保存哈希后的安装 ID / IP 和当日计数。
+- 服务端只把 `messages`、`stream`、`thinking`、`temperature`、`top_p` 和限制后的
+  `max_tokens` 转给上游。
+- 上游错误只返回通用提示，不泄露上游账号/余额信息。
+- 这是公共端点，限流不是身份认证；不要把它当私有 API 使用。

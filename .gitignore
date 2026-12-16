@@ -25,3 +25,9 @@ build/
 
 # Old snapshots
 KoK/KoK 2025-*/
+
+# Built-in relay local state
+server/.env
+server/data/
+server/node_modules/
+__pycache__/

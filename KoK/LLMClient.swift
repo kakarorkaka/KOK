@@ -330,7 +330,9 @@ class LLMClient {
 
     private static func isDeepSeekAPI(_ config: EngineConfig) -> Bool {
         guard config.type == .openAICompatible else { return false }
-        return config.apiURL.lowercased().contains("api.deepseek.com")
+        // 内置服务本身也是转给 DeepSeek；「关闭思考」对语音整理同样生效。
+        return config.id == KOKBuiltinService.modelID
+            || config.apiURL.lowercased().contains("api.deepseek.com")
     }
     
     // MARK: - 流式实现

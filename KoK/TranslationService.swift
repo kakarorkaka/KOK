@@ -191,6 +191,7 @@ enum ServiceError: LocalizedError {
 /// 服务商返回的原始错误属于哪一类：既决定给用户看什么话，也决定错误条上给什么动作。
 enum APIProblem {
     case insufficientBalance
+    case builtinQuotaExceeded
     case invalidKey
     case modelNotFound
     case badRequest
@@ -202,7 +203,13 @@ enum APIProblem {
     init(detail: String) {
         let lower = detail.lowercased()
         
-        if lower.contains("insufficient balance") || lower.contains("insufficient_quota")
+        if lower.contains("kok_quota_exceeded") || detail.contains("今日内置额度") {
+            self = .builtinQuotaExceeded
+        } else if lower.contains("context_length_exceeded")
+                    || lower.contains("kok_context_too_long")
+                    || lower.contains("maximum context") {
+            self = .contextTooLong
+        } else if lower.contains("insufficient balance") || lower.contains("insufficient_quota")
             || lower.contains("quota exceeded") || detail.contains("余额不足") {
             self = .insufficientBalance
         } else if lower.contains("invalid_api_key") || lower.contains("invalid api key")
@@ -218,8 +225,6 @@ enum APIProblem {
         } else if lower.contains("rate limit") || lower.contains("too many requests")
                     || lower.contains("429") {
             self = .rateLimited
-        } else if lower.contains("context_length_exceeded") || lower.contains("maximum context") {
-            self = .contextTooLong
         } else if lower.contains("service unavailable") || lower.contains("overloaded")
                     || lower.contains("502") || lower.contains("503") {
             self = .serviceUnavailable
@@ -232,6 +237,8 @@ enum APIProblem {
         switch self {
         case .insufficientBalance:
             return "账户余额不足，请到服务商后台充值，或换一个引擎"
+        case .builtinQuotaExceeded:
+            return "内置服务今日额度已用完，明天会自动恢复；也可以添加自己的引擎"
         case .invalidKey:
             return "API Key 无效或已过期，请到设置里重新填写"
         case .modelNotFound:
@@ -252,7 +259,7 @@ enum APIProblem {
     /// 重试没用，得去设置里改配置
     var needsEngineSettings: Bool {
         switch self {
-        case .insufficientBalance, .invalidKey, .modelNotFound, .badRequest:
+        case .insufficientBalance, .builtinQuotaExceeded, .invalidKey, .modelNotFound, .badRequest:
             return true
         case .rateLimited, .contextTooLong, .serviceUnavailable, .unknown:
             return false

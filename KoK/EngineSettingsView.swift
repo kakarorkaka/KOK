@@ -46,8 +46,13 @@ struct EngineSettingsTab: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if let provider = selectedProvider {
-                            ProviderDetailView(provider: provider)
-                                .id(provider.id)
+                            if provider.isBuiltIn {
+                                BuiltinProviderDetailView(provider: provider)
+                                    .id(provider.id)
+                            } else {
+                                ProviderDetailView(provider: provider)
+                                    .id(provider.id)
+                            }
                         } else {
                             emptyDetail
                         }
@@ -139,8 +144,8 @@ struct EngineSettingsTab: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(IconButtonStyle())
-                .disabled(selectedProvider == nil)
-                .opacity(selectedProvider == nil ? 0.4 : 1)
+                .disabled(selectedProvider == nil || selectedProvider?.isBuiltIn == true)
+                .opacity((selectedProvider == nil || selectedProvider?.isBuiltIn == true) ? 0.4 : 1)
                 .help("删除服务商")
                 .accessibilityLabel("删除服务商")
                 

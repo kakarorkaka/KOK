@@ -408,6 +408,7 @@ class EngineManager: ObservableObject {
             ?? EngineConfig.defaultChatSystemPrompt
         
         loadProviders()
+        ensureBuiltinProvider()
         loadSelections()
         
         $globalSystemPrompt
@@ -538,6 +539,7 @@ class EngineManager: ObservableObject {
     }
     
     func updateProvider(_ provider: Provider) {
+        guard !provider.isBuiltIn else { return }
         guard let index = providers.firstIndex(where: { $0.id == provider.id }) else { return }
         providers[index] = provider
         saveProviders()
@@ -545,6 +547,7 @@ class EngineManager: ObservableObject {
     }
     
     func deleteProvider(id: UUID) {
+        guard id != KOKBuiltinService.providerID else { return }
         providers.removeAll { $0.id == id }
         saveProviders()
         ensureSelections()
@@ -553,6 +556,7 @@ class EngineManager: ObservableObject {
     // MARK: - 模型 CRUD
     
     func addModels(_ models: [ProviderModel], to providerId: UUID) {
+        guard providerId != KOKBuiltinService.providerID else { return }
         guard let index = providers.firstIndex(where: { $0.id == providerId }) else { return }
         providers[index].models.append(contentsOf: models)
         saveProviders()
@@ -560,6 +564,7 @@ class EngineManager: ObservableObject {
     }
     
     func updateModel(_ model: ProviderModel, in providerId: UUID) {
+        guard providerId != KOKBuiltinService.providerID else { return }
         guard let pIndex = providers.firstIndex(where: { $0.id == providerId }),
               let mIndex = providers[pIndex].models.firstIndex(where: { $0.id == model.id })
         else { return }
@@ -569,6 +574,7 @@ class EngineManager: ObservableObject {
     }
     
     func deleteModel(id: UUID) {
+        guard id != KOKBuiltinService.modelID else { return }
         for index in providers.indices {
             providers[index].models.removeAll { $0.id == id }
         }
@@ -624,6 +630,22 @@ class EngineManager: ObservableObject {
         providers = Self.migrateLegacyEngines()
         
         // 迁移完成后立刻落盘，避免下次启动重复迁移
+        saveProviders()
+    }
+
+    /// 内置服务始终存在、始终排在第一位；用户自己的服务商仍是可增删的。
+    /// 已保存的默认引擎如果有效就保留，新安装会自然落到这个内置模型上。
+    private func ensureBuiltinProvider() {
+        let builtin = KOKBuiltinService.makeProvider(
+            installID: KOKBuiltinService.installID()
+        )
+        if let index = providers.firstIndex(where: { $0.id == builtin.id }),
+           providers[index] == builtin,
+           index == 0 {
+            return
+        }
+        providers.removeAll { $0.id == builtin.id }
+        providers.insert(builtin, at: 0)
         saveProviders()
     }
     

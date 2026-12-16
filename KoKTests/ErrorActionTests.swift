@@ -157,11 +157,20 @@ final class ErrorActionTests: XCTestCase {
         XCTAssertEqual(APIProblem(detail: "insufficient balance"), .insufficientBalance)
         XCTAssertEqual(APIProblem(detail: "HTTP 503 service unavailable"), .serviceUnavailable)
         XCTAssertEqual(APIProblem(detail: "context_length_exceeded"), .contextTooLong)
+        XCTAssertEqual(
+            APIProblem(detail: #"HTTP 429: {"error":{"code":"kok_quota_exceeded"}}"#),
+            .builtinQuotaExceeded
+        )
+        XCTAssertEqual(
+            APIProblem(detail: #"HTTP 400: {"error":{"code":"kok_context_too_long"}}"#),
+            .contextTooLong
+        )
         XCTAssertEqual(APIProblem(detail: "something else"), .unknown)
 
         // 换模型 / 换 Key 才能解决的，不该给「重试」
         XCTAssertTrue(APIProblem(detail: "HTTP 404").needsEngineSettings)
         XCTAssertTrue(APIProblem(detail: "HTTP 401").needsEngineSettings)
+        XCTAssertTrue(APIProblem(detail: "kok_quota_exceeded").needsEngineSettings)
         XCTAssertFalse(APIProblem(detail: "HTTP 429").needsEngineSettings)
         XCTAssertFalse(APIProblem(detail: "HTTP 503").needsEngineSettings)
 

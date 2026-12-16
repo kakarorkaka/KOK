@@ -13,7 +13,7 @@
 ## 下载
 
 不想自己构建：去 [Releases](https://github.com/kakarorkaka/KOK/releases) 下载最新 DMG，
-拖进「应用程序」即可。需要 macOS 15.7+；API Key 仍由你在设置里自备。
+拖进「应用程序」即可。需要 macOS 15.7+；内置服务开箱即用，也可以自备 API Key 添加自己的引擎。
 
 > 当前 DMG 使用 Developer ID 签名，但**尚未公证**。首次打开若被 Gatekeeper 拦下：
 > 右键 `KoK.app` → 「打开」，或到「系统设置 ▸ 隐私与安全性」点「仍要打开」。
@@ -21,6 +21,9 @@
 
 ## 功能
 
+- **开箱即用**：首次启动自带「KoK 内置」服务，不用填 API Key；请求经 `api.openvoice.top`
+  转发到 DeepSeek，按设备有每日免费额度。服务端不保存请求正文，也不会把上游 Key 放进客户端。
+  用户可以随时添加、切换到自己的服务商。
 - **多引擎**：数据驱动的引擎配置，可自由添加 / 编辑 / 删除引擎
   - `DeepL` 专用协议（仅翻译）
   - `Gemini`（Google Generative Language）
@@ -141,9 +144,10 @@ open /Applications/KoK.app
 打包 DMG、Developer ID 签名 / 公证与 GitHub Releases 发布见
 [docs/release.md](docs/release.md)。
 
-## API Key 配置
+## API Key 配置（可选的自己的引擎）
 
-**源码与仓库中不包含任何真实密钥。** 每个引擎的 Key 按以下顺序解析（见
+「KoK 内置」服务不需要 API Key；只有添加自己的服务商时才需要按下面的顺序配置。
+**源码与仓库中不包含任何真实密钥。** 自定义引擎的 Key 按以下顺序解析（见
 `KoK/EngineStore.swift` 的 `EngineConfig.resolvedAPIKey`）：
 
 1. 「设置」面板中为该引擎保存的 Key（保存到用户偏好 `Translator-App.KoK.plist`）；
@@ -161,6 +165,17 @@ open /Applications/KoK.app
 > 环境变量，这种情况下请在「设置」面板里填写。
 
 若两者都没有配置，翻译时会提示「请在设置中填入 <引擎名> 的 API Key」。
+
+### 内置服务
+
+- 「KoK 内置」固定在设置 ▸ 引擎的第一位，新安装会把它设为默认翻译 / 对话引擎；它不是用户自己的
+  API Key，也不能删除，但用户可以随时切换到自己添加的服务商。
+- 客户端用随机安装 UUID 调用 `https://api.openvoice.top/v1/chat/completions`，服务端持有
+  DeepSeek 的 Key，并按安装 UUID、IP 和全局每日上限限流。上游模型默认是 `deepseek-flash`。
+- 服务端源码和部署方式见 [server/README.md](server/README.md)。请求正文不落盘、不写日志；
+  用量文件只保存哈希后的安装 ID / IP 与当日计数。
+- 内置服务需要联网，并且内容会经服务端转发给 DeepSeek。不想使用内置服务时，把自己的服务商设为
+  默认引擎即可。
 
 ### 安全须知
 
@@ -184,7 +199,7 @@ open /Applications/KoK.app
 | `MARKETING_VERSION` | 用户可见版本（`CFBundleShortVersionString`） | 功能更新 / 修复发布 `+0.1`；重大重构 / 不兼容变更 `+1.0` |
 | `CURRENT_PROJECT_VERSION` | 构建号（`CFBundleVersion`） | **每次 Archive 或分发都 `+1`**，只增不减 |
 
-当前为 `5.10 (46)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
+当前为 `5.11 (47)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
 `2.1` 为 2026-09 的快速问答面板，`2.2` 把引擎配置改成「服务商 → 模型」两层结构，
 `2.3` 补齐模型自动发现与账号备注，`2.4` 移除了从不生效的服务商级提示词，
 `2.5` 修好提示词变量替换，`2.6` 翻译改为流式输出，`2.7` 精简设置界面文案，
@@ -228,6 +243,9 @@ HUD 不抢焦点；失败退回 KoK 输入框；剪贴板恢复；AI 整理 8 �
 `5.10` macOS 26 实时听写接入 SpeechAnalyzer（旧系统回落 SFSpeechRecognizer）；语音页增加识别语言切换；
 启动/切换语言时后台预热模型；预置一批可删除的技术词；语音整理提示改为更保守的最小修改；
 HUD 在说话过程中实时显示 SpeechAnalyzer 的中间结果（约 1 秒延迟）。
+`5.11` 免配置内置服务：新安装默认选中「KoK 内置」，无需填写 API Key；请求经 `api.openvoice.top`
+转发到 DeepSeek；引擎页只读内置服务、今日额度与连接测试；服务端新增中转、按设备/IP/全局每日
+限额、流式转发与哈希用量记录；设置页新增概览，并统一卡片版式、菜单栏与状态栏交互。
 
 > 内置默认快捷键也带版本号（`shortcut_defaults_version`）：更换默认键时，只有保存值
 > 恰好等于「历史默认值」的配置才会自动升级，用户手动改过的组合不受影响。

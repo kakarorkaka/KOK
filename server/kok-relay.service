@@ -1,0 +1,26 @@
+[Unit]
+Description=KoK built-in API relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kokrelay
+Group=kokrelay
+WorkingDirectory=/opt/kok-relay
+EnvironmentFile=/etc/kok-relay.env
+Environment=USAGE_FILE=/var/lib/kok-relay/usage.json
+ExecStart=/usr/bin/node /opt/kok-relay/server.mjs
+Restart=on-failure
+RestartSec=3
+UMask=0077
+StateDirectory=kok-relay
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/kok-relay
+
+[Install]
+WantedBy=multi-user.target

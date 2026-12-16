@@ -1,0 +1,672 @@
+#!/usr/bin/env node
+//
+// KoK 内置服务中转。
+//
+// 只用 Node 自带模块，不依赖数据库或第三方包；一个进程负责：
+// - 把 OpenAI 兼容的 /v1/chat/completions 转发到上游（默认 DeepSeek）
+// - 用「安装 UUID + IP」做每日次数限额
+// - 流式响应原样转发，不缓存请求正文、不记录正文
+//
+// 部署在 Nginx 后面时，只监听 127.0.0.1；Nginx 负责 HTTPS、请求体上限和访问日志。
+//
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+
+const PORT = intEnv('PORT', 8787);
+const HOST = process.env.HOST || '127.0.0.1';
+
+const UPSTREAM_URL = process.env.UPSTREAM_URL || 'https://api.deepseek.com/v1/chat/completions';
+const UPSTREAM_API_KEY = process.env.UPSTREAM_API_KEY || '';
+const UPSTREAM_MODEL = process.env.UPSTREAM_MODEL || 'deepseek-flash';
+
+const PUBLIC_MODEL_ID = process.env.PUBLIC_MODEL_ID || 'kok-flash';
+const DAILY_LIMIT_INSTALL = intEnv('DAILY_LIMIT_INSTALL', 50);
+const DAILY_LIMIT_IP = intEnv('DAILY_LIMIT_IP', 150);
+const DAILY_LIMIT_GLOBAL = intEnv('DAILY_LIMIT_GLOBAL', 2000);
+
+const MAX_BODY_BYTES = intEnv('MAX_BODY_BYTES', 2 * 1024 * 1024);
+const MAX_OUTPUT_TOKENS = intEnv('MAX_OUTPUT_TOKENS', 2048);
+const UPSTREAM_TIMEOUT_MS = intEnv('UPSTREAM_TIMEOUT_MS', 300_000);
+
+const QUOTA_TIMEZONE = process.env.QUOTA_TIMEZONE || 'Asia/Shanghai';
+const USAGE_FILE = process.env.USAGE_FILE || path.join(process.cwd(), 'data', 'usage.json');
+const TRUST_PROXY = process.env.TRUST_PROXY !== '0';
+const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';
+
+const INSTALL_ID_PATTERN =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+if (!UPSTREAM_API_KEY) {
+  console.error('UPSTREAM_API_KEY is required');
+  process.exit(1);
+}
+
+const dayFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: QUOTA_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+// MARK: - 配置
+
+function intEnv(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : fallback;
+}
+
+// MARK: - 用量与限额
+
+function quotaDay(date = new Date()) {
+  return dayFormatter.format(date);
+}
+
+function sanitizeCount(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : 0;
+}
+
+function readCountMap(value) {
+  const map = Object.create(null);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return map;
+  for (const [key, count] of Object.entries(value)) {
+    if (typeof key === 'string' && key.length <= 128) {
+      const normalized = sanitizeCount(count);
+      if (normalized > 0) map[key] = normalized;
+    }
+  }
+  return map;
+}
+
+function emptyUsage(day = quotaDay()) {
+  return {
+    day,
+    global: 0,
+    installs: Object.create(null),
+    ips: Object.create(null),
+  };
+}
+
+function loadUsage() {
+  const day = quotaDay();
+  try {
+    const parsed = JSON.parse(fs.readFileSync(USAGE_FILE, 'utf8'));
+    if (parsed && parsed.day === day) {
+      return {
+        day,
+        global: sanitizeCount(parsed.global),
+        installs: readCountMap(parsed.installs),
+        ips: readCountMap(parsed.ips),
+      };
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.error(`[usage] 读取失败：${error.message}`);
+    }
+  }
+  return emptyUsage(day);
+}
+
+let usage = loadUsage();
+let usageSaveTimer = null;
+
+function persistUsage() {
+  try {
+    const directory = path.dirname(USAGE_FILE);
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const temporary = `${USAGE_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(usage), { mode: 0o600 });
+    fs.renameSync(temporary, USAGE_FILE);
+  } catch (error) {
+    console.error(`[usage] 写入失败：${error.message}`);
+  }
+}
+
+function scheduleUsageSave() {
+  if (usageSaveTimer) return;
+  usageSaveTimer = setTimeout(() => {
+    usageSaveTimer = null;
+    persistUsage();
+  }, 500);
+  usageSaveTimer.unref?.();
+}
+
+function currentUsage() {
+  const today = quotaDay();
+  if (usage.day !== today) {
+    usage = emptyUsage(today);
+    persistUsage();
+  }
+  return usage;
+}
+
+// 不要持久化原始 IP / 安装 UUID：用量文件里只放哈希后的键。
+const hashSalt = loadHashSalt();
+
+function loadHashSalt() {
+  if (process.env.KOK_HASH_SALT) return process.env.KOK_HASH_SALT;
+  const saltFile = path.join(path.dirname(USAGE_FILE), 'ip_hash_salt');
+  try {
+    const existing = fs.readFileSync(saltFile, 'utf8').trim();
+    if (existing) return existing;
+  } catch {
+    // 首次启动自己生成
+  }
+  const salt = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(saltFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(saltFile, salt, { mode: 0o600 });
+  } catch (error) {
+    console.error(`[usage] 无法写入 salt 文件：${error.message}`);
+  }
+  return salt;
+}
+
+function hashed(value) {
+  return crypto
+    .createHash('sha256')
+    .update(`${hashSalt}:${value}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function reserveQuota(installId, ip) {
+  const today = currentUsage();
+  const installKey = hashed(installId);
+  const ipKey = hashed(ip);
+  const installUsed = today.installs[installKey] || 0;
+  const ipUsed = today.ips[ipKey] || 0;
+
+  if (DAILY_LIMIT_INSTALL > 0 && installUsed >= DAILY_LIMIT_INSTALL) {
+    return {
+      ok: false,
+      reason: 'install',
+      message: '今日内置额度已用完，明天会自动恢复；也可以添加自己的服务商继续使用。',
+    };
+  }
+  if (DAILY_LIMIT_IP > 0 && ipUsed >= DAILY_LIMIT_IP) {
+    return {
+      ok: false,
+      reason: 'ip',
+      message: '当前网络的今日内置额度已用完，请明天再试或添加自己的服务商。',
+    };
+  }
+  if (DAILY_LIMIT_GLOBAL > 0 && today.global >= DAILY_LIMIT_GLOBAL) {
+    return {
+      ok: false,
+      reason: 'global',
+      message: '内置服务今日总用量已用完，明天会自动恢复。',
+    };
+  }
+
+  today.installs[installKey] = installUsed + 1;
+  today.ips[ipKey] = ipUsed + 1;
+  today.global += 1;
+  scheduleUsageSave();
+
+  return {
+    ok: true,
+    installRemaining: DAILY_LIMIT_INSTALL > 0
+      ? Math.max(0, DAILY_LIMIT_INSTALL - today.installs[installKey])
+      : null,
+    installLimit: DAILY_LIMIT_INSTALL,
+    ipRemaining: DAILY_LIMIT_IP > 0
+      ? Math.max(0, DAILY_LIMIT_IP - today.ips[ipKey])
+      : null,
+  };
+}
+
+function usageForRequest(installId, ip) {
+  const today = currentUsage();
+  const installUsed = today.installs[hashed(installId)] || 0;
+  const ipUsed = today.ips[hashed(ip)] || 0;
+  return {
+    day: today.day,
+    model: PUBLIC_MODEL_ID,
+    install: {
+      limit: DAILY_LIMIT_INSTALL,
+      used: installUsed,
+      remaining: DAILY_LIMIT_INSTALL > 0
+        ? Math.max(0, DAILY_LIMIT_INSTALL - installUsed)
+        : null,
+    },
+    ip: {
+      limit: DAILY_LIMIT_IP,
+      used: ipUsed,
+      remaining: DAILY_LIMIT_IP > 0 ? Math.max(0, DAILY_LIMIT_IP - ipUsed) : null,
+    },
+    global: {
+      limit: DAILY_LIMIT_GLOBAL,
+      used: today.global,
+      remaining: DAILY_LIMIT_GLOBAL > 0
+        ? Math.max(0, DAILY_LIMIT_GLOBAL - today.global)
+        : null,
+    },
+  };
+}
+
+// MARK: - HTTP 小工具
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return;
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+function sendError(res, status, code, message) {
+  sendJson(res, status, {
+    error: {
+      message,
+      type: code,
+      code,
+    },
+  });
+}
+
+function clientIP(req) {
+  if (TRUST_PROXY) {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      const first = forwarded.split(',')[0]?.trim();
+      if (first) return first;
+    }
+    const realIP = req.headers['x-real-ip'];
+    if (typeof realIP === 'string' && realIP.trim()) return realIP.trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function installId(req) {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+  const id = match[1].trim();
+  return INSTALL_ID_PATTERN.test(id) ? id : null;
+}
+
+async function readJsonBody(req) {
+  const declaredLength = Number(req.headers['content-length'] || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    const error = new Error('request body too large');
+    error.code = 'too_large';
+    throw error;
+  }
+
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!tooLarge) chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (tooLarge) {
+        const error = new Error('request body too large');
+        error.code = 'too_large';
+        reject(error);
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        const error = new Error('invalid json');
+        error.code = 'invalid_json';
+        reject(error);
+      }
+    });
+
+    req.on('error', reject);
+  });
+}
+
+// MARK: - 请求转换
+
+const ALLOWED_ROLES = new Set(['system', 'user', 'assistant']);
+
+function normalizeMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return null;
+  const normalized = [];
+
+  for (const message of messages) {
+    if (!message || typeof message !== 'object' || !ALLOWED_ROLES.has(message.role)) {
+      return null;
+    }
+
+    const content = message.content;
+    if (typeof content === 'string') {
+      normalized.push({ role: message.role, content });
+      continue;
+    }
+
+    if (!Array.isArray(content)) return null;
+    const parts = [];
+    for (const part of content) {
+      if (!part || typeof part !== 'object') return null;
+      if (part.type === 'text' && typeof part.text === 'string') {
+        parts.push({ type: 'text', text: part.text });
+      } else if (part.type === 'image_url') {
+        const url = part.image_url?.url;
+        if (typeof url !== 'string') return null;
+        parts.push({ type: 'image_url', image_url: { url } });
+      } else {
+        return null;
+      }
+    }
+    if (parts.length === 0) return null;
+    normalized.push({ role: message.role, content: parts });
+  }
+
+  return normalized;
+}
+
+function clampMaxTokens(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return MAX_OUTPUT_TOKENS;
+  }
+  return Math.max(1, Math.min(MAX_OUTPUT_TOKENS, Math.trunc(value)));
+}
+
+function buildUpstreamBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  if (body.model !== undefined && body.model !== PUBLIC_MODEL_ID) return null;
+
+  const messages = normalizeMessages(body.messages);
+  if (!messages) return null;
+
+  const upstream = {
+    model: UPSTREAM_MODEL,
+    messages,
+    max_tokens: clampMaxTokens(body.max_tokens),
+  };
+
+  if (body.stream === true) upstream.stream = true;
+
+  if (typeof body.temperature === 'number' && Number.isFinite(body.temperature)) {
+    upstream.temperature = Math.min(2, Math.max(0, body.temperature));
+  }
+  if (typeof body.top_p === 'number' && Number.isFinite(body.top_p)) {
+    upstream.top_p = Math.min(1, Math.max(0, body.top_p));
+  }
+  if (
+    body.thinking &&
+    typeof body.thinking === 'object' &&
+    !Array.isArray(body.thinking) &&
+    typeof body.thinking.type === 'string'
+  ) {
+    upstream.thinking = { type: body.thinking.type };
+  }
+
+  return upstream;
+}
+
+function upstreamError(status, detail) {
+  const lower = detail.toLowerCase();
+
+  if (status === 400 || status === 413) {
+    if (
+      lower.includes('context') &&
+      (lower.includes('length') || lower.includes('maximum') || lower.includes('exceed'))
+    ) {
+      return {
+        status: 400,
+        code: 'kok_context_too_long',
+        message: '内容太长超出了模型上下文，试试选中更少的内容。',
+      };
+    }
+    return {
+      status: 400,
+      code: 'kok_bad_request',
+      message: '内置服务拒绝了这次请求，可能是内容格式或模型不支持这种输入。',
+    };
+  }
+
+  if (status === 429) {
+    return {
+      status: 503,
+      code: 'kok_upstream_busy',
+      message: '内置服务繁忙，请稍后再试。',
+    };
+  }
+
+  return {
+    status: 503,
+    code: 'kok_upstream_unavailable',
+    message: '内置服务暂时不可用，请稍后再试或添加自己的引擎。',
+  };
+}
+
+// MARK: - 路由
+
+async function handleChat(req, res) {
+  if (req.method !== 'POST') {
+    return sendError(res, 405, 'kok_method_not_allowed', '只支持 POST 请求。');
+  }
+
+  const id = installId(req);
+  if (!id) {
+    return sendError(res, 401, 'kok_install_required', '缺少设备标识，请更新 KoK 后重试。');
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (error) {
+    if (error.code === 'too_large') {
+      return sendError(res, 413, 'kok_request_too_large', '请求内容太大。');
+    }
+    return sendError(res, 400, 'kok_invalid_request', '请求格式不正确。');
+  }
+
+  const upstreamBody = buildUpstreamBody(body);
+  if (!upstreamBody) {
+    return sendError(res, 400, 'kok_invalid_request', '请求格式不正确或模型不受支持。');
+  }
+
+  const ip = clientIP(req);
+  const quota = reserveQuota(id, ip);
+  if (!quota.ok) {
+    return sendError(res, 429, 'kok_quota_exceeded', quota.message);
+  }
+
+  const isStream = upstreamBody.stream === true;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, UPSTREAM_TIMEOUT_MS);
+  timeout.unref?.();
+
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  let upstreamResponse;
+  try {
+    upstreamResponse = await fetch(UPSTREAM_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: isStream ? 'text/event-stream' : 'application/json',
+        Authorization: `Bearer ${UPSTREAM_API_KEY}`,
+      },
+      body: JSON.stringify(upstreamBody),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    clearTimeout(timeout);
+    if (timedOut) {
+      return sendError(res, 504, 'kok_upstream_timeout', '内置服务响应超时，请稍后重试。');
+    }
+    if (res.writableEnded || res.destroyed) return;
+    console.error(`[upstream] 请求失败：${error.message}`);
+    return sendError(res, 503, 'kok_upstream_unavailable', '内置服务暂时不可用，请稍后重试。');
+  }
+
+  if (!upstreamResponse.ok) {
+    const detail = await upstreamResponse.text().catch(() => '');
+    clearTimeout(timeout);
+    console.error(`[upstream] HTTP ${upstreamResponse.status}`);
+    const mapped = upstreamError(upstreamResponse.status, detail);
+    return sendError(res, mapped.status, mapped.code, mapped.message);
+  }
+
+  const headers = {
+    'Cache-Control': 'no-cache',
+    'X-Accel-Buffering': 'no',
+  };
+  if (quota.installLimit > 0) {
+    headers['X-KoK-Quota-Limit'] = String(quota.installLimit);
+    headers['X-KoK-Quota-Remaining'] = String(quota.installRemaining);
+  }
+
+  if (!isStream) {
+    const text = await upstreamResponse.text();
+    clearTimeout(timeout);
+    if (res.writableEnded || res.destroyed) return;
+    res.writeHead(200, {
+      ...headers,
+      'Content-Type': 'application/json; charset=utf-8',
+    });
+    res.end(text);
+    return;
+  }
+
+  if (!upstreamResponse.body) {
+    clearTimeout(timeout);
+    return sendError(res, 503, 'kok_upstream_unavailable', '内置服务没有返回内容。');
+  }
+
+  res.writeHead(200, {
+    ...headers,
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    Connection: 'keep-alive',
+  });
+
+  const upstreamStream = Readable.fromWeb(upstreamResponse.body);
+  upstreamStream.on('error', (error) => {
+    clearTimeout(timeout);
+    if (!timedOut && !res.destroyed) {
+      console.error(`[upstream] 流中断：${error.message}`);
+    }
+    if (!res.writableEnded) res.destroy();
+  });
+  upstreamStream.on('end', () => clearTimeout(timeout));
+  res.on('close', () => clearTimeout(timeout));
+  upstreamStream.pipe(res);
+}
+
+async function handleRequest(req, res) {
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  const started = Date.now();
+
+  let statusForLog = 500;
+  res.on('finish', () => {
+    statusForLog = res.statusCode;
+    if (LOG_REQUESTS) {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          method: req.method,
+          path: pathname,
+          status: statusForLog,
+          ms: Date.now() - started,
+        })
+      );
+    }
+  });
+
+  try {
+    if (pathname === '/healthz' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, model: PUBLIC_MODEL_ID });
+    }
+
+    if (
+      (pathname === '/v1/models' || pathname === '/kok/v1/models') &&
+      req.method === 'GET'
+    ) {
+      return sendJson(res, 200, {
+        object: 'list',
+        data: [
+          {
+            id: PUBLIC_MODEL_ID,
+            object: 'model',
+            owned_by: 'kok',
+          },
+        ],
+      });
+    }
+
+    if (
+      pathname === '/v1/chat/completions' ||
+      pathname === '/kok/v1/chat/completions'
+    ) {
+      return await handleChat(req, res);
+    }
+
+    if (
+      (pathname === '/v1/usage' || pathname === '/kok/v1/usage') &&
+      req.method === 'GET'
+    ) {
+      const id = installId(req);
+      if (!id) {
+        return sendError(res, 401, 'kok_install_required', '缺少设备标识。');
+      }
+      return sendJson(res, 200, usageForRequest(id, clientIP(req)));
+    }
+
+    return sendError(res, 404, 'kok_not_found', '接口不存在。');
+  } catch (error) {
+    console.error(`[relay] 未处理错误：${error.stack || error.message}`);
+    if (!res.headersSent) {
+      sendError(res, 500, 'kok_internal_error', '内置服务内部错误。');
+    } else if (!res.writableEnded) {
+      res.destroy();
+    }
+  }
+}
+
+const server = http.createServer(handleRequest);
+
+server.listen(PORT, HOST, () => {
+  console.log(`KoK relay listening on http://${HOST}:${PORT}`);
+  console.log(`public model: ${PUBLIC_MODEL_ID} -> upstream: ${UPSTREAM_MODEL}`);
+  console.log(
+    `limits/day: install=${DAILY_LIMIT_INSTALL} ip=${DAILY_LIMIT_IP} global=${DAILY_LIMIT_GLOBAL}`
+  );
+});
+
+function shutdown() {
+  if (usageSaveTimer) {
+    clearTimeout(usageSaveTimer);
+    usageSaveTimer = null;
+  }
+  persistUsage();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

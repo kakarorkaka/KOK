@@ -6,7 +6,7 @@
 //
 //  与旧版的区别：
 //  - 两层结构：服务商（凭据）→ 模型（勾选），API Key 只填一次
-//  - 采用 macOS 原生分组表单外观，写透式自动保存，没有「保存」按钮
+//  - 采用与其余设置页一致的卡片分组外观，写透式自动保存，没有「保存」按钮
 //  - 「译 / 聊」两个小标签直接标明该模型用于哪个用途，取代原先混乱的多种状态
 //  - 接口地址、协议等实现细节收进「高级」
 //
@@ -27,16 +27,42 @@ struct EngineSettingsTab: View {
     }
     
     var body: some View {
-        HSplitView {
-            providerList
-                .frame(minWidth: 190, idealWidth: 200, maxWidth: 230)
-            
-            if let provider = selectedProvider {
-                ProviderDetailView(provider: provider)
-            } else {
-                emptyDetail
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsPageHeader(title: "引擎", subtitle: "服务商、凭据与模型")
+                .padding(.horizontal, KOKSettings.pagePadding)
+                .padding(.top, 22)
+                .padding(.bottom, 2)
+                .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsSectionHeader("服务商", hint: "\(manager.providers.count) 个")
+                    providerList
+                }
+                .frame(width: 190)
+                .frame(maxHeight: .infinity, alignment: .top)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let provider = selectedProvider {
+                            ProviderDetailView(provider: provider)
+                                .id(provider.id)
+                        } else {
+                            emptyDetail
+                        }
+                    }
+                    .padding(.bottom, 22)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .padding(.horizontal, KOKSettings.pagePadding)
+            .padding(.bottom, 22)
+            .frame(maxWidth: KOKSettings.contentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(KOKColor.windowFallback)
         .onAppear {
             if selectedProviderId == nil { selectedProviderId = manager.providers.first?.id }
         }
@@ -68,55 +94,80 @@ struct EngineSettingsTab: View {
     
     private var providerList: some View {
         VStack(spacing: 0) {
-            List(manager.providers, selection: $selectedProviderId) { provider in
-                ProviderRow(provider: provider)
-                    .tag(provider.id)
+            ScrollView {
+                VStack(spacing: 2) {
+                    if manager.providers.isEmpty {
+                        Text("还没有服务商")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 10)
+                    } else {
+                        ForEach(manager.providers) { provider in
+                            ProviderRow(
+                                provider: provider,
+                                isSelected: selectedProviderId == provider.id
+                            ) {
+                                selectedProviderId = provider.id
+                            }
+                        }
+                    }
+                }
+                .padding(6)
             }
-            .listStyle(.sidebar)
-            
-            Divider()
-            
-            HStack(spacing: 2) {
+
+            SettingsRowDivider()
+
+            HStack(spacing: 4) {
                 Button {
                     showingAdd = true
                 } label: {
                     Image(systemName: "plus")
-                        .frame(width: 22, height: 20)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(IconButtonStyle())
                 .help("添加服务商")
+                .accessibilityLabel("添加服务商")
                 
                 Button {
                     providerToDelete = selectedProvider
                 } label: {
                     Image(systemName: "minus")
-                        .frame(width: 22, height: 20)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(IconButtonStyle())
                 .disabled(selectedProvider == nil)
+                .opacity(selectedProvider == nil ? 0.4 : 1)
                 .help("删除服务商")
+                .accessibilityLabel("删除服务商")
                 
                 Spacer()
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .settingsCard()
     }
     
     private var emptyDetail: some View {
         VStack(spacing: 12) {
-            Spacer()
+            Spacer(minLength: 70)
             Image(systemName: "server.rack")
-                .font(.system(size: 32))
-                .foregroundStyle(KOKColor.inkMuted.opacity(0.6))
+                .font(.system(size: 32, weight: .medium))
+                .foregroundStyle(KOKColor.inkMuted.opacity(0.55))
             Text("还没有配置服务商")
-                .font(.headline)
+                .font(KOKType.title)
+                .foregroundStyle(KOKColor.ink)
             Text("填一把 API Key，勾选要用的模型即可。")
-                .font(.caption)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.inkSecondary)
                 .multilineTextAlignment(.center)
             Button("添加服务商") { showingAdd = true }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(KOKPrimaryButtonStyle())
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -128,35 +179,52 @@ struct EngineSettingsTab: View {
 
 private struct ProviderRow: View {
     let provider: Provider
-    @ObservedObject var manager = EngineManager.shared
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovering = false
     
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(provider.isEnabled ? KOKColor.success : KOKColor.inkMuted.opacity(0.4))
-                .frame(width: 7, height: 7)
-            
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(provider.name)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                    
-                    if !provider.hasAPIKey {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(KOKColor.warning)
-                            .help("还没有填 API Key")
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(provider.isEnabled ? KOKColor.success : KOKColor.inkMuted.opacity(0.4))
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(provider.name)
+                            .font(KOKType.control)
+                            .foregroundStyle(KOKColor.ink)
+                            .lineLimit(1)
+
+                        if !provider.hasAPIKey {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(KOKColor.warning)
+                                .help("还没有填 API Key")
+                        }
                     }
+                    Text(provider.summary)
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
-                Text(provider.summary)
-                    .font(.caption2)
-                    .foregroundStyle(KOKColor.inkSecondary)
+
+                Spacer(minLength: 0)
             }
-            
-            Spacer(minLength: 0)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected
+                    ? KOKAccent.base.opacity(0.11)
+                    : (hovering ? KOKColor.hoverFill : Color.clear),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .padding(.vertical, 2)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -175,6 +243,7 @@ private struct ProviderDetailView: View {
     @State private var showingFetchModels = false
     @State private var editingModel: ProviderModel?
     @State private var testState: TestState = .idle
+    @State private var isAdvancedExpanded = false
     
     private enum TestState: Equatable {
         case idle, running
@@ -183,185 +252,246 @@ private struct ProviderDetailView: View {
     }
     
     var body: some View {
-        Form {
+        VStack(alignment: .leading, spacing: 0) {
             // ── 凭据 ──────────────────────────────────────────
-            Section {
-                LabeledContent("名称") {
-                    TextField("", text: $nameDraft)
-                        .onChange(of: nameDraft) { _, value in
-                            guard value != provider.name else { return }
-                            mutate { $0.name = value }
-                        }
-                }
-                
-                LabeledContent("API Key") {
-                    HStack(spacing: 8) {
-                        // 占位符保持为空：标签已经说明是什么，长提示会把窄输入框挤到换行
-                        SecureField("", text: $keyDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(1)
-                            .onChange(of: keyDraft) { _, value in
-                                guard value != provider.apiKey else { return }
-                                mutate { $0.apiKey = value }
-                                testState = .idle
+            SettingsSectionHeader("凭据")
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsFieldRow("名称") {
+                        SettingsTextField(text: $nameDraft)
+                            .accessibilityLabel("名称")
+                            .onChange(of: nameDraft) { _, value in
+                                guard value != provider.name else { return }
+                                mutate { $0.name = value }
                             }
-                        
-                        Button("测试") { runTest() }
-                            .controlSize(.small)
-                            .fixedSize()
-                            .disabled(testState == .running || !canTest)
-                            .help(testMissingReason ?? "发一条测试请求，验证 Key 和模型可用")
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsFieldRow("API Key") {
+                        HStack(spacing: 8) {
+                            // 占位符保持为空：标签已经说明是什么，长提示会把窄输入框挤到换行
+                            SettingsTextField(text: $keyDraft, isSecure: true)
+                                .frame(maxWidth: .infinity)
+                                .layoutPriority(1)
+                                .accessibilityLabel("API Key")
+                                .onChange(of: keyDraft) { _, value in
+                                    guard value != provider.apiKey else { return }
+                                    mutate { $0.apiKey = value }
+                                    testState = .idle
+                                }
+
+                            Button("测试") { runTest() }
+                                .buttonStyle(KOKSubtleButtonStyle())
+                                .fixedSize()
+                                .disabled(testState == .running || !canTest)
+                                .help(testMissingReason ?? "发一条测试请求，验证 Key 和模型可用")
+                        }
+                    }
+
+                    if let reason = testMissingReason {
+                        SettingsRowDivider()
+                        SettingsRawRow {
+                            Label(reason, systemImage: "info.circle")
+                                .font(KOKType.caption)
+                                .foregroundStyle(KOKColor.inkMuted)
+                        }
+                    }
+
+                    if testState != .idle {
+                        SettingsRowDivider()
+                        SettingsRawRow {
+                            testResultRow
+                        }
                     }
                 }
-                
-                if let reason = testMissingReason {
-                    Label(reason, systemImage: "info.circle")
-                        .font(.caption2)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-                
-                testResultRow
-            } header: {
-                Text("凭据")
-            } footer: {
-                SettingsFooter(provider.type == .deepL
-                     ? "Key 形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx。"
-                     : "所有模型共用这把 Key。")
             }
-            
+            SettingsNote(provider.type == .deepL
+                 ? "Key 形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx。"
+                 : "所有模型共用这把 Key。")
+
             // ── 备注与链接 ─────────────────────────────────────
-            Section {
-                LabeledContent("备注") {
-                    // 占位符留空：LabeledContent 里非空 placeholder 会和实际值并排渲染
-                    TextField("", text: $noteDraft)
-                        .onChange(of: noteDraft) { _, value in
-                            guard value != provider.note else { return }
-                            mutate { $0.note = value }
-                        }
-                }
-                
-                LabeledContent("官网 / 控制台") {
-                    HStack(spacing: 8) {
-                        TextField("", text: $websiteDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(1)
-                            .onChange(of: websiteDraft) { _, value in
-                                guard value != provider.website else { return }
-                                mutate { $0.website = value }
+            SettingsSectionHeader("备注与链接")
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsFieldRow("备注") {
+                        SettingsTextField(text: $noteDraft)
+                            .accessibilityLabel("备注")
+                            .onChange(of: noteDraft) { _, value in
+                                guard value != provider.note else { return }
+                                mutate { $0.note = value }
                             }
-                        
-                        Button("打开") { openWebsite() }
-                            .controlSize(.small)
-                            .fixedSize()
-                            .disabled(websiteURL == nil)
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsFieldRow("官网 / 控制台") {
+                        HStack(spacing: 8) {
+                            SettingsTextField(text: $websiteDraft)
+                                .frame(maxWidth: .infinity)
+                                .layoutPriority(1)
+                                .accessibilityLabel("官网 / 控制台")
+                                .onChange(of: websiteDraft) { _, value in
+                                    guard value != provider.website else { return }
+                                    mutate { $0.website = value }
+                                }
+
+                            Button("打开") { openWebsite() }
+                                .buttonStyle(KOKSubtleButtonStyle())
+                                .fixedSize()
+                                .disabled(websiteURL == nil)
+                        }
                     }
                 }
-            } header: {
-                Text("备注与链接")
-            } footer: {
-                SettingsFooter("备注会显示在左侧列表上。")
             }
-            
+            SettingsNote("备注会显示在左侧列表上。")
+
             // ── 模型 ──────────────────────────────────────────
             if provider.type != .deepL {
-                Section {
-                    if provider.models.isEmpty {
-                        Text("还没有模型。")
-                            .font(.caption)
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    } else {
-                        ForEach(provider.models) { model in
-                            ModelRow(
-                                model: model,
-                                isTranslationDefault: manager.isTranslationDefault(model.id),
-                                isChatDefault: manager.isChatDefault(model.id),
-                                supportsChat: provider.type.supportsChat,
-                                onToggle: { enabled in
-                                    var updated = model
-                                    updated.isEnabled = enabled
-                                    manager.updateModel(updated, in: provider.id)
-                                },
-                                onUseForTranslation: { manager.selectEngine(id: model.id) },
-                                onUseForChat: { manager.selectChatEngine(id: model.id) },
-                                onEdit: { editingModel = model },
-                                onDelete: { manager.deleteModel(id: model.id) }
-                            )
+                SettingsSectionHeader("模型")
+                SettingsCard {
+                    VStack(spacing: 0) {
+                        if provider.models.isEmpty {
+                            SettingsRawRow {
+                                Text("还没有模型。")
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkMuted)
+                            }
+                        } else {
+                            ForEach(Array(provider.models.enumerated()), id: \.element.id) { index, model in
+                                if index > 0 {
+                                    SettingsRowDivider()
+                                }
+                                ModelRow(
+                                    model: model,
+                                    isTranslationDefault: manager.isTranslationDefault(model.id),
+                                    isChatDefault: manager.isChatDefault(model.id),
+                                    supportsChat: provider.type.supportsChat,
+                                    onToggle: { enabled in
+                                        var updated = model
+                                        updated.isEnabled = enabled
+                                        manager.updateModel(updated, in: provider.id)
+                                    },
+                                    onUseForTranslation: { manager.selectEngine(id: model.id) },
+                                    onUseForChat: { manager.selectChatEngine(id: model.id) },
+                                    onEdit: { editingModel = model },
+                                    onDelete: { manager.deleteModel(id: model.id) }
+                                )
+                            }
+                        }
+
+                        SettingsRowDivider()
+
+                        SettingsRawRow {
+                            HStack(spacing: 12) {
+                                Button {
+                                    showingFetchModels = true
+                                } label: {
+                                    Label("从服务商获取", systemImage: "arrow.down.circle")
+                                }
+                                .buttonStyle(KOKLinkButtonStyle())
+                                .disabled(!provider.hasAPIKey)
+                                .help(provider.hasAPIKey ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key")
+
+                                Button {
+                                    showingAddModel = true
+                                } label: {
+                                    Label("手动添加", systemImage: "plus")
+                                }
+                                .buttonStyle(KOKLinkButtonStyle())
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    
-                    HStack(spacing: 16) {
-                        Button {
-                            showingFetchModels = true
-                        } label: {
-                            Label("从服务商获取", systemImage: "arrow.down.circle")
-                                .font(.system(size: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(KOKAccent.strong)
-                        .disabled(!provider.hasAPIKey)
-                        .help(provider.hasAPIKey ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key")
-                        
-                        Button {
-                            showingAddModel = true
-                        } label: {
-                            Label("手动添加", systemImage: "plus")
-                                .font(.system(size: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(KOKAccent.strong)
-                    }
-                } header: {
-                    Text("模型")
-                } footer: {
-                    SettingsFooter("只有勾选的模型会出现在引擎选择里；「译」「聊」设为对应用途的默认。")
                 }
+                SettingsNote("只有勾选的模型会出现在引擎选择里；「译」「聊」设为对应用途的默认。")
             }
-            
+
             // ── 高级 ──────────────────────────────────────────
-            Section {
-                DisclosureGroup("高级") {
-                    LabeledContent("接口地址") {
-                        TextField("", text: $urlDraft)
-                            .onChange(of: urlDraft) { _, value in
-                                guard value != provider.apiURL else { return }
-                                mutate { $0.apiURL = value }
-                                testState = .idle
-                            }
+            SettingsCard {
+                VStack(spacing: 0) {
+                    Button {
+                        withAnimation(KOKMotion.state) {
+                            isAdvancedExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(KOKColor.inkSecondary)
+                                .rotationEffect(.degrees(isAdvancedExpanded ? 90 : 0))
+                                .animation(KOKMotion.quick, value: isAdvancedExpanded)
+                            Text("高级")
+                                .font(KOKType.control)
+                                .foregroundStyle(KOKColor.ink)
+                            Spacer(minLength: 8)
+                            Text("接口地址与协议")
+                                .font(KOKType.caption)
+                                .foregroundStyle(KOKColor.inkMuted)
+                        }
+                        .padding(.horizontal, KOKSettings.rowPaddingH)
+                        .padding(.vertical, KOKSettings.rowPaddingV)
+                        .contentShape(Rectangle())
                     }
-                    
-                    LabeledContent("协议") {
-                        Picker("", selection: Binding(
-                            get: { provider.type },
-                            set: { newType in mutate { $0.type = newType } }
-                        )) {
-                            ForEach(EngineConfig.EngineType.allCases, id: \.self) { type in
-                                Text(type.friendlyName).tag(type)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("高级")
+                    .accessibilityValue(isAdvancedExpanded ? "已展开" : "已折叠")
+
+                    if isAdvancedExpanded {
+                        SettingsRowDivider()
+                        SettingsFieldRow("接口地址") {
+                            SettingsTextField(text: $urlDraft)
+                                .accessibilityLabel("接口地址")
+                                .onChange(of: urlDraft) { _, value in
+                                    guard value != provider.apiURL else { return }
+                                    mutate { $0.apiURL = value }
+                                    testState = .idle
+                                }
+                        }
+
+                        SettingsRowDivider()
+
+                        SettingsRow("协议") {
+                            Picker("", selection: Binding(
+                                get: { provider.type },
+                                set: { newType in mutate { $0.type = newType } }
+                            )) {
+                                ForEach(EngineConfig.EngineType.allCases, id: \.self) { type in
+                                    Text(type.friendlyName).tag(type)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                            .accessibilityLabel("协议")
+                        }
+
+                        if provider.type == .gemini {
+                            SettingsRowDivider()
+                            SettingsRawRow {
+                                Text("地址里的 {{MODEL}} 会被替换成所选模型 ID。")
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkMuted)
                             }
                         }
-                        .labelsHidden()
-                    }
-                    
-                    if provider.type == .gemini {
-                        Text("地址里的 {{MODEL}} 会被替换成所选模型 ID。")
-                            .font(.caption2)
-                            .foregroundStyle(KOKColor.inkSecondary)
                     }
                 }
             }
-            
-            // ── 启用 ──────────────────────────────────────────
-            Section {
-                Toggle("启用此服务商", isOn: Binding(
-                    get: { provider.isEnabled },
-                    set: { value in mutate { $0.isEnabled = value } }
-                ))
-            } footer: {
-                SettingsFooter("关闭后，其下所有模型都不可用。")
+            .padding(.top, 16)
+
+            // ── 状态 ──────────────────────────────────────────
+            SettingsSectionHeader("状态")
+            SettingsCard {
+                SettingsToggleRow(
+                    "启用此服务商",
+                    subtitle: "关闭后，其下所有模型都不可用。",
+                    isOn: Binding(
+                        get: { provider.isEnabled },
+                        set: { value in mutate { $0.isEnabled = value } }
+                    )
+                )
             }
         }
-        .formStyle(.grouped)
         .onAppear { syncDrafts() }
         .onChange(of: provider.id) { _, _ in
             syncDrafts()
@@ -397,16 +527,16 @@ private struct ProviderDetailView: View {
         case .running:
             HStack(spacing: 6) {
                 ProgressView().scaleEffect(0.5)
-                Text("正在测试…").font(.caption).foregroundStyle(KOKColor.inkSecondary)
+                Text("正在测试…").font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
             }
         case .ok(let message):
             Label(message, systemImage: "checkmark.circle.fill")
-                .font(.caption)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.success)
                 .lineLimit(2)
         case .failed(let message):
             Label(message, systemImage: "xmark.circle.fill")
-                .font(.caption)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.danger)
                 .lineLimit(3)
         }
@@ -497,16 +627,16 @@ private struct ModelRow: View {
     let onDelete: () -> Void
     
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Toggle("", isOn: Binding(get: { model.isEnabled }, set: onToggle))
                 .labelsHidden()
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
+                .toggleStyle(.switch)
+                .accessibilityLabel("启用 \(model.name)")
             
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(model.name)
-                    .font(.system(size: 12))
-                    .foregroundColor(model.isEnabled ? .primary : .secondary)
+                    .font(KOKType.control)
+                    .foregroundStyle(model.isEnabled ? KOKColor.ink : KOKColor.inkMuted)
                 if model.modelName != model.name {
                     Text(model.modelName)
                         .font(.system(size: 10, design: .monospaced))
@@ -535,24 +665,32 @@ private struct ModelRow: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(width: 18)
+            .frame(width: 22)
             .help("更多")
+            .accessibilityLabel("\(model.name) 的更多操作")
         }
-        .padding(.vertical, 1)
+        .padding(.horizontal, KOKSettings.rowPaddingH)
+        .padding(.vertical, KOKSettings.rowPaddingV)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
     
     private func chip(_ title: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .frame(width: 20, height: 17)
-                .background(active ? KOKAccent.base : KOKColor.hoverFill)
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 22, height: 20)
+                .background(active ? KOKAccent.base : KOKColor.surfaceSubtle)
                 .foregroundStyle(active ? KOKAccent.onAccent : KOKColor.inkSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(active ? Color.clear : KOKColor.hairline, lineWidth: 1)
+                )
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -567,27 +705,31 @@ private struct ModelEditorSheet: View {
     @State private var modelName = ""
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(model == nil ? "添加模型" : "编辑模型")
-                .font(.headline)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(KOKColor.ink)
             
-            LabeledContent("显示名") {
-                TextField("如：混元 T1", text: $name)
-                    .textFieldStyle(.roundedBorder)
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsFieldRow("显示名") {
+                        SettingsTextField(placeholder: "如：混元 T1", text: $name)
+                            .accessibilityLabel("显示名")
+                    }
+                    SettingsRowDivider()
+                    SettingsFieldRow("模型 ID") {
+                        SettingsTextField(placeholder: "如：hunyuan-t1", text: $modelName)
+                            .accessibilityLabel("模型 ID")
+                    }
+                }
             }
             
-            LabeledContent("模型 ID") {
-                TextField("如：hunyuan-t1", text: $modelName)
-                    .textFieldStyle(.roundedBorder)
-            }
+            SettingsNote("会原样发给接口，需与服务商文档一致。")
             
-            Text("会原样发给接口，需与服务商文档一致。")
-                .font(.caption2)
-                .foregroundStyle(KOKColor.inkSecondary)
-            
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(KOKSubtleButtonStyle())
                 Button(model == nil ? "添加" : "保存") {
                     let result = ProviderModel(
                         id: model?.id ?? UUID(),
@@ -598,12 +740,13 @@ private struct ModelEditorSheet: View {
                     onSave(result)
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(KOKPrimaryButtonStyle())
                 .disabled(name.isEmpty || modelName.isEmpty)
             }
         }
         .padding(20)
         .frame(width: 380)
+        .background(KOKColor.windowFallback)
         .onAppear {
             name = model?.name ?? ""
             modelName = model?.modelName ?? ""
@@ -617,6 +760,11 @@ struct AddProviderSheet: View {
     let onAdd: (Provider) -> Void
     
     @Environment(\.dismiss) private var dismiss
+
+    init(initialTemplate: ProviderCatalog.Template? = nil, onAdd: @escaping (Provider) -> Void) {
+        self.onAdd = onAdd
+        _template = State(initialValue: initialTemplate)
+    }
     
     /// 不给默认值：原先默认选中列表第一项（腾讯云 Token Plan），
     /// 不选服务商直接粘 Key，会把 OpenAI / DeepSeek 的 Key 发到腾讯云地址上。
@@ -658,168 +806,203 @@ struct AddProviderSheet: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("添加服务商")
-                .font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("添加服务商")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(KOKColor.ink)
+                Text("选一个预设模板，填好 Key 后测试连接。")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+            }
             
-            // 预设选择（按类别分组）
-            LabeledContent("服务商") {
-                Picker("", selection: $template) {
-                    Text("请选择服务商").tag(Optional<ProviderCatalog.Template>.none)
-                    ForEach(ProviderCatalog.grouped) { group in
-                        Section(group.category.rawValue) {
-                            ForEach(group.templates) { item in
-                                Label(item.name, systemImage: item.symbol).tag(Optional(item))
+            SettingsCard {
+                VStack(spacing: 0) {
+                    // 预设选择（按类别分组）
+                    SettingsFieldRow("服务商") {
+                        Picker("", selection: $template) {
+                            Text("请选择服务商").tag(Optional<ProviderCatalog.Template>.none)
+                            ForEach(ProviderCatalog.grouped) { group in
+                                Section(group.category.rawValue) {
+                                    ForEach(group.templates) { item in
+                                        Label(item.name, systemImage: item.symbol).tag(Optional(item))
+                                    }
+                                }
                             }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel("服务商")
+                        .onChange(of: template) { _, newValue in
+                            apply(template: newValue)
+                        }
                     }
-                }
-                .labelsHidden()
-            }
-            .onChange(of: template) { _, newValue in
-                apply(template: newValue)
-            }
-            
-            LabeledContent("名称") {
-                TextField("给这个服务商起个名", text: $name)
-                    .textFieldStyle(.roundedBorder)
-            }
-            
-            LabeledContent("API Key") {
-                SecureField(template?.keyPlaceholder ?? "先选服务商，再填它的 API Key", text: $apiKey)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: apiKey) { _, _ in
-                        fetchState = .idle
-                        testState = .idle
+
+                    SettingsRowDivider()
+
+                    SettingsFieldRow("名称") {
+                        SettingsTextField(placeholder: "给这个服务商起个名", text: $name)
+                            .accessibilityLabel("名称")
                     }
-            }
-            
-            if isCustom {
-                LabeledContent("接口地址") {
-                    TextField("https://.../chat/completions", text: $apiURL)
-                        .textFieldStyle(.roundedBorder)
-                        .onChange(of: apiURL) { _, _ in
+
+                    SettingsRowDivider()
+
+                    SettingsFieldRow("API Key") {
+                        SettingsTextField(
+                            placeholder: template?.keyPlaceholder ?? "先选服务商，再填它的 API Key",
+                            text: $apiKey,
+                            isSecure: true
+                        )
+                        .accessibilityLabel("API Key")
+                        .onChange(of: apiKey) { _, _ in
                             fetchState = .idle
                             testState = .idle
                         }
+                    }
+
+                    if isCustom {
+                        SettingsRowDivider()
+                        SettingsFieldRow("接口地址") {
+                            SettingsTextField(placeholder: "https://.../chat/completions", text: $apiURL)
+                                .accessibilityLabel("接口地址")
+                                .onChange(of: apiURL) { _, _ in
+                                    fetchState = .idle
+                                    testState = .idle
+                                }
+                        }
+                    } else if let template {
+                        // 选中后只读显示将要调用的地址：别让用户把 Key 发到不知情的地方
+                        SettingsRowDivider()
+                        SettingsFieldRow("接口地址") {
+                            Text(template.apiURL)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(KOKColor.inkSecondary)
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
+                        if let note = template.note {
+                            SettingsRowDivider()
+                            SettingsRawRow {
+                                Text(note)
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkSecondary)
+                            }
+                        }
+                    } else {
+                        SettingsRowDivider()
+                        SettingsRawRow {
+                            Text("先选一个服务商，再填 Key。")
+                                .font(KOKType.caption)
+                                .foregroundStyle(KOKColor.inkMuted)
+                        }
+                    }
                 }
-            } else if let template {
-                // 选中后只读显示将要调用的地址：别让用户把 Key 发到不知情的地方
-                LabeledContent("接口地址") {
-                    Text(template.apiURL)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .textSelection(.enabled)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                
-                if let note = template.note {
-                    Text(note)
-                        .font(.caption2)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-            } else {
-                Text("先选一个服务商，再填 Key。")
-                    .font(.caption2)
-                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             HStack(spacing: 8) {
                 Button("测试连接") { runTest() }
-                    .controlSize(.small)
+                    .buttonStyle(KOKSubtleButtonStyle())
                     .disabled(!canTestConnection || testState == .running)
                     .help(canTestConnection
                           ? "发一条测试请求，验证 Key 和模型可用"
                           : "先选服务商、填 API Key，并至少勾一个模型")
                 
                 testStatusRow
+                Spacer(minLength: 0)
             }
             
             // 按钮灰着时必须有一行看得见的说明（macOS 上 disabled 控件通常不响应 hover，
             // tooltip 很可能根本不显示），并且要说清缺的是 Key 还是模型
             if let reason = testMissingReason {
                 Label(reason, systemImage: "info.circle")
-                    .font(.caption2)
-                    .foregroundStyle(KOKColor.inkSecondary)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkMuted)
             }
             
-            Divider()
-            
             // 模型：可以先用预设列表，也可以直接从服务商拉取
-            HStack {
-                Text("模型")
-                    .font(.subheadline)
-                Spacer()
-                
-                if !models.isEmpty {
-                    Button(selectedModels.count == models.count ? "取消全选" : "全选") {
-                        if selectedModels.count == models.count {
-                            selectedModels.removeAll()
-                        } else {
-                            selectedModels = Set(models.map(\.id))
+            SettingsSectionHeader(
+                "模型",
+                hint: models.isEmpty ? nil : "已选 \(selectedModels.count)/\(models.count)"
+            )
+            SettingsCard {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        if !models.isEmpty {
+                            Button(selectedModels.count == models.count ? "取消全选" : "全选") {
+                                if selectedModels.count == models.count {
+                                    selectedModels.removeAll()
+                                } else {
+                                    selectedModels = Set(models.map(\.id))
+                                }
+                            }
+                            .buttonStyle(KOKLinkButtonStyle())
                         }
+
+                        Button {
+                            fetchModels()
+                        } label: {
+                            Label("获取模型", systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(KOKLinkButtonStyle())
+                        .disabled(!canFetch || fetchState == .running)
+                        .help(canFetch ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key 和接口地址")
+
+                        Spacer(minLength: 0)
                     }
-                    .font(.caption)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(KOKAccent.strong)
+                    .padding(.horizontal, KOKSettings.rowPaddingH)
+                    .padding(.vertical, KOKSettings.rowPaddingV)
+
+                    SettingsRowDivider()
+
+                    if models.isEmpty {
+                        SettingsRawRow {
+                            Text("点「获取模型」自动拉取，或稍后手动填写。")
+                                .font(KOKType.caption)
+                                .foregroundStyle(KOKColor.inkMuted)
+                        }
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(Array(models.enumerated()), id: \.element.id) { index, item in
+                                    if index > 0 {
+                                        SettingsRowDivider()
+                                    }
+                                    SettingsCheckRow(
+                                        title: item.name,
+                                        detail: item.id,
+                                        isOn: Binding(
+                                        get: { selectedModels.contains(item.id) },
+                                        set: { isOn in
+                                            if isOn {
+                                                selectedModels.insert(item.id)
+                                            } else {
+                                                selectedModels.remove(item.id)
+                                            }
+                                        }
+                                    ))
+                                }
+                            }
+                        }
+                        .frame(height: min(132, CGFloat(models.count) * 28 + 4))
+                    }
                 }
-                
-                Button {
-                    fetchModels()
-                } label: {
-                    Label("获取模型", systemImage: "arrow.down.circle")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(canFetch ? .accentColor : .secondary)
-                .disabled(!canFetch || fetchState == .running)
-                .help(canFetch ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key 和接口地址")
             }
             
             fetchStatusRow
-            
-            if models.isEmpty {
-                Text("点「获取模型」自动拉取，或稍后手动填写。")
-                    .font(.caption2)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(models, id: \.id) { item in
-                            HStack(spacing: 8) {
-                                Image(systemName: selectedModels.contains(item.id) ? "checkmark.square.fill" : "square")
-                                    .foregroundColor(selectedModels.contains(item.id) ? .accentColor : .secondary)
-                                Text(item.name)
-                                    .font(.system(size: 12))
-                                Spacer()
-                                Text(item.id)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(KOKColor.inkSecondary)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture { toggle(item.id) }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .frame(height: 150)
-                
-                Text("已选 \(selectedModels.count)/\(models.count)")
-                    .font(.caption2)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            }
-            
-            HStack {
+
+            HStack(spacing: 8) {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(KOKSubtleButtonStyle())
                 Button("添加") { add() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(KOKPrimaryButtonStyle())
                     .disabled(!canAdd)
             }
         }
         .padding(20)
         .frame(width: 470)
+        .background(KOKColor.windowFallback)
         .onAppear { apply(template: template) }
     }
     
@@ -831,16 +1014,16 @@ struct AddProviderSheet: View {
         case .running:
             HStack(spacing: 6) {
                 ProgressView().scaleEffect(0.5)
-                Text("正在获取模型…").font(.caption2).foregroundStyle(KOKColor.inkSecondary)
+                Text("正在获取模型…").font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
             }
         case .ok(let message):
             Label(message, systemImage: "checkmark.circle.fill")
-                .font(.caption2)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.success)
                 .lineLimit(2)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption2)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.warning)
                 .lineLimit(3)
         }
@@ -873,16 +1056,16 @@ struct AddProviderSheet: View {
         case .running:
             HStack(spacing: 6) {
                 ProgressView().scaleEffect(0.5)
-                Text("正在测试…").font(.caption2).foregroundStyle(KOKColor.inkSecondary)
+                Text("正在测试…").font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
             }
         case .ok(let message):
             Label(message, systemImage: "checkmark.circle.fill")
-                .font(.caption2)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.success)
                 .lineLimit(2)
         case .failed(let message):
             Label(message, systemImage: "xmark.circle.fill")
-                .font(.caption2)
+                .font(KOKType.caption)
                 .foregroundStyle(KOKColor.danger)
                 .lineLimit(3)
         }
@@ -1005,96 +1188,104 @@ struct FetchModelsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("获取模型 · \(provider.name)")
-                .font(.headline)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(KOKColor.ink)
             
             switch state {
             case .loading:
-                HStack(spacing: 8) {
-                    ProgressView().scaleEffect(0.6)
-                    Text("正在调用模型列表接口…")
-                        .font(.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
+                SettingsCard {
+                    HStack(spacing: 8) {
+                        ProgressView().scaleEffect(0.6)
+                        Text("正在调用模型列表接口…")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
                 
             case .failed(let message):
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(KOKColor.warning)
-                    Text("关掉后用「手动添加」。")
-                        .font(.caption2)
-                        .foregroundStyle(KOKColor.inkSecondary)
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.warning)
+                        Text("关掉后用「手动添加」。")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkMuted)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
                 
             case .loaded:
                 if candidates.isEmpty {
-                    Text("返回的模型都已在列表里。")
-                        .font(.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
+                    SettingsCard {
+                        Text("返回的模型都已在列表里。")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+                    }
                 } else {
-                    HStack {
-                        Text("发现 \(candidates.count) 个新模型")
-                            .font(.subheadline)
-                        Spacer()
-                        Button(selected.count == candidates.count ? "取消全选" : "全选") {
-                            if selected.count == candidates.count {
-                                selected.removeAll()
-                            } else {
-                                selected = Set(candidates.map(\.id))
-                            }
+                    SettingsSectionHeader(
+                        "发现 \(candidates.count) 个新模型",
+                        hint: "已选 \(selected.count)/\(candidates.count)",
+                        actionTitle: selected.count == candidates.count ? "取消全选" : "全选"
+                    ) {
+                        if selected.count == candidates.count {
+                            selected.removeAll()
+                        } else {
+                            selected = Set(candidates.map(\.id))
                         }
-                        .font(.caption)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(KOKAccent.strong)
                     }
                     
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(candidates, id: \.id) { item in
-                                HStack(spacing: 8) {
-                                    Image(systemName: selected.contains(item.id) ? "checkmark.square.fill" : "square")
-                                        .foregroundColor(selected.contains(item.id) ? .accentColor : .secondary)
-                                    Text(item.name)
-                                        .font(.system(size: 12))
-                                    Spacer()
-                                    Text(item.id)
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(KOKColor.inkSecondary)
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if selected.contains(item.id) {
-                                        selected.remove(item.id)
-                                    } else {
-                                        selected.insert(item.id)
+                    SettingsCard {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(Array(candidates.enumerated()), id: \.element.id) { index, item in
+                                    if index > 0 {
+                                        SettingsRowDivider()
                                     }
+                                    SettingsCheckRow(
+                                        title: item.name,
+                                        detail: item.id,
+                                        isOn: Binding(
+                                            get: { selected.contains(item.id) },
+                                            set: { isOn in
+                                                if isOn {
+                                                    selected.insert(item.id)
+                                                } else {
+                                                    selected.remove(item.id)
+                                                }
+                                            }
+                                        )
+                                    )
                                 }
                             }
                         }
-                        .padding(.vertical, 2)
+                        .frame(height: min(220, CGFloat(candidates.count) * 28 + 4))
                     }
-                    .frame(height: 220)
                 }
             }
             
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(KOKSubtleButtonStyle())
                 if case .loaded = state, !candidates.isEmpty {
                     Button("添加 \(selected.count) 个") {
                         onAdd(candidates.filter { selected.contains($0.id) })
                         dismiss()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(KOKPrimaryButtonStyle())
                     .disabled(selected.isEmpty)
                 }
             }
         }
         .padding(20)
         .frame(width: 470)
+        .background(KOKColor.windowFallback)
         .task { await load() }
     }
     

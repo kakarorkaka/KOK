@@ -2,7 +2,7 @@
 //  DebugPreviewRenderer.swift
 //  KoK
 //
-//  仅供 DEBUG：离屏渲染设置页与首次引导，方便在没有录屏权限时检查布局。
+//  仅供 DEBUG：离屏渲染设置页、弹窗与首次引导，方便在没有录屏权限时检查布局。
 //
 
 #if DEBUG
@@ -22,6 +22,18 @@ enum DebugPreviewRenderer {
             )
         }
         SettingsRouter.shared.tab = .general
+
+        let addSheet = AddProviderSheet(
+            initialTemplate: ProviderCatalog.all.first { $0.name == "DeepSeek" },
+            onAdd: { _ in }
+        )
+        let addHost = NSHostingView(rootView: addSheet)
+        addHost.layoutSubtreeIfNeeded()
+        render(
+            addSheet,
+            size: NSSize(width: 470, height: max(420, addHost.fittingSize.height)),
+            to: "/tmp/kok-preview-add-provider.png"
+        )
 
         let onboarding = OnboardingView(onOpenSettings: { _ in }, onDismiss: {})
             .fixedSize(horizontal: false, vertical: true)

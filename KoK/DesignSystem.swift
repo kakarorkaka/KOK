@@ -396,6 +396,7 @@ struct KOKPrimaryButtonStyle: ButtonStyle {
         let configuration: Configuration
         let height: CGFloat
         @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
@@ -415,6 +416,7 @@ struct KOKPrimaryButtonStyle: ButtonStyle {
                 .brightness(hovering ? 0.025 : 0)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .onHover { hovering = $0 }
+                .opacity(isEnabled ? 1 : 0.45)
         }
     }
 }
@@ -427,6 +429,7 @@ struct KOKSubtleButtonStyle: ButtonStyle {
     private struct StyledLabel: View {
         let configuration: Configuration
         @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
@@ -444,6 +447,7 @@ struct KOKSubtleButtonStyle: ButtonStyle {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .onHover { hovering = $0 }
+                .opacity(isEnabled ? 1 : 0.45)
         }
     }
 }

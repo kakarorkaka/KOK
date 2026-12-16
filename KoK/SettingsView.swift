@@ -121,22 +121,6 @@ private struct SettingsSidebar: View {
     }
 }
 
-// MARK: - 分组表单的说明文字
-
-/// 统一左对齐：默认的 footer 会被带到右侧那一列，看起来参差不齐
-struct SettingsFooter: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    
-    var body: some View {
-        Text(text)
-            .font(KOKType.caption)
-            .foregroundStyle(KOKColor.inkSecondary)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: - Tab 1: 通用设置
 
 struct GeneralSettingsTab: View {
@@ -154,46 +138,48 @@ struct GeneralSettingsTab: View {
     @State private var axTrusted = false
     
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                pageHeader
-
-                sectionHeader("快捷键", trailing: "修改后立即生效")
-                sectionCard {
+        SettingsPage("通用", subtitle: "快捷键、权限与启动行为") {
+            SettingsSectionHeader("快捷键", hint: "修改后立即生效")
+            SettingsCard {
+                VStack(spacing: 0) {
                     ForEach(Array(HotKeyAction.allCases.enumerated()), id: \.element.id) { index, action in
                         if index > 0 {
-                            rowDivider
+                            SettingsRowDivider()
                         }
                         shortcutRow(action)
                     }
                 }
+            }
 
-                sectionHeader("权限", trailing: "语音识别在本机完成")
-                sectionCard {
+            SettingsSectionHeader("权限", hint: "语音识别在本机完成")
+            SettingsCard {
+                VStack(spacing: 0) {
                     permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
                         Task {
                             await Permissions.grantVoice()
                             refreshPermissions()
                         }
                     }
-                    rowDivider
+                    SettingsRowDivider()
                     permissionRow("屏幕录制（⌥C 截图）", granted: screenRecordingAuthorized) {
                         Permissions.grantScreenRecording()
                         refreshPermissions()
                     }
-                    rowDivider
+                    SettingsRowDivider()
                     permissionRow("辅助功能（选区、插入、Esc）", granted: axTrusted) {
                         Permissions.grantAccessibility()
                         refreshPermissions()
                     }
                     .help("读取选区、插入文字、Fn 监听、语音 Esc 取消")
                 }
-                sectionNote("开启 AI 整理时，转写文字会发给当前对话引擎；授权后回到这里，状态会立刻更新。")
+            }
+            SettingsNote("开启 AI 整理时，转写文字会发给当前对话引擎；授权后回到这里，状态会立刻更新。")
 
-                sectionHeader("启动与记录", trailing: "全部只保存在本机")
-                sectionCard {
-                    toggleRow(
-                        title: "开机自动启动",
+            SettingsSectionHeader("启动与记录", hint: "全部只保存在本机")
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        "开机自动启动",
                         subtitle: "登录后自动启动 KoK",
                         isOn: $launchAtLogin
                     )
@@ -211,9 +197,9 @@ struct GeneralSettingsTab: View {
                             }
                         }
                     }
-                    rowDivider
-                    toggleRow(
-                        title: "退出后保留当前对话",
+                    SettingsRowDivider()
+                    SettingsToggleRow(
+                        "退出后保留当前对话",
                         subtitle: "打开后存到本机，下次启动恢复",
                         isOn: $keepConversation
                     )
@@ -223,13 +209,9 @@ struct GeneralSettingsTab: View {
                         }
                     }
                 }
-                sectionNote("点「新对话」或关掉开关即删除；截图 / 参考图不会被保存。")
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 22)
-            .padding(.bottom, 22)
+            SettingsNote("点「新对话」或关掉开关即删除；截图 / 参考图不会被保存。")
         }
-        .background(KOKColor.windowFallback)
         .onAppear {
             refreshPermissions()
             FunctionKeyMonitor.shared.ensureRunningIfEnabled()
@@ -246,99 +228,10 @@ struct GeneralSettingsTab: View {
 
     // MARK: - 通用页布局
 
-    private var pageHeader: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("通用")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(KOKColor.ink)
-                Text("快捷键、权限与启动行为")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            }
-            Spacer(minLength: 12)
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(KOKColor.success)
-                    .frame(width: 5, height: 5)
-                Text("自动保存")
-                    .font(KOKType.caption.weight(.semibold))
-                    .foregroundStyle(KOKColor.success)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(KOKColor.success.opacity(0.08), in: Capsule())
-            .padding(.top, 2)
-        }
-    }
-
-    private func sectionHeader(_ title: String, trailing: String? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-                .font(KOKType.label.weight(.semibold))
-                .foregroundStyle(KOKColor.inkSecondary)
-            Spacer(minLength: 8)
-            if let trailing {
-                Text(trailing)
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkMuted)
-            }
-        }
-        .padding(.horizontal, 2)
-        .padding(.top, 16)
-        .padding(.bottom, 7)
-    }
-
-    private func sectionCard<Content: View>(
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(spacing: 0) {
-            content()
-        }
-        .background(
-            KOKColor.surface,
-            in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
-                .stroke(KOKColor.hairline, lineWidth: 1)
-        )
-        .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
-    }
-
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(KOKColor.hairline)
-            .frame(height: 1)
-            .padding(.leading, 14)
-    }
-
-    private func sectionNote(_ text: String) -> some View {
-        Text(text)
-            .font(KOKType.caption)
-            .foregroundStyle(KOKColor.inkMuted)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 2)
-            .padding(.top, 7)
-    }
-
     private func shortcutRow(_ action: HotKeyAction) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(shortcutTitle(action))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(KOKColor.ink)
-                Text(shortcutHint(action))
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
+        SettingsRow(shortcutTitle(action), subtitle: shortcutHint(action)) {
             ShortcutRecorder(action: action)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
     }
 
     private func shortcutTitle(_ action: HotKeyAction) -> String {
@@ -359,56 +252,9 @@ struct GeneralSettingsTab: View {
         }
     }
 
-    private func toggleRow(
-        title: String,
-        subtitle: String,
-        isOn: Binding<Bool>
-    ) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(KOKColor.ink)
-                Text(subtitle)
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 12)
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .accessibilityLabel(title)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-    }
-
     /// 已授权显示绿勾；没授权显示橙色警告 + 「去授权」（按状态分流，见 Permissions）
     private func permissionRow(_ title: String, granted: Bool, request: @escaping () -> Void) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(granted ? KOKColor.success : KOKColor.warning)
-                .frame(width: 20)
-
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(KOKColor.ink)
-
-            Spacer(minLength: 8)
-
-            if granted {
-                Text("已授权")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.success)
-            } else {
-                Button("去授权", action: request)
-                    .buttonStyle(KOKSubtleButtonStyle())
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .frame(minHeight: 38)
+        SettingsPermissionRow(title: title, granted: granted, action: request)
     }
     
     private func refreshPermissions() {
@@ -461,10 +307,7 @@ struct ShortcutRecorder: View {
             
             if isRecording {
                 Button("取消") { cancelRecording() }
-                    .buttonStyle(IconButtonStyle())
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKAccent.strong)
-                    .padding(.horizontal, 4)
+                    .buttonStyle(KOKSubtleButtonStyle())
             } else {
                 Button("测试") { startTest() }
                     .buttonStyle(KOKSubtleButtonStyle())

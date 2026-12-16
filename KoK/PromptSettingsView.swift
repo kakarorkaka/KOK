@@ -14,62 +14,43 @@ struct PromptSettingsTab: View {
     @ObservedObject var manager = EngineManager.shared
     
     var body: some View {
-        Form {
+        SettingsPage("提示词", subtitle: "翻译与对话的系统提示词") {
             // ── 翻译提示词 ─────────────────────────────────────
-            Section {
-                TextEditor(text: $manager.globalSystemPrompt)
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(height: 150)
-                
-                unresolvedWarning(for: manager.globalSystemPrompt)
-            } header: {
-                sectionHeader(
-                    "翻译系统提示词",
-                    isDefault: manager.globalSystemPrompt == EngineConfig.defaultSystemPrompt
-                ) {
-                    manager.globalSystemPrompt = EngineConfig.defaultSystemPrompt
-                }
-            } footer: {
-                SettingsFooter("留空则用内置默认值。可用变量：\(PromptTemplate.Variable.targetLang.display) 目标语言、"
-                     + "\(PromptTemplate.Variable.sourceLang.display) 源语言（大小写与单双括号均可识别）。")
+            SettingsSectionHeader(
+                "翻译系统提示词",
+                actionTitle: "恢复默认",
+                actionDisabled: manager.globalSystemPrompt == EngineConfig.defaultSystemPrompt
+            ) {
+                manager.globalSystemPrompt = EngineConfig.defaultSystemPrompt
             }
-            
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    SettingsTextEditor(text: $manager.globalSystemPrompt, height: 150)
+                        .accessibilityLabel("翻译系统提示词")
+                    unresolvedWarning(for: manager.globalSystemPrompt)
+                }
+                .padding(12)
+            }
+            SettingsNote("留空则用内置默认值。可用变量：\(PromptTemplate.Variable.targetLang.display) 目标语言、"
+                 + "\(PromptTemplate.Variable.sourceLang.display) 源语言（大小写与单双括号均可识别）。")
+
             // ── 对话提示词 ─────────────────────────────────────
-            Section {
-                TextEditor(text: $manager.chatSystemPrompt)
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(height: 110)
-                
-                unresolvedWarning(for: manager.chatSystemPrompt)
-            } header: {
-                sectionHeader(
-                    "对话系统提示词",
-                    isDefault: manager.chatSystemPrompt == EngineConfig.defaultChatSystemPrompt
-                ) {
-                    manager.chatSystemPrompt = EngineConfig.defaultChatSystemPrompt
-                }
-            } footer: {
-                SettingsFooter("对话不做变量替换。")
+            SettingsSectionHeader(
+                "对话系统提示词",
+                actionTitle: "恢复默认",
+                actionDisabled: manager.chatSystemPrompt == EngineConfig.defaultChatSystemPrompt
+            ) {
+                manager.chatSystemPrompt = EngineConfig.defaultChatSystemPrompt
             }
-        }
-        .formStyle(.grouped)
-    }
-    
-    /// 两个区块用同一种标题样式：左边标题，右边「恢复默认」
-    @ViewBuilder
-    private func sectionHeader(
-        _ title: String,
-        isDefault: Bool,
-        restore: @escaping () -> Void
-    ) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Button("恢复默认", action: restore)
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .font(.caption)
-                .disabled(isDefault)
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    SettingsTextEditor(text: $manager.chatSystemPrompt, height: 110)
+                        .accessibilityLabel("对话系统提示词")
+                    unresolvedWarning(for: manager.chatSystemPrompt)
+                }
+                .padding(12)
+            }
+            SettingsNote("对话不做变量替换。")
         }
     }
     

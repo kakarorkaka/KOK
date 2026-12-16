@@ -1,0 +1,488 @@
+//
+//  SettingsComponents.swift
+//  KoK
+//
+//  设置窗口共用的版式与控件。
+//  四个页签都走这一套：固定页头 + 圆角卡片 + 分组行。
+//  系统语义（TextField / Toggle / Picker / 按钮）保留，只统一外观与节奏。
+//
+
+import SwiftUI
+
+// MARK: - 尺寸
+
+enum KOKSettings {
+    static let pagePadding: CGFloat = 28
+    static let contentMaxWidth: CGFloat = 800
+    static let rowPaddingH: CGFloat = 14
+    static let rowPaddingV: CGFloat = 9
+    static let fieldLabelWidth: CGFloat = 104
+}
+
+// MARK: - 页头
+
+struct SettingsPageHeader: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(KOKColor.ink)
+                Text(subtitle)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+            }
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(KOKColor.success)
+                    .frame(width: 5, height: 5)
+                Text("自动保存")
+                    .font(KOKType.caption.weight(.semibold))
+                    .foregroundStyle(KOKColor.success)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(KOKColor.success.opacity(0.08), in: Capsule())
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 页头固定在顶部，内容滚动；四页共用同一套边距与最大宽度。
+struct SettingsPage<Content: View>: View {
+    let title: String
+    let subtitle: String
+    private let content: Content
+
+    init(_ title: String, subtitle: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsPageHeader(title: title, subtitle: subtitle)
+                .padding(.horizontal, KOKSettings.pagePadding)
+                .padding(.top, 22)
+                .padding(.bottom, 2)
+                .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    content
+                }
+                .padding(.horizontal, KOKSettings.pagePadding)
+                .padding(.bottom, 22)
+                .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(KOKColor.windowFallback)
+    }
+}
+
+// MARK: - 分组与卡片
+
+struct SettingsSectionHeader: View {
+    let title: String
+    var hint: String? = nil
+    var actionTitle: String? = nil
+    var actionIsDestructive = false
+    var actionDisabled = false
+    var action: (() -> Void)? = nil
+
+    init(
+        _ title: String,
+        hint: String? = nil,
+        actionTitle: String? = nil,
+        actionIsDestructive: Bool = false,
+        actionDisabled: Bool = false,
+        action: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.hint = hint
+        self.actionTitle = actionTitle
+        self.actionIsDestructive = actionIsDestructive
+        self.actionDisabled = actionDisabled
+        self.action = action
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(KOKType.label.weight(.semibold))
+                .foregroundStyle(KOKColor.inkSecondary)
+
+            Spacer(minLength: 8)
+
+            if let hint {
+                Text(hint)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkMuted)
+            }
+
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(
+                        KOKLinkButtonStyle(
+                            color: actionIsDestructive ? KOKColor.danger : KOKAccent.strong
+                        )
+                    )
+                    .disabled(actionDisabled)
+                    .opacity(actionDisabled ? 0.45 : 1)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.top, 16)
+        .padding(.bottom, 7)
+    }
+}
+
+struct SettingsCard<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KOKColor.surface,
+            in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                .stroke(KOKColor.hairline, lineWidth: 1)
+        )
+        .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
+    }
+}
+
+extension View {
+    func settingsCard() -> some View {
+        self
+            .background(
+                KOKColor.surface,
+                in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                    .stroke(KOKColor.hairline, lineWidth: 1)
+            )
+            .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
+    }
+}
+
+struct SettingsRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(KOKColor.hairline)
+            .frame(height: 1)
+            .padding(.leading, KOKSettings.rowPaddingH)
+    }
+}
+
+/// 分组说明，四页统一用同一种字重、颜色与行距。
+struct SettingsNote: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(KOKType.caption)
+            .foregroundStyle(KOKColor.inkMuted)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 2)
+            .padding(.top, 7)
+    }
+}
+
+// MARK: - 行
+
+struct SettingsRow<Trailing: View>: View {
+    let title: String
+    var subtitle: String?
+    private let trailing: Trailing
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(KOKType.control)
+                    .foregroundStyle(isEnabled ? KOKColor.ink : KOKColor.inkMuted)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(KOKType.caption)
+                        .foregroundStyle(isEnabled ? KOKColor.inkSecondary : KOKColor.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 12)
+            trailing
+        }
+        .padding(.horizontal, KOKSettings.rowPaddingH)
+        .padding(.vertical, KOKSettings.rowPaddingV)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 无标题的自由行，用来放输入框、操作按钮或说明。
+struct SettingsRawRow<Content: View>: View {
+    private let content: Content
+    private let verticalPadding: CGFloat
+
+    init(verticalPadding: CGFloat = KOKSettings.rowPaddingV, @ViewBuilder content: () -> Content) {
+        self.verticalPadding = verticalPadding
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .padding(.horizontal, KOKSettings.rowPaddingH)
+            .padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsToggleRow: View {
+    let title: String
+    var subtitle: String? = nil
+    @Binding var isOn: Bool
+
+    init(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) {
+        self.title = title
+        self.subtitle = subtitle
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        SettingsRow(title, subtitle: subtitle) {
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityLabel(title)
+        }
+    }
+}
+
+/// 左侧固定标签宽度的输入行，保证同一张卡片里输入框左边缘对齐。
+struct SettingsFieldRow<Content: View>: View {
+    let title: String
+    private let content: Content
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(title)
+                .font(KOKType.control)
+                .foregroundStyle(isEnabled ? KOKColor.ink : KOKColor.inkMuted)
+                .frame(width: KOKSettings.fieldLabelWidth, alignment: .leading)
+
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, KOKSettings.rowPaddingH)
+        .padding(.vertical, KOKSettings.rowPaddingV)
+    }
+}
+
+struct SettingsPermissionRow: View {
+    let title: String
+    let granted: Bool
+    var grantedText: String = "已授权"
+    var actionTitle: String = "去授权"
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(granted ? KOKColor.success : KOKColor.warning)
+                .frame(width: 20)
+
+            Text(title)
+                .font(KOKType.control)
+                .foregroundStyle(KOKColor.ink)
+
+            Spacer(minLength: 8)
+
+            if granted {
+                Text(grantedText)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.success)
+            } else if let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(KOKSubtleButtonStyle())
+            }
+        }
+        .padding(.horizontal, KOKSettings.rowPaddingH)
+        .padding(.vertical, 6)
+        .frame(minHeight: 38)
+    }
+}
+
+/// 多选列表里的一行：复选框 + 名称 + 等宽 ID。
+/// 用在「添加服务商」和「获取模型」弹窗里，两处保持同一套排版。
+struct SettingsCheckRow: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(KOKColor.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(detail)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .lineLimit(1)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .padding(.horizontal, KOKSettings.rowPaddingH)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - 输入框
+
+struct SettingsTextField: View {
+    var placeholder: String = ""
+    @Binding var text: String
+    var isSecure = false
+    var onSubmit: (() -> Void)? = nil
+
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Group {
+            if isSecure {
+                SecureField(placeholder, text: $text)
+                    .focused($focused)
+                    .onSubmit { onSubmit?() }
+            } else {
+                TextField(placeholder, text: $text)
+                    .focused($focused)
+                    .onSubmit { onSubmit?() }
+            }
+        }
+        .textFieldStyle(.plain)
+        .font(.system(size: 12.5))
+        .foregroundStyle(KOKColor.ink)
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(
+            KOKColor.surfaceSubtle,
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    focused ? KOKAccent.base.opacity(0.85) : KOKColor.hairline,
+                    lineWidth: focused ? 1.5 : 1
+                )
+        )
+        .shadow(color: focused ? KOKAccent.base.opacity(0.12) : .clear, radius: 3)
+        .focusEffectDisabled()
+        .animation(KOKMotion.quick, value: focused)
+    }
+}
+
+struct SettingsTextEditor: View {
+    @Binding var text: String
+    var height: CGFloat = 140
+
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(KOKColor.ink)
+            .scrollContentBackground(.hidden)
+            .padding(8)
+            .frame(height: height)
+            .background(
+                KOKColor.surfaceSubtle,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        focused ? KOKAccent.base.opacity(0.85) : KOKColor.hairline,
+                        lineWidth: focused ? 1.5 : 1
+                    )
+            )
+            .focused($focused)
+            .focusEffectDisabled()
+            .animation(KOKMotion.quick, value: focused)
+    }
+}
+
+// MARK: - 文字链接按钮
+
+struct KOKLinkButtonStyle: ButtonStyle {
+    var color: Color = KOKAccent.strong
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, color: color)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        let color: Color
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(KOKType.label.weight(.semibold))
+                .foregroundStyle(color.opacity(isEnabled ? (configuration.isPressed ? 0.62 : 1) : 0.45))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(
+                    hovering && isEnabled ? KOKColor.hoverFill : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .onHover { hovering = isEnabled && $0 }
+                .animation(KOKMotion.quick, value: hovering)
+        }
+    }
+}

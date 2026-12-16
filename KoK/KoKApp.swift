@@ -193,8 +193,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.button?.performClick(nil)
             statusItem?.menu = nil
         } else {
-            // 左键 → 打开提问（最高频动作）；设置收进右键菜单
-            ChatPanelController.shared.openChat()
+            // 左键 → 打开设置；打开提问仍在右键菜单和全局快捷键里
+            showSettings(tab: nil)
         }
     }
     

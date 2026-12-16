@@ -121,8 +121,8 @@ struct OnboardingView: View {
             commandRow(
                 index: 3,
                 title: "说话直接落字",
-                subtitle: "整理后落入当前光标",
-                shortcut: shortcut(for: .voiceTyping)
+                subtitle: "点按 Fn 开始，整理后落入当前光标",
+                shortcut: "Fn"
             )
         }
         .background(

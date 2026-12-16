@@ -6,7 +6,7 @@
 //  而是把整理后的文字直接插回当前光标。
 //
 //  第一版的范围刻意很小：
-//  - 按住 ⌥V，或点按 Fn 开始/再点结束；
+//  - 点按 Fn 开始/再点结束（可设为按住）；
 //  - 可选地用当前对话引擎做一次轻量整理；
 //  - 通过剪贴板 + ⌘V 插入目标 App，插入失败就把文字放回 KoK 输入框。
 //
@@ -19,20 +19,6 @@ import SwiftUI
 @MainActor
 final class VoiceTypingController {
     static let shared = VoiceTypingController()
-
-    /// 谁按下了这次说话：全局快捷键还是 Fn。
-    /// 两个入口同时按到时，只让启动它的那个入口负责松手收尾。
-    enum Trigger {
-        case shortcut
-        case functionKey
-
-        var name: String {
-            switch self {
-            case .shortcut: return "shortcut"
-            case .functionKey: return "fn"
-            }
-        }
-    }
 
     /// Fn 的两种触发方式：点按开关（和 Typeless 一样）或按住说话。
     enum FnMode: String, CaseIterable, Identifiable {
@@ -68,7 +54,6 @@ final class VoiceTypingController {
     private var resetTask: Task<Void, Never>?
     private var maxDurationTask: Task<Void, Never>?
     private var isPressed = false
-    private var activeTrigger: Trigger?
     private var targetApp: NSRunningApplication?
     private var recordingStartedAt: Date?
 
@@ -95,8 +80,8 @@ final class VoiceTypingController {
 
     // MARK: - 热键
 
-    func keyDown(_ trigger: Trigger = .shortcut) {
-        guard model.phase == .idle, finalizeTask == nil, activeTrigger == nil else { return }
+    private func beginSession() {
+        guard model.phase == .idle, finalizeTask == nil, !isPressed else { return }
 
         // 和 ⌘3 的语音提问互斥：两边同时开 AVAudioEngine 会抢麦克风。
         if ChatPanelController.shared.viewModel.isListening
@@ -111,12 +96,11 @@ final class VoiceTypingController {
         model.message = ""
         model.phase = .requestingPermission
         isPressed = true
-        activeTrigger = trigger
         recordingStartedAt = nil
-        let isToggle = trigger == .functionKey && fnMode == .toggle
+        let isToggle = fnMode == .toggle
         let escapeHint = Permissions.accessibilityTrusted ? " · Esc 取消" : ""
         model.finishHint = (isToggle ? "再按 Fn 结束" : "松开后插入光标") + escapeHint
-        Diagnostics.log("voice-typing: down trigger=\(trigger.name) target=\(target.localizedName ?? "unknown")")
+        Diagnostics.log("voice-typing: down target=\(target.localizedName ?? "unknown")")
         resetTask?.cancel()
         resetTask = nil
         hud.show()
@@ -137,7 +121,7 @@ final class VoiceTypingController {
                 }
             }
 
-            guard !Task.isCancelled, self.isPressed, self.activeTrigger == trigger else {
+            guard !Task.isCancelled, self.isPressed else {
                 self.cancelPendingStart()
                 return
             }
@@ -171,11 +155,10 @@ final class VoiceTypingController {
         }
     }
 
-    func keyUp(_ trigger: Trigger = .shortcut) {
-        guard isPressed, activeTrigger == trigger else { return }
-        Diagnostics.log("voice-typing: up trigger=\(trigger.name) phase=\(model.phase)")
+    private func endSession() {
+        guard isPressed else { return }
+        Diagnostics.log("voice-typing: up phase=\(model.phase)")
         isPressed = false
-        activeTrigger = nil
 
         switch model.phase {
         case .listening:
@@ -197,24 +180,24 @@ final class VoiceTypingController {
         switch fnMode {
         case .toggle:
             if model.phase == .idle, finalizeTask == nil {
-                keyDown(.functionKey)
-            } else if activeTrigger == .functionKey,
+                beginSession()
+            } else if isPressed,
                       model.phase == .requestingPermission || model.phase == .preparing || model.phase == .listening {
-                keyUp(.functionKey)
+                endSession()
             }
         case .hold:
-            keyDown(.functionKey)
+            beginSession()
         }
     }
 
     func functionKeyUp() {
         guard fnMode == .hold else { return }
-        keyUp(.functionKey)
+        endSession()
     }
 
     /// Fn 监听被关闭（用户关了开关）时，收掉正在进行的 Fn 会话。
     func functionKeyMonitorStopped() {
-        keyUp(.functionKey)
+        endSession()
     }
 
     // MARK: - 结束 → 转写 → 整理 → 插入
@@ -506,7 +489,6 @@ final class VoiceTypingController {
         model.finishHint = ""
         targetApp = nil
         recordingStartedAt = nil
-        activeTrigger = nil
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide()
@@ -527,7 +509,6 @@ final class VoiceTypingController {
         voice.cancel()
 
         isPressed = false
-        activeTrigger = nil
         targetApp = nil
         recordingStartedAt = nil
         model.phase = .idle
@@ -572,7 +553,6 @@ final class VoiceTypingController {
         model.finishHint = ""
         targetApp = nil
         isPressed = false
-        activeTrigger = nil
         recordingStartedAt = nil
         startTask = nil
         escapeMonitor.stop()
@@ -587,7 +567,6 @@ final class VoiceTypingController {
             guard !Task.isCancelled else { return }
             guard let self, self.model.phase == .listening else { return }
             self.isPressed = false
-            self.activeTrigger = nil
             self.finish()
         }
     }

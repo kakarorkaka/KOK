@@ -259,7 +259,6 @@ struct GeneralSettingsTab: View {
         switch action {
         case .translate: return "翻译选中内容"
         case .chat: return "提问 / 语音"
-        case .voiceTyping: return "语音输入"
         case .screenshot: return "截图并复制"
         }
     }
@@ -268,7 +267,6 @@ struct GeneralSettingsTab: View {
         switch action {
         case .translate: return "选中任意文字后按下快捷键"
         case .chat: return "点按打开面板，按住说话"
-        case .voiceTyping: return "按住说话，整理后落入光标"
         case .screenshot: return "框选屏幕区域，直接复制到剪贴板"
         }
     }

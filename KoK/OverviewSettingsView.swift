@@ -222,9 +222,8 @@ struct OverviewSettingsTab: View {
 
         append(.translate, id: "translate", title: "翻译")
         append(.chat, id: "chat", title: "提问 / 语音")
-        append(.voiceTyping, id: "voice", title: "语音输入")
         if voiceTypingFnEnabled {
-            items.append(ShortcutItem(id: "fn", title: "听写", shortcut: "Fn"))
+            items.append(ShortcutItem(id: "fn", title: "语音输入", shortcut: "Fn"))
         }
         append(.screenshot, id: "screenshot", title: "截图并复制")
         return items

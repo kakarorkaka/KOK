@@ -141,7 +141,7 @@ struct VoiceSettingsTab: View {
                     }
                 }
             }
-            SettingsNote("Fn 默认点按一次开始、再点一次结束；⌥V 仍然是按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。macOS 26 上优先使用 SpeechAnalyzer，较旧系统或模型尚未就绪时回落到 SFSpeechRecognizer；切换语言后首次使用会先准备模型。语音整理模型可单独固定；关闭思考目前只对 DeepSeek 官方 API 生效。")
+            SettingsNote("Fn 默认点按一次开始、再点一次结束，可在上面改成按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。macOS 26 上优先使用 SpeechAnalyzer，较旧系统或模型尚未就绪时回落到 SFSpeechRecognizer；切换语言后首次使用会先准备模型。语音整理模型可单独固定；关闭思考目前只对 DeepSeek 官方 API 生效。")
             SettingsNote("整理力度越高，改写越多；每次整理都会在本地校验数字、时间、术语和语言，发现遗漏或改写会尝试自动修复，修不回来就插入原始转写。")
 
             SettingsSectionHeader("个人词典", hint: "保存在本机")

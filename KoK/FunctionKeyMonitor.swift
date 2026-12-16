@@ -10,7 +10,7 @@
 //  仍然装着 NSEvent 的全局 + 本地 flagsChanged 监听作为降级路径。
 //
 //  注意：这个监听只负责「按下/松开」，录音的启停、录音失败兜底
-//  都仍然由 VoiceTypingController 管理；两个入口通过 Trigger 互斥。
+//  都仍然由 VoiceTypingController 管理；和 ⌘3 语音提问的互斥也在那里。
 //
 
 import AppKit

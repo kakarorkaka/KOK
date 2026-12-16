@@ -301,7 +301,9 @@ class LLMClient {
     func completeWithUsage(
         messages: [ChatMessage],
         using config: EngineConfig,
-        disableThinking: Bool = false
+        disableThinking: Bool = false,
+        temperature: Double? = nil,
+        topP: Double? = nil
     ) async throws -> LLMCompletion {
         let apiKey = config.resolvedAPIKey
         guard !apiKey.isEmpty else { throw ServiceError.missingAPIKey(config.name) }
@@ -313,13 +315,22 @@ class LLMClient {
                 apiKey: apiKey,
                 messages: messages,
                 stream: false,
-                disableThinking: disableThinking && Self.isDeepSeekAPI(config)
+                disableThinking: disableThinking && Self.isDeepSeekAPI(config),
+                temperature: temperature,
+                topP: topP
             )
             let data = try await send(request, engine: config.name)
             return try parseOpenAI(data, engine: config.name)
             
         case .gemini:
-            let request = try makeGeminiRequest(config: config, apiKey: apiKey, messages: messages, stream: false)
+            let request = try makeGeminiRequest(
+                config: config,
+                apiKey: apiKey,
+                messages: messages,
+                stream: false,
+                temperature: temperature,
+                topP: topP
+            )
             let data = try await send(request, engine: config.name)
             return try parseGemini(data, engine: config.name)
             
@@ -422,7 +433,9 @@ class LLMClient {
         apiKey: String,
         messages: [ChatMessage],
         stream: Bool,
-        disableThinking: Bool = false
+        disableThinking: Bool = false,
+        temperature: Double? = nil,
+        topP: Double? = nil
     ) throws -> URLRequest {
         guard let url = URL(string: config.apiURL) else { throw URLError(.badURL) }
         
@@ -442,6 +455,8 @@ class LLMClient {
         ]
         if stream { body["stream"] = true }
         if disableThinking { body["thinking"] = ["type": "disabled"] }
+        if let temperature { body["temperature"] = temperature }
+        if let topP { body["top_p"] = topP }
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -474,7 +489,9 @@ class LLMClient {
         config: EngineConfig,
         apiKey: String,
         messages: [ChatMessage],
-        stream: Bool
+        stream: Bool,
+        temperature: Double? = nil,
+        topP: Double? = nil
     ) throws -> URLRequest {
         let method = stream ? "streamGenerateContent" : "generateContent"
         var urlString = config.apiURL.replacingOccurrences(of: "{{MODEL}}", with: config.modelName)
@@ -507,7 +524,12 @@ class LLMClient {
             }
         }
         
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["contents": contents])
+        var body: [String: Any] = ["contents": contents]
+        var generationConfig: [String: Any] = [:]
+        if let temperature { generationConfig["temperature"] = temperature }
+        if let topP { generationConfig["topP"] = topP }
+        if !generationConfig.isEmpty { body["generationConfig"] = generationConfig }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
     

@@ -15,6 +15,7 @@ struct VoiceSettingsTab: View {
     @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
     @AppStorage("voice_typing_fn_mode") private var voiceTypingFnMode = VoiceTypingController.FnMode.toggle.rawValue
     @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
+    @AppStorage(VoicePolishLevel.defaultsKey) private var polishLevelRaw = VoicePolishLevel.standard.rawValue
     @AppStorage("voice_typing_app_tone") private var voiceTypingAppTone = true
     @AppStorage("voice_typing_disable_thinking") private var disableThinking = true
     @AppStorage("voice_history_retention_days") private var historyRetentionDays = VoiceHistoryStore.defaultRetentionDays
@@ -79,6 +80,20 @@ struct VoiceSettingsTab: View {
                     SettingsToggleRow("语音输入后 AI 整理", isOn: $voiceTypingPolish)
 
                     SettingsRowDivider()
+                    SettingsRow("整理力度", subtitle: VoicePolishLevel(rawValue: polishLevelRaw)?.detail ?? VoicePolishLevel.standard.detail) {
+                        Picker("", selection: $polishLevelRaw) {
+                            ForEach(VoicePolishLevel.allCases) { level in
+                                Text(level.title).tag(level.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                        .accessibilityLabel("整理力度")
+                    }
+                    .disabled(!voiceTypingPolish)
+
+                    SettingsRowDivider()
                     SettingsToggleRow("按目标 App 调整语气", isOn: $voiceTypingAppTone)
                         .disabled(!voiceTypingPolish)
 
@@ -127,6 +142,7 @@ struct VoiceSettingsTab: View {
                 }
             }
             SettingsNote("Fn 默认点按一次开始、再点一次结束；⌥V 仍然是按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。macOS 26 上优先使用 SpeechAnalyzer，较旧系统或模型尚未就绪时回落到 SFSpeechRecognizer；切换语言后首次使用会先准备模型。语音整理模型可单独固定；关闭思考目前只对 DeepSeek 官方 API 生效。")
+            SettingsNote("整理力度越高，改写越多；每次整理都会在本地校验数字、时间、术语和语言，发现遗漏或改写会尝试自动修复，修不回来就插入原始转写。")
 
             SettingsSectionHeader("个人词典", hint: "保存在本机")
             SettingsCard {
@@ -247,7 +263,7 @@ struct VoiceSettingsTab: View {
                         SettingsRowDivider()
                         metricRow("转写 / AI 整理 P50", "\(formatLatency(summary.sttLatencyP50)) / \(formatLatency(summary.llmLatencyP50))")
                         SettingsRowDivider()
-                        metricRow("AI 整理生效", "\(summary.aiAppliedCount) / \(summary.usedAICount)")
+                        metricRow("AI 整理有改动", "\(summary.aiAppliedCount) / \(summary.usedAICount)")
                     } else {
                         SettingsRawRow {
                             Text("还没有性能数据，用几次语音输入后回来查看")

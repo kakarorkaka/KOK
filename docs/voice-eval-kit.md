@@ -98,6 +98,38 @@ HUD 是否显示「已插入」、有没有回退面板；5.9 的「设置 ▸ �
 > 离线评测需要复用系统语音识别的文件识别能力；如果 macOS 对测试进程再要一次「语音识别」授权，
 > 可能需要你点一次允许。原始音频只在本机使用，转写文字才会发给你当前配置的模型。
 
+## 只对比整理档位 / 提示词（跳过识别）
+
+如果已经有一批原始转写，不需要重新跑语音识别，可以直接对比整理结果。
+在 manifest 的每条记录里加 `transcript` 字段：
+
+```json
+[
+  {
+    "id": "F01",
+    "file": "/path/F01.m4a",
+    "targetApp": "微信",
+    "reference": "逐字参考",
+    "transcript": "已经拿到的原始转写"
+  }
+]
+```
+
+然后运行（`KOK_EVAL_LEVEL` 可选 `light` / `standard` / `formal`）：
+
+```bash
+KOK_EVAL_MANIFEST=/path/to/transcript-manifest.json \
+KOK_EVAL_OUTPUT=/path/to/polish-eval.jsonl \
+KOK_EVAL_LEVEL=standard \
+build/ci/Build/Products/Debug/KoK.app/Contents/MacOS/KoK
+```
+
+带 `transcript` 的条目会跳过文件识别（输出里的 `sttBackend` 为 `provided`），
+走和实时听写相同的整理流程、模型和 8 秒总预算。JSONL 中额外记录
+`polishLevel`、`rawGuardViolations`、`finalGuardViolations` 和 `polishRepairAttempted`，
+用来对比不同档位、提示词、温度或模型的整理收益与事实丢失情况。
+这种方式只比较整理，不覆盖识别错误；正式结论仍需要用真实录音复测。
+
 ## 录完后
 
 把文件放进 `/Users/kakar/Documents/kok-eval/audio/`，并在 `notes.md` 里写：

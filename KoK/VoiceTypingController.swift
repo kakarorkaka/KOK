@@ -60,7 +60,6 @@ final class VoiceTypingController {
     let voice: VoiceInputService
 
     private let hud: VoiceTypingHUDController
-    private let llm = LLMClient()
     private let engineManager = EngineManager.shared
     private let escapeMonitor = VoiceEscapeMonitor()
 
@@ -285,13 +284,31 @@ final class VoiceTypingController {
                 modelName = config.modelName
                 disabledThinking = self.cleanupDisableThinking
                 self.model.phase = .polishing
+                let context = VoicePolishContext(
+                    level: VoicePolishLevel.current(),
+                    appName: target?.localizedName,
+                    bundleIdentifier: target?.bundleIdentifier,
+                    terms: VoiceDictionaryStore.shared.terms,
+                    appToneEnabled: self.appToneEnabled
+                )
                 let llmStart = Date()
-                let completion = await self.polishWithTimeout(cleaned, using: config, target: target)
+                let outcome = await VoicePolishFlow.run(
+                    raw: cleaned,
+                    context: context,
+                    config: config,
+                    disableThinking: self.cleanupDisableThinking,
+                    timeout: Self.polishTimeoutSeconds
+                )
                 llmLatency = Date().timeIntervalSince(llmStart)
-                usage = completion?.usage
-                if let polished = completion?.text, !polished.isEmpty {
+                usage = outcome.usage
+                if let polished = outcome.text, !polished.isEmpty {
                     finalText = polished
-                    aiApplied = true
+                    aiApplied = finalText != cleaned
+                }
+                if outcome.failure != nil || outcome.repairAttempted {
+                    Diagnostics.log(
+                        "voice-typing: polish level=\(context.level.rawValue) repairAttempted=\(outcome.repairAttempted) fallback=\(outcome.failure != nil)"
+                    )
                 }
             }
 
@@ -411,54 +428,6 @@ final class VoiceTypingController {
 
     private var cleanupDisableThinking: Bool {
         UserDefaults.standard.object(forKey: "voice_typing_disable_thinking") as? Bool ?? true
-    }
-
-    private func systemPrompt(for target: NSRunningApplication?) -> String {
-        VoicePolishPrompt.systemPrompt(
-            appName: target?.localizedName,
-            bundleIdentifier: target?.bundleIdentifier,
-            terms: VoiceDictionaryStore.shared.terms,
-            appToneEnabled: appToneEnabled
-        )
-    }
-
-    private func polish(
-        _ text: String,
-        using config: EngineConfig,
-        target: NSRunningApplication?
-    ) async throws -> LLMCompletion {
-        let messages = [
-            ChatMessage(role: .system, content: systemPrompt(for: target)),
-            ChatMessage(role: .user, content: text)
-        ]
-        let completion = try await llm.completeWithUsage(
-            messages: messages,
-            using: config,
-            disableThinking: cleanupDisableThinking
-        )
-        return LLMCompletion(
-            text: completion.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            usage: completion.usage
-        )
-    }
-
-    private func polishWithTimeout(
-        _ text: String,
-        using config: EngineConfig,
-        target: NSRunningApplication?
-    ) async -> LLMCompletion? {
-        await withTaskGroup(of: LLMCompletion?.self) { group in
-            group.addTask { @MainActor in
-                try? await self.polish(text, using: config, target: target)
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(Self.polishTimeoutSeconds * 1_000_000_000))
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
     }
 
     private func insert(

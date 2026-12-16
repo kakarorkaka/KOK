@@ -131,7 +131,7 @@ struct OverviewSettingsTab: View {
                 OverviewMetricCard(
                     value: OverviewFormat.percent(stats.aiAppliedRate).value,
                     unit: OverviewFormat.percent(stats.aiAppliedRate).unit,
-                    title: "AI 整理生效率",
+                    title: "AI 整理改动率",
                     help: aiRateHelp
                 )
                 OverviewMetricCard(
@@ -150,7 +150,7 @@ struct OverviewSettingsTab: View {
         guard stats.usedAICount30d > 0 else {
             return "近 30 天还没有使用 AI 整理"
         }
-        return "近 30 天使用 AI 整理 \(stats.usedAICount30d) 次，其中 \(stats.aiAppliedCount30d) 次生效"
+        return "近 30 天使用 AI 整理 \(stats.usedAICount30d) 次，其中 \(stats.aiAppliedCount30d) 次文本实际发生改动"
     }
 
     // MARK: - 右栏

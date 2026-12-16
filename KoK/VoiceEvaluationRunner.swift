@@ -19,6 +19,8 @@ private struct VoiceEvalManifestEntry: Codable {
     let file: String
     let targetApp: String
     let reference: String?
+    /// 可选：直接给原始转写，跳过语音识别，用于快速对比提示词和整理档位。
+    let transcript: String?
 }
 
 private struct VoiceEvalRecord: Codable {
@@ -31,6 +33,10 @@ private struct VoiceEvalRecord: Codable {
     let finalText: String
     let cleanupOutcome: String
     let cleanupError: String?
+    let polishLevel: String?
+    let polishRepairAttempted: Bool?
+    let rawGuardViolations: [String]?
+    let finalGuardViolations: [String]?
 
     let modelName: String?
     let disableThinking: Bool?
@@ -51,12 +57,6 @@ private struct VoiceEvalRecord: Codable {
     let rawChars: Int
     let finalChars: Int
     let createdAt: Date
-}
-
-private enum CleanupAttempt {
-    case success(LLMCompletion)
-    case failure(String)
-    case timeout
 }
 
 @MainActor
@@ -136,6 +136,16 @@ enum VoiceEvaluationRunner {
         let disableThinking = thinkingOverride
             ?? (UserDefaults.standard.object(forKey: "voice_typing_disable_thinking") as? Bool ?? true)
         let timeout = Double(env["KOK_EVAL_TIMEOUT_SECONDS"] ?? "") ?? 8
+        let polishLevel: VoicePolishLevel
+        if let requestedLevel = env["KOK_EVAL_LEVEL"]?.lowercased(), !requestedLevel.isEmpty {
+            guard let parsedLevel = VoicePolishLevel(rawValue: requestedLevel) else {
+                print("unsupported KOK_EVAL_LEVEL=\(requestedLevel); use light, standard or formal")
+                return 2
+            }
+            polishLevel = parsedLevel
+        } else {
+            polishLevel = VoicePolishLevel.current()
+        }
 
         // 和实时听写一样：自定义词典 + 服务商/模型名 作为识别提示。
         let engineTerms = engineManager.providers.flatMap { provider in
@@ -150,7 +160,7 @@ enum VoiceEvaluationRunner {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
 
-        print("eval: entries=\(entries.count) locale=\(locale) stt=\(sttBackend) ai=\(aiEnabled) thinkingDisabled=\(disableThinking) engine=\(cleanupEngine?.name ?? "nil")")
+        print("eval: entries=\(entries.count) locale=\(locale) stt=\(sttBackend) ai=\(aiEnabled) thinkingDisabled=\(disableThinking) level=\(polishLevel.rawValue) engine=\(cleanupEngine?.name ?? "nil")")
 
         for entry in entries {
             let filePath = entry.file.hasPrefix("/")
@@ -162,40 +172,51 @@ enum VoiceEvaluationRunner {
             let start = Date()
             var raw = ""
             var sttError: String?
-            do {
-                let text: String
-                if sttBackend == "speechanalyzer" {
-                    if #available(macOS 26.0, *) {
-                        text = try await VoiceFileRecognizer.transcribeWithSpeechAnalyzer(
+            var recordSTTBackend = sttBackend
+            var sttLatency: TimeInterval = 0
+
+            if let transcript = entry.transcript {
+                raw = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                recordSTTBackend = "provided"
+            } else {
+                do {
+                    let text: String
+                    if sttBackend == "speechanalyzer" {
+                        if #available(macOS 26.0, *) {
+                            text = try await VoiceFileRecognizer.transcribeWithSpeechAnalyzer(
+                                url: audioURL,
+                                localeIdentifier: locale,
+                                contextualStrings: contextualStrings
+                            )
+                        } else {
+                            throw VoiceFileRecognitionError.speechAnalyzerUnavailable
+                        }
+                    } else {
+                        text = try await VoiceFileRecognizer.transcribe(
                             url: audioURL,
                             localeIdentifier: locale,
-                            contextualStrings: contextualStrings
+                            contextualStrings: contextualStrings,
+                            requiresOnDevice: onDeviceOverride
                         )
-                    } else {
-                        throw VoiceFileRecognitionError.speechAnalyzerUnavailable
                     }
-                } else {
-                    text = try await VoiceFileRecognizer.transcribe(
-                        url: audioURL,
-                        localeIdentifier: locale,
-                        contextualStrings: contextualStrings,
-                        requiresOnDevice: onDeviceOverride
-                    )
+                    raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                } catch {
+                    sttError = error.localizedDescription
                 }
-                raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            } catch {
-                sttError = error.localizedDescription
+                sttLatency = Date().timeIntervalSince(start)
             }
-            let sttLatency = Date().timeIntervalSince(start)
 
             var finalText = raw
             var cleanupOutcome = "disabled"
             var cleanupError: String?
             var llmLatency: TimeInterval?
             var promptChars: Int?
-            var completion: LLMCompletion?
+            var usage: LLMUsage?
             var modelName: String?
             var effectiveDisableThinking: Bool?
+            var rawGuardViolations: [String]?
+            var finalGuardViolations: [String]?
+            var repairAttempted: Bool?
 
             if let sttError {
                 cleanupOutcome = "sttError"
@@ -213,10 +234,14 @@ enum VoiceEvaluationRunner {
                         raw: raw, final: finalText, outcome: cleanupOutcome,
                         error: cleanupError, modelName: nil, disableThinking: nil,
                         aiEnabled: aiEnabled, appToneEnabled: appToneEnabled,
-                        locale: locale, sttBackend: sttBackend,
+                        locale: locale, sttBackend: recordSTTBackend,
                         audioDuration: audioDuration,
                         sttLatency: sttLatency, llmLatency: nil,
-                        promptChars: nil, completion: nil,
+                        promptChars: nil, usage: nil,
+                        polishLevel: polishLevel.rawValue,
+                        repairAttempted: nil,
+                        rawGuardViolations: nil,
+                        finalGuardViolations: nil,
                         outputHandle: outputHandle, encoder: encoder
                     )
                     print("\(entry.id): sttOK chars=\(raw.count) cleanup=noEngine")
@@ -225,45 +250,57 @@ enum VoiceEvaluationRunner {
 
                 modelName = config.modelName
                 effectiveDisableThinking = disableThinking
-                let prompt = VoicePolishPrompt.systemPrompt(
+                promptChars = VoicePolishPrompt.systemPrompt(
                     appName: entry.targetApp,
                     bundleIdentifier: nil,
                     terms: VoiceDictionaryStore.shared.terms,
-                    appToneEnabled: appToneEnabled
-                )
-                promptChars = prompt.count
-                let messages = [
-                    ChatMessage(role: .system, content: prompt),
-                    ChatMessage(role: .user, content: raw)
-                ]
+                    appToneEnabled: appToneEnabled,
+                    level: polishLevel
+                ).count
 
                 let llmStart = Date()
-                let attempt = await Self.completeWithTimeout(
-                    messages: messages,
-                    using: config,
+                let outcome = await VoicePolishFlow.run(
+                    raw: raw,
+                    context: VoicePolishContext(
+                        level: polishLevel,
+                        appName: entry.targetApp,
+                        bundleIdentifier: nil,
+                        terms: VoiceDictionaryStore.shared.terms,
+                        appToneEnabled: appToneEnabled
+                    ),
+                    config: config,
                     disableThinking: disableThinking,
-                    seconds: timeout
+                    timeout: timeout
                 )
                 llmLatency = Date().timeIntervalSince(llmStart)
+                usage = outcome.usage
+                rawGuardViolations = outcome.initialViolations.map(\.repairDescription)
+                finalGuardViolations = outcome.finalViolations.map(\.repairDescription)
+                repairAttempted = outcome.repairAttempted
 
-                switch attempt {
-                case .success(let result):
-                    completion = result
-                    let polished = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if polished.isEmpty {
+                if let polished = outcome.text, !polished.isEmpty {
+                    finalText = polished
+                    cleanupOutcome = "success"
+                    cleanupError = nil
+                } else {
+                    finalText = raw
+                    switch outcome.failure {
+                    case .timeout:
+                        cleanupOutcome = "timeout"
+                        cleanupError = "整理超过 \(String(format: "%.1f", timeout)) 秒，线上会回退到原始转写"
+                    case .error(let message):
+                        cleanupOutcome = "error"
+                        cleanupError = message
+                    case .empty:
                         cleanupOutcome = "empty"
                         cleanupError = "整理结果为空"
-                    } else {
-                        finalText = polished
-                        cleanupOutcome = "success"
-                        cleanupError = nil
+                    case .guardRejected(let violations):
+                        cleanupOutcome = "guardRejected"
+                        cleanupError = violations.map(\.repairDescription).joined(separator: "；")
+                    case nil:
+                        cleanupOutcome = "empty"
+                        cleanupError = "没有整理结果"
                     }
-                case .failure(let message):
-                    cleanupOutcome = "error"
-                    cleanupError = message
-                case .timeout:
-                    cleanupOutcome = "timeout"
-                    cleanupError = "整理超过 \(String(format: "%.1f", timeout)) 秒，线上会回退到原始转写"
                 }
             } else {
                 cleanupOutcome = "disabled"
@@ -277,13 +314,17 @@ enum VoiceEvaluationRunner {
                 error: cleanupError, modelName: modelName,
                 disableThinking: effectiveDisableThinking,
                 aiEnabled: aiEnabled, appToneEnabled: appToneEnabled,
-                locale: locale, sttBackend: sttBackend,
+                locale: locale, sttBackend: recordSTTBackend,
                 audioDuration: audioDuration,
                 sttLatency: sttLatency, llmLatency: llmLatency,
-                promptChars: promptChars, completion: completion,
+                promptChars: promptChars, usage: usage,
+                polishLevel: polishLevel.rawValue,
+                repairAttempted: repairAttempted,
+                rawGuardViolations: rawGuardViolations,
+                finalGuardViolations: finalGuardViolations,
                 outputHandle: outputHandle, encoder: encoder
             )
-            print("\(entry.id): duration=\(String(format: "%.1f", audioDuration ?? 0))s rawChars=\(raw.count) cleanup=\(cleanupOutcome) finalChars=\(finalText.count) stt=\(String(format: "%.2f", sttLatency))s llm=\(llmLatency.map { String(format: "%.2f", $0) } ?? "-")s")
+            print("\(entry.id): duration=\(String(format: "%.1f", audioDuration ?? 0))s rawChars=\(raw.count) cleanup=\(cleanupOutcome) finalChars=\(finalText.count) level=\(polishLevel.rawValue) stt=\(String(format: "%.2f", sttLatency))s llm=\(llmLatency.map { String(format: "%.2f", $0) } ?? "-")s")
         }
 
         print("eval done, output=\(outputURL.path)")
@@ -309,7 +350,11 @@ enum VoiceEvaluationRunner {
         sttLatency: TimeInterval,
         llmLatency: TimeInterval?,
         promptChars: Int?,
-        completion: LLMCompletion?,
+        usage: LLMUsage?,
+        polishLevel: String?,
+        repairAttempted: Bool?,
+        rawGuardViolations: [String]?,
+        finalGuardViolations: [String]?,
         outputHandle: FileHandle,
         encoder: JSONEncoder
     ) {
@@ -322,6 +367,10 @@ enum VoiceEvaluationRunner {
             finalText: final,
             cleanupOutcome: outcome,
             cleanupError: error,
+            polishLevel: polishLevel,
+            polishRepairAttempted: repairAttempted,
+            rawGuardViolations: rawGuardViolations,
+            finalGuardViolations: finalGuardViolations,
             modelName: modelName,
             disableThinking: disableThinking,
             aiEnabled: aiEnabled,
@@ -333,10 +382,10 @@ enum VoiceEvaluationRunner {
             llmLatency: llmLatency,
             totalLatency: sttLatency + (llmLatency ?? 0),
             promptChars: promptChars,
-            inputTokens: completion?.usage?.inputTokens,
-            outputTokens: completion?.usage?.outputTokens,
-            cachedInputTokens: completion?.usage?.cachedInputTokens,
-            reasoningTokens: completion?.usage?.reasoningTokens,
+            inputTokens: usage?.inputTokens,
+            outputTokens: usage?.outputTokens,
+            cachedInputTokens: usage?.cachedInputTokens,
+            reasoningTokens: usage?.reasoningTokens,
             rawChars: raw.count,
             finalChars: final.count,
             createdAt: Date()
@@ -345,35 +394,6 @@ enum VoiceEvaluationRunner {
         guard var data = try? encoder.encode(record) else { return }
         data.append(0x0A)
         try? outputHandle.write(contentsOf: data)
-    }
-
-    private static func completeWithTimeout(
-        messages: [ChatMessage],
-        using config: EngineConfig,
-        disableThinking: Bool,
-        seconds: TimeInterval
-    ) async -> CleanupAttempt {
-        await withTaskGroup(of: CleanupAttempt.self) { group in
-            group.addTask { @MainActor in
-                do {
-                    let completion = try await LLMClient().completeWithUsage(
-                        messages: messages,
-                        using: config,
-                        disableThinking: disableThinking
-                    )
-                    return .success(completion)
-                } catch {
-                    return .failure(error.localizedDescription)
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
-                return .timeout
-            }
-            let first = await group.next() ?? .timeout
-            group.cancelAll()
-            return first
-        }
     }
 
     private static func duration(of url: URL) -> TimeInterval? {

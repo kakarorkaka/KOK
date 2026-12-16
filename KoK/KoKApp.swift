@@ -19,6 +19,10 @@ struct KoKApp: App {
         Settings {
             SettingsView()
         }
+        .defaultSize(
+            width: KOKSettingsWindow.defaultWidth,
+            height: KOKSettingsWindow.defaultHeight
+        )
     }
 }
 
@@ -193,8 +197,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.button?.performClick(nil)
             statusItem?.menu = nil
         } else {
-            // 左键 → 打开设置；打开提问仍在右键菜单和全局快捷键里
-            showSettings(tab: nil)
+            // 左键 → 打开设置概览；打开提问仍在右键菜单和全局快捷键里
+            showSettings(tab: .overview)
         }
     }
     
@@ -241,7 +245,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc func openSettings() {
-        showSettings(tab: nil)
+        showSettings(tab: .overview)
     }
 
     @objc func openVoiceSettings() {
@@ -259,13 +263,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 590),
+            contentRect: NSRect(
+                x: 0,
+                y: 0,
+                width: KOKSettingsWindow.defaultWidth,
+                height: KOKSettingsWindow.defaultHeight
+            ),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "KoK 设置"
-        window.contentMinSize = NSSize(width: 900, height: 590)
+        window.contentMinSize = NSSize(
+            width: KOKSettingsWindow.minWidth,
+            height: KOKSettingsWindow.minHeight
+        )
         window.center()
         window.contentView = NSHostingView(rootView: SettingsView())
         window.isReleasedWhenClosed = false

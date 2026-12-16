@@ -3,7 +3,7 @@
 //  KoK
 //
 //  设置窗口共用的版式与控件。
-//  四个页签都走这一套：固定页头 + 圆角卡片 + 分组行。
+//  设置子页走「固定页头 + 圆角卡片 + 分组行」，概览页复用卡片、输入与按钮的语言。
 //  系统语义（TextField / Toggle / Picker / 按钮）保留，只统一外观与节奏。
 //
 
@@ -13,10 +13,17 @@ import SwiftUI
 
 enum KOKSettings {
     static let pagePadding: CGFloat = 28
-    static let contentMaxWidth: CGFloat = 800
+    static let contentMaxWidth: CGFloat = 900
     static let rowPaddingH: CGFloat = 14
     static let rowPaddingV: CGFloat = 9
     static let fieldLabelWidth: CGFloat = 104
+}
+
+enum KOKSettingsWindow {
+    static let defaultWidth: CGFloat = 1080
+    static let defaultHeight: CGFloat = 720
+    static let minWidth: CGFloat = 900
+    static let minHeight: CGFloat = 590
 }
 
 // MARK: - 页头

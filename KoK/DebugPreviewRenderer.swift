@@ -12,16 +12,31 @@ import SwiftUI
 @MainActor
 enum DebugPreviewRenderer {
     static func renderSettingsAndOnboarding() {
+        let settingsSize = NSSize(
+            width: KOKSettingsWindow.defaultWidth,
+            height: KOKSettingsWindow.defaultHeight
+        )
         for tab in SettingsTab.allCases {
             SettingsRouter.shared.tab = tab
             // 设置侧栏使用原生 List；挂到离屏窗口后，AppKit-backed 行才会真正生成。
             renderInWindow(
-                SettingsView().frame(width: 900, height: 590),
-                size: NSSize(width: 900, height: 590),
+                SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
+                size: settingsSize,
                 to: "/tmp/kok-preview-settings-\(tab.rawValue).png"
             )
         }
-        SettingsRouter.shared.tab = .general
+        SettingsRouter.shared.tab = .overview
+
+        // 窄窗口（最小尺寸）也要能看：概览页应自动折成上下布局。
+        let narrowSize = NSSize(
+            width: KOKSettingsWindow.minWidth,
+            height: KOKSettingsWindow.minHeight
+        )
+        renderInWindow(
+            SettingsView().frame(width: narrowSize.width, height: narrowSize.height),
+            size: narrowSize,
+            to: "/tmp/kok-preview-settings-overview-narrow.png"
+        )
 
         let addSheet = AddProviderSheet(
             initialTemplate: ProviderCatalog.all.first { $0.name == "DeepSeek" },

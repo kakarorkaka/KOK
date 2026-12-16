@@ -12,12 +12,13 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置窗口的四个页签
+/// 设置窗口的页签：概览 + 四个设置子页
 enum SettingsTab: String, Hashable, CaseIterable {
-    case general, voice, engine, prompt
+    case overview, general, voice, engine, prompt
 
     var title: String {
         switch self {
+        case .overview: return "概览"
         case .general: return "通用"
         case .voice: return "语音"
         case .engine: return "引擎"
@@ -27,6 +28,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
 
     var iconName: String {
         switch self {
+        case .overview: return "square.grid.2x2"
         case .general: return "slider.horizontal.3"
         case .voice: return "waveform"
         case .engine: return "server.rack"
@@ -38,7 +40,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
 /// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
-    @Published var tab: SettingsTab = .general
+    @Published var tab: SettingsTab = .overview
 }
 
 struct SettingsView: View {
@@ -51,6 +53,8 @@ struct SettingsView: View {
 
             Group {
                 switch selection {
+                case .overview:
+                    OverviewSettingsTab()
                 case .general:
                     GeneralSettingsTab()
                 case .voice:
@@ -63,7 +67,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 900, minHeight: 590)
+        .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
         .background(KOKColor.windowFallback)
         .tint(KOKAccent.base)
         .onAppear { selection = router.tab }
@@ -83,6 +87,23 @@ private struct SettingsSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                KOKBrandMark(size: 30)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("KoK")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(KOKColor.ink)
+                    Text("翻译与语音输入")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(KOKColor.inkSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 6)
+
             List(selection: sidebarSelection) {
                 ForEach(SettingsTab.allCases, id: \.self) { tab in
                     Label(tab.title, systemImage: tab.iconName)
@@ -91,7 +112,7 @@ private struct SettingsSidebar: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            .padding(.top, 8)
+            .padding(.top, 2)
 
             Spacer(minLength: 12)
 

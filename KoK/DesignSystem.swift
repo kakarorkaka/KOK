@@ -42,6 +42,9 @@ enum KOKMotion {
 
 enum KOKType {
     static let display = Font.system(size: 18.5, weight: .semibold)
+    static let hero = Font.system(size: 34, weight: .bold)
+    static let section = Font.system(size: 20, weight: .semibold)
+    static let metric = Font.system(size: 30, weight: .semibold)
     static let title = Font.system(size: 15.5, weight: .semibold)
     static let body = Font.system(size: 14, weight: .regular)
     static let bubble = Font.system(size: 13, weight: .regular)

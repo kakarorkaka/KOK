@@ -151,8 +151,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         
-        // #4: 使用翻译相关图标
-        button.image = NSImage(systemSymbolName: "character.book.closed.fill", accessibilityDescription: "KoK Translator")
+        // 菜单栏使用与「语音」页一致的波形图标，模板渲染自动适配深浅色
+        let icon = NSImage(systemSymbolName: "waveform", accessibilityDescription: "KoK")
+        icon?.isTemplate = true
+        button.image = icon
         
         button.action = #selector(mouseClickHandler)
         button.target = self

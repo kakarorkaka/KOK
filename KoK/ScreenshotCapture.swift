@@ -61,7 +61,7 @@ enum ScreenshotCapture {
         CGRequestScreenCaptureAccess()
     }
     
-    /// 截图确认复制后的结果：界面层用它写提示，并提供「恢复原剪贴板」。
+    /// 截图确认复制后的结果：界面层用它缓存「恢复原剪贴板」所需的快照。
     struct CopyResult {
         let width: Int
         let height: Int

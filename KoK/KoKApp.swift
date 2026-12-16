@@ -170,6 +170,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let shotItem = NSMenuItem(title: "截图", action: #selector(captureScreenshot), keyEquivalent: "")
             menu.addItem(shotItem)
             
+            if ChatPanelController.shared.hasScreenshotClipboardRestore {
+                let restoreItem = NSMenuItem(
+                    title: "恢复原剪贴板",
+                    action: #selector(restoreScreenshotClipboard),
+                    keyEquivalent: ""
+                )
+                restoreItem.target = self
+                menu.addItem(restoreItem)
+            }
+
             menu.addItem(NSMenuItem.separator())
             
             let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
@@ -235,6 +245,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc func captureScreenshot() {
         ChatPanelController.shared.captureScreenshot()
+    }
+
+    @objc func restoreScreenshotClipboard() {
+        ChatPanelController.shared.restoreScreenshotClipboard()
     }
     
     @objc func openSettings() {

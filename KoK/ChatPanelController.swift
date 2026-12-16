@@ -49,6 +49,19 @@ final class ChatPanelController: PanelController {
     
     private var holdTask: Task<Void, Never>?
     private var isHolding = false
+
+    /// 截图复制成功后，恢复原剪贴板的入口只在状态栏菜单里临时保留，不弹提示。
+    private static let screenshotClipboardRestoreLifetime: TimeInterval = 30
+
+    private struct PendingScreenshotClipboardRestore {
+        let snapshot: ClipboardSnapshot
+        let changeCount: Int
+        let expiresAt: Date
+    }
+
+    private var pendingScreenshotClipboardRestore: PendingScreenshotClipboardRestore?
+    private var screenshotClipboardRestoreCleanupTask: Task<Void, Never>?
+
     /// 语音进行期间临时装的全局 Esc 监听（此时面板不抢焦点，本地监听收不到 Esc）
     private let voiceEscapeMonitor: VoiceEscapeMonitor
     
@@ -381,7 +394,7 @@ final class ChatPanelController: PanelController {
                 let outcome = try await ScreenshotCapture.captureWithEditor()
                 switch outcome {
                 case .copied(let result):
-                    showScreenshotSuccess(result)
+                    handleScreenshotCopied(result)
                 case .saved(let url):
                     showScreenshotSaved(url)
                 }
@@ -403,28 +416,57 @@ final class ChatPanelController: PanelController {
         }
     }
 
-    /// 截图成功：状态栏图标闪一下 + 一条写明尺寸的提示，并给一个恢复剪贴板的出口。
-    private func showScreenshotSuccess(_ result: ScreenshotCapture.CopyResult) {
+    /// 截图复制成功：只闪一下状态栏图标，不弹提示；恢复原剪贴板的出口临时留在状态栏菜单。
+    private func handleScreenshotCopied(_ result: ScreenshotCapture.CopyResult) {
         StatusToast.shared.flashStatusIcon()
-        StatusToast.shared.show(
-            message: "已复制截图 \(result.width)×\(result.height)，可以直接粘贴。",
-            actions: [
-                StatusToast.Action(title: "恢复原剪贴板") {
-                    if result.snapshot.restoreIfUnchanged(expected: result.changeCount) {
-                        StatusToast.shared.show(
-                            message: "已恢复原来的剪贴板内容",
-                            systemImage: "arrow.uturn.backward.circle.fill"
-                        )
-                    } else {
-                        StatusToast.shared.show(
-                            message: "剪贴板之后被改过，没有恢复",
-                            systemImage: "exclamationmark.triangle.fill",
-                            tint: KOKColor.warning
-                        )
-                    }
-                }
-            ]
+        pendingScreenshotClipboardRestore = PendingScreenshotClipboardRestore(
+            snapshot: result.snapshot,
+            changeCount: result.changeCount,
+            expiresAt: Date().addingTimeInterval(Self.screenshotClipboardRestoreLifetime)
         )
+
+        screenshotClipboardRestoreCleanupTask?.cancel()
+        screenshotClipboardRestoreCleanupTask = Task { [weak self] in
+            let nanoseconds = UInt64(Self.screenshotClipboardRestoreLifetime * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.clearScreenshotClipboardRestore()
+        }
+    }
+
+    /// 状态栏右键菜单据此决定要不要显示「恢复原剪贴板」。
+    var hasScreenshotClipboardRestore: Bool {
+        guard let pending = pendingScreenshotClipboardRestore,
+              Date() < pending.expiresAt else {
+            return false
+        }
+        return NSPasteboard.general.changeCount == pending.changeCount
+    }
+
+    /// 从状态栏菜单恢复截图复制前的剪贴板内容。
+    func restoreScreenshotClipboard() {
+        guard let pending = pendingScreenshotClipboardRestore else { return }
+        let restored = pending.snapshot.restoreIfUnchanged(expected: pending.changeCount)
+        clearScreenshotClipboardRestore()
+
+        if restored {
+            StatusToast.shared.show(
+                message: "已恢复原来的剪贴板内容",
+                systemImage: "arrow.uturn.backward.circle.fill"
+            )
+        } else {
+            StatusToast.shared.show(
+                message: "剪贴板之后被改过，没有恢复",
+                systemImage: "exclamationmark.triangle.fill",
+                tint: KOKColor.warning
+            )
+        }
+    }
+
+    private func clearScreenshotClipboardRestore() {
+        screenshotClipboardRestoreCleanupTask?.cancel()
+        screenshotClipboardRestoreCleanupTask = nil
+        pendingScreenshotClipboardRestore = nil
     }
 
     private func showScreenshotSaved(_ url: URL) {

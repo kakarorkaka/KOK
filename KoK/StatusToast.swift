@@ -28,6 +28,9 @@ final class StatusToast {
     private var popover: NSPopover?
     private var dismissTask: Task<Void, Never>?
     private var iconFlashToken = 0
+    /// 闪图标之前的状态栏图标；恢复时原样放回，避免硬编码成旧图标。
+    private var baseStatusIcon: NSImage?
+    private var isFlashingIcon = false
 
     private init() {}
 
@@ -77,19 +80,25 @@ final class StatusToast {
     /// 状态栏图标短暂换成一个符号，给一个不抢焦点的视觉反馈。
     func flashStatusIcon(
         symbol: String = "checkmark.circle.fill",
-        restore: String = "character.book.closed.fill",
         seconds: TimeInterval = 1.2
     ) {
         guard let button = anchor?() as? NSStatusBarButton else { return }
+        if !isFlashingIcon {
+            baseStatusIcon = button.image
+            isFlashingIcon = true
+        }
+
         iconFlashToken += 1
         let token = iconFlashToken
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "KoK")
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+        let flashImage = NSImage(systemSymbolName: symbol, accessibilityDescription: "KoK")
+        flashImage?.isTemplate = true
+        button.image = flashImage
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self, weak button] in
             guard let self, self.iconFlashToken == token else { return }
-            (self.anchor?() as? NSStatusBarButton)?.image = NSImage(
-                systemSymbolName: restore,
-                accessibilityDescription: "KoK Translator"
-            )
+            button?.image = self.baseStatusIcon
+            self.baseStatusIcon = nil
+            self.isFlashingIcon = false
         }
     }
 }

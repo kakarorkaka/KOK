@@ -167,7 +167,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let chatItem = NSMenuItem(title: "打开提问", action: #selector(openChat), keyEquivalent: "")
             menu.addItem(chatItem)
             
-            let shotItem = NSMenuItem(title: "截图并复制", action: #selector(captureScreenshot), keyEquivalent: "")
+            let shotItem = NSMenuItem(title: "截图", action: #selector(captureScreenshot), keyEquivalent: "")
             menu.addItem(shotItem)
             
             menu.addItem(NSMenuItem.separator())

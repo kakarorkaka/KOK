@@ -225,7 +225,7 @@ struct OverviewSettingsTab: View {
         if voiceTypingFnEnabled {
             items.append(ShortcutItem(id: "fn", title: "语音输入", shortcut: "Fn"))
         }
-        append(.screenshot, id: "screenshot", title: "截图并复制")
+        append(.screenshot, id: "screenshot", title: "截图")
         return items
     }
 

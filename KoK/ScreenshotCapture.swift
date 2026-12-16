@@ -2,16 +2,31 @@
 //  ScreenshotCapture.swift
 //  KoK
 //
-//  独立截图：框选屏幕区域，直接把原图放进剪贴板。
-//
-//  为什么用系统的交互式截图（⇧⌘4 那套 UI）：用户已经会用了；
-//  不自己造选择框，也不把截图先塞进提问面板。
+//  截图入口：冻结所有屏幕，交给自绘的截图浮层选区和标注，最后统一
+//  写剪贴板或保存为 PNG。
 //
 //  截图原图不经过「送模型前压缩」那条链路——粘贴到别的 App 时应该保持原始分辨率。
 //
 
 import AppKit
 import CoreGraphics
+import ImageIO
+
+/// 冻结下来的一整块屏幕。image 的 size 是屏幕点数，scale 是 Retina 倍率。
+struct ScreenshotScreen {
+    let screen: NSScreen
+    let cgImage: CGImage
+    let image: NSImage
+    let pixelatedImage: NSImage?
+    let pointSize: CGSize
+    let scale: CGFloat
+}
+
+/// 截图浮层完成后的结果。
+enum ScreenshotOutcome {
+    case copied(ScreenshotCapture.CopyResult)
+    case saved(URL)
+}
 
 @MainActor
 enum ScreenshotCapture {
@@ -19,6 +34,7 @@ enum ScreenshotCapture {
     enum CaptureError: LocalizedError {
         case permissionDenied
         case cancelled
+        case busy
         case failed(String)
         
         var errorDescription: String? {
@@ -27,6 +43,8 @@ enum ScreenshotCapture {
                 return "需要「屏幕录制」权限：系统设置 ▸ 隐私与安全性 ▸ 屏幕录制，勾选 KoK 后重开 App"
             case .cancelled:
                 return "已取消截图"
+            case .busy:
+                return "已经有一个截图正在进行"
             case .failed(let detail):
                 return "截图失败：\(detail)"
             }
@@ -43,46 +61,7 @@ enum ScreenshotCapture {
         CGRequestScreenCaptureAccess()
     }
     
-    /// 调系统的交互式截图；用户框选或按 Esc 取消。
-    /// 返回原始 PNG 数据，不做缩放。
-    static func captureInteractivePNG() async throws -> Data {
-        guard hasPermission else {
-            requestPermission()
-            throw CaptureError.permissionDenied
-        }
-        
-        let path = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kok-shot-\(UUID().uuidString).png")
-            .path
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        
-        // screencapture 会一直等到用户框完或按 Esc，不能占着主线程
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                // -i 交互式框选，-x 不发声，-t png 明确格式
-                process.arguments = ["-i", "-x", "-t", "png", path]
-                
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: CaptureError.failed(error.localizedDescription))
-                }
-            }
-        }
-        
-        // 取消时 screencapture 不会产出文件，靠这个区分「取消」和「失败」
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), !data.isEmpty else {
-            throw CaptureError.cancelled
-        }
-        
-        return data
-    }
-    
-    /// 截图并复制到剪贴板的结果：界面层用它写提示，并提供「恢复原剪贴板」。
+    /// 截图确认复制后的结果：界面层用它写提示，并提供「恢复原剪贴板」。
     struct CopyResult {
         let width: Int
         let height: Int
@@ -90,47 +69,140 @@ enum ScreenshotCapture {
         /// 截图写进剪贴板之后的 changeCount：只有剪贴板还停在这一版时，
         /// 才恢复用户原来的内容（否则会把用户之后复制的东西冲掉）
         let changeCount: Int
-        /// 截图之前用户剪贴板里的内容
+        /// 覆盖剪贴板之前用户剪贴板里的内容
         let snapshot: ClipboardSnapshot
     }
 
-    /// 框选后直接复制到剪贴板：不打开面板、不进入对话。
-    /// 覆盖剪贴板之前先留一份快照——「截图」不该顺手清掉用户刚复制的东西。
-    @discardableResult
-    static func copyInteractiveToPasteboard() async throws -> CopyResult {
+    private static var activeSession: ScreenshotOverlaySession?
+    private static var isStartingCapture = false
+
+    static var isActive: Bool {
+        activeSession != nil || isStartingCapture
+    }
+
+    /// 新的截图流程：冻结屏幕 → 自绘选区和标注浮层 → 确认复制 / 保存 / 取消。
+    static func captureWithEditor() async throws -> ScreenshotOutcome {
+        guard hasPermission else {
+            requestPermission()
+            throw CaptureError.permissionDenied
+        }
+        guard activeSession == nil, !isStartingCapture else {
+            throw CaptureError.busy
+        }
+
+        isStartingCapture = true
+        defer { isStartingCapture = false }
+        let screens = try await captureScreens()
+
+        let session = ScreenshotOverlaySession(screens: screens)
+        activeSession = session
+        defer {
+            if activeSession === session {
+                activeSession = nil
+            }
+        }
+        return try await session.run()
+    }
+
+    /// 确认复制：写入剪贴板。快照在真正覆盖剪贴板之前才拍，
+    /// 这样用户标注期间剪贴板里原来的内容不会被提前动到。
+    static func writeToPasteboard(_ output: ScreenshotRenderedImage) throws -> CopyResult {
         let pasteboard = NSPasteboard.general
         let snapshot = ClipboardSnapshot(pasteboard)
 
-        let data = try await captureInteractivePNG()
-
-        guard let image = NSImage(data: data) else {
-            throw CaptureError.failed("无法解析截到的图")
-        }
-
         // 同时给 PNG 和 TIFF：大多数 App 吃 PNG，少数老 App / 设计工具认 TIFF。
         let item = NSPasteboardItem()
-        item.setData(data, forType: .png)
-        if let tiff = image.tiffRepresentation {
+        item.setData(output.pngData, forType: .png)
+        if let tiff = output.tiffData {
             item.setData(tiff, forType: .tiff)
         }
 
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else {
+            _ = snapshot.restoreIfUnchanged(expected: pasteboard.changeCount)
             throw CaptureError.failed("写入剪贴板失败")
         }
 
         // 记下这张图是 KoK 自己写的：之后按住 ⌘3 时只认这一张
         // （用户很久以前复制的图片不会被当成这次的上下文）。
         ClipboardImageProvenance.noteWrite(to: pasteboard, label: "截图")
-        
-        let size = image.size
-        Diagnostics.log("screenshot: 已复制到剪贴板  \(Int(size.width))×\(Int(size.height))")
+
+        Diagnostics.log("screenshot: 已复制到剪贴板  \(output.pixelWidth)×\(output.pixelHeight)")
         return CopyResult(
-            width: Int(size.width),
-            height: Int(size.height),
-            byteCount: data.count,
+            width: output.pixelWidth,
+            height: output.pixelHeight,
+            byteCount: output.pngData.count,
             changeCount: pasteboard.changeCount,
             snapshot: snapshot
         )
+    }
+
+    // MARK: - 冻结屏幕
+
+    private static func captureScreens() async throws -> [ScreenshotScreen] {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
+            throw CaptureError.failed("没有可用的显示器")
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kok-screenshots-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        var result: [ScreenshotScreen] = []
+        for (index, screen) in screens.enumerated() {
+            let path = directory.appendingPathComponent("display-\(index + 1).png")
+            try await runScreencapture(displayIndex: index + 1, path: path.path)
+
+            guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
+                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw CaptureError.failed("无法读取第 \(index + 1) 块屏幕的截图")
+            }
+
+            let pointSize = screen.frame.size
+            let scale = pointSize.width > 0 ? CGFloat(cgImage.width) / pointSize.width : 1
+            let pixelated = ScreenshotImageUtilities.pixelatedImage(from: cgImage, scale: scale)
+            result.append(
+                ScreenshotScreen(
+                    screen: screen,
+                    cgImage: cgImage,
+                    image: NSImage(cgImage: cgImage, size: pointSize),
+                    pixelatedImage: pixelated,
+                    pointSize: pointSize,
+                    scale: scale
+                )
+            )
+        }
+        return result
+    }
+
+    private static func runScreencapture(displayIndex: Int, path: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                // -D 指定显示器，-x 不发声，-t png 明确格式
+                process.arguments = ["-x", "-D", "\(displayIndex)", "-t", "png", path]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    if process.terminationStatus == 0 {
+                        continuation.resume()
+                    } else {
+                        continuation.resume(
+                            throwing: CaptureError.failed(
+                                "screencapture 退出码 \(process.terminationStatus)"
+                            )
+                        )
+                    }
+                } catch {
+                    continuation.resume(throwing: CaptureError.failed(error.localizedDescription))
+                }
+            }
+        }
     }
 }

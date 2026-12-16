@@ -368,14 +368,27 @@ final class ChatPanelController: PanelController {
     
     // MARK: - 截图
     
-    /// 独立截图：框选后直接放进剪贴板，不打开提问面板、不抢焦点。
+    /// 独立截图：框选后进入 KoK 自己的标注浮层，确认复制或保存。
     func captureScreenshot() {
+        guard !ScreenshotCapture.isActive,
+              !VoiceTypingController.shared.isActive,
+              !viewModel.isListening,
+              !viewModel.isTranscribing else {
+            return
+        }
         Task { @MainActor in
             do {
-                let result = try await ScreenshotCapture.copyInteractiveToPasteboard()
-                showScreenshotSuccess(result)
+                let outcome = try await ScreenshotCapture.captureWithEditor()
+                switch outcome {
+                case .copied(let result):
+                    showScreenshotSuccess(result)
+                case .saved(let url):
+                    showScreenshotSaved(url)
+                }
             } catch ScreenshotCapture.CaptureError.cancelled {
                 // 用户按 Esc / 取消，不打扰
+            } catch ScreenshotCapture.CaptureError.busy {
+                // 已经有截图会话在跑，忽略重复触发
             } catch ScreenshotCapture.CaptureError.permissionDenied {
                 showScreenshotPermissionHint()
             } catch {
@@ -409,6 +422,18 @@ final class ChatPanelController: PanelController {
                             tint: KOKColor.warning
                         )
                     }
+                }
+            ]
+        )
+    }
+
+    private func showScreenshotSaved(_ url: URL) {
+        StatusToast.shared.flashStatusIcon()
+        StatusToast.shared.show(
+            message: "已保存截图：\(url.lastPathComponent)",
+            actions: [
+                StatusToast.Action(title: "在 Finder 中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             ]
         )

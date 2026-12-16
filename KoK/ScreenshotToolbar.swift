@@ -1,0 +1,348 @@
+//
+//  ScreenshotToolbar.swift
+//  KoK
+//
+//  截图浮层的标注工具栏：SwiftUI 负责按钮与布局，AppKit 负责把它
+//  放在选区旁边并保持白色浮层外观。
+//
+
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor
+final class ScreenshotToolbarModel: ObservableObject {
+    @Published var selectedTool: ScreenshotTool = .rectangle
+    @Published var selectedInk: ScreenshotInk = .red
+    @Published var selectedLineWidth: CGFloat = ScreenshotTool.defaultLineWidth
+    @Published var canUndo = false
+    @Published var canRedo = false
+
+    var onSelectTool: ((ScreenshotTool) -> Void)?
+    var onSelectInk: ((ScreenshotInk) -> Void)?
+    var onSelectLineWidth: ((CGFloat) -> Void)?
+    var onUndo: (() -> Void)?
+    var onRedo: (() -> Void)?
+    var onSave: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onConfirm: (() -> Void)?
+
+    func selectTool(_ tool: ScreenshotTool) {
+        selectedTool = tool
+        onSelectTool?(tool)
+    }
+
+    func selectInk(_ ink: ScreenshotInk) {
+        selectedInk = ink
+        onSelectInk?(ink)
+    }
+
+    func selectLineWidth(_ width: CGFloat) {
+        selectedLineWidth = width
+        onSelectLineWidth?(width)
+    }
+
+    func undo() { onUndo?() }
+    func redo() { onRedo?() }
+    func save() { onSave?() }
+    func cancel() { onCancel?() }
+    func confirm() { onConfirm?() }
+}
+
+struct ScreenshotToolbarView: View {
+    @ObservedObject var model: ScreenshotToolbarModel
+
+    private let inkColor = Color(red: 0.12, green: 0.13, blue: 0.16)
+    private let accent = Color(red: 1, green: 0.27, blue: 0.22)
+    private let green = Color(red: 0.15, green: 0.74, blue: 0.36)
+    private let red = Color(red: 0.93, green: 0.19, blue: 0.18)
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(ScreenshotTool.allCases) { tool in
+                toolButton(tool)
+            }
+
+            separator
+
+            ForEach(ScreenshotInk.palette, id: \.self) { ink in
+                inkButton(ink)
+            }
+
+            separator
+
+            ForEach(ScreenshotTool.lineWidths, id: \.self) { width in
+                widthButton(width)
+            }
+
+            separator
+
+            iconButton(
+                "arrow.uturn.backward",
+                title: "撤销",
+                disabled: !model.canUndo
+            ) {
+                model.undo()
+            }
+
+            iconButton(
+                "arrow.uturn.forward",
+                title: "重做",
+                disabled: !model.canRedo
+            ) {
+                model.redo()
+            }
+
+            Spacer(minLength: 9)
+
+            iconButton("square.and.arrow.down", title: "保存") {
+                model.save()
+            }
+            iconButton("xmark", title: "取消", tint: red, selected: false) {
+                model.cancel()
+            }
+            confirmButton
+        }
+        .padding(.horizontal, 2)
+        .frame(height: 30)
+        .fixedSize()
+        .environment(\.colorScheme, .light)
+    }
+
+    private var separator: some View {
+        RoundedRectangle(cornerRadius: 0.5)
+            .fill(Color.black.opacity(0.10))
+            .frame(width: 1, height: 20)
+            .padding(.horizontal, 5)
+    }
+
+    private func toolButton(_ tool: ScreenshotTool) -> some View {
+        Button {
+            model.selectTool(tool)
+        } label: {
+            Image(systemName: tool.symbolName)
+                .font(.system(size: 14, weight: .medium))
+        }
+        .buttonStyle(
+            ScreenshotIconButtonStyle(
+                tint: accent,
+                selected: model.selectedTool == tool
+            )
+        )
+        .help(tool.title)
+        .accessibilityLabel(tool.title)
+    }
+
+    private func inkButton(_ ink: ScreenshotInk) -> some View {
+        Button {
+            model.selectInk(ink)
+        } label: {
+            Circle()
+                .fill(ink.nsColor.swiftUIColor)
+                .frame(width: 16, height: 16)
+                .overlay(
+                    Circle()
+                        .stroke(Color.black.opacity(0.18), lineWidth: 0.8)
+                )
+        }
+        .buttonStyle(
+            ScreenshotColorButtonStyle(selected: model.selectedInk == ink)
+        )
+        .help("标注颜色")
+        .accessibilityLabel("标注颜色")
+    }
+
+    private func widthButton(_ width: CGFloat) -> some View {
+        Button {
+            model.selectLineWidth(width)
+        } label: {
+            Circle()
+                .fill(model.selectedInk.nsColor.swiftUIColor)
+                .frame(width: width + 2, height: width + 2)
+        }
+        .buttonStyle(
+            ScreenshotWidthButtonStyle(selected: model.selectedLineWidth == width)
+        )
+        .help("线条粗细")
+        .accessibilityLabel("线条粗细 \(Int(width))")
+    }
+
+    private func iconButton(
+        _ symbol: String,
+        title: String,
+        tint: Color? = nil,
+        selected: Bool = false,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+        }
+        .buttonStyle(
+            ScreenshotIconButtonStyle(
+                tint: tint ?? inkColor,
+                selected: selected
+            )
+        )
+        .disabled(disabled)
+        .opacity(disabled ? 0.32 : 1)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private var confirmButton: some View {
+        Button {
+            model.confirm()
+        } label: {
+            Image(systemName: "checkmark")
+                .font(.system(size: 15, weight: .semibold))
+        }
+        .buttonStyle(
+            ScreenshotIconButtonStyle(
+                tint: green,
+                selected: true
+            )
+        )
+        .help("复制到剪贴板")
+        .accessibilityLabel("复制到剪贴板")
+    }
+}
+
+private struct ScreenshotIconButtonStyle: ButtonStyle {
+    let tint: Color
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? tint : Color.black.opacity(0.78))
+            .frame(width: 30, height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        selected
+                            ? tint.opacity(0.13)
+                            : (configuration.isPressed ? Color.black.opacity(0.08) : Color.clear)
+                    )
+            )
+    }
+}
+
+private struct ScreenshotColorButtonStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 24, height: 24)
+            .background(
+                Circle()
+                    .fill(configuration.isPressed ? Color.black.opacity(0.08) : Color.clear)
+            )
+            .overlay(
+                Circle()
+                    .stroke(
+                        selected ? Color.black.opacity(0.68) : Color.clear,
+                        lineWidth: 1.5
+                    )
+            )
+    }
+}
+
+private struct ScreenshotWidthButtonStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 24, height: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        selected
+                            ? Color.black.opacity(0.10)
+                            : (configuration.isPressed ? Color.black.opacity(0.06) : Color.clear)
+                    )
+            )
+    }
+}
+
+private extension NSColor {
+    var swiftUIColor: Color { Color(nsColor: self) }
+}
+
+// MARK: - AppKit 承载
+
+/// 工具栏在悬浮选区里的 AppKit 容器：圆角白底、阴影，内部尺寸跟随 SwiftUI。
+@MainActor
+final class ScreenshotToolbarHostView: NSView {
+    static let horizontalPadding: CGFloat = 10
+    static let verticalPadding: CGFloat = 7
+
+    private let hostingView: NSHostingView<AnyView>
+
+    init(model: ScreenshotToolbarModel) {
+        let hostingView = NSHostingView(
+            rootView: AnyView(ScreenshotToolbarView(model: model).fixedSize())
+        )
+        hostingView.appearance = NSAppearance(named: .aqua)
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.translatesAutoresizingMaskIntoConstraints = true
+
+        self.hostingView = hostingView
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.backgroundColor = NSColor.white.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.black.withAlphaComponent(0.10).cgColor
+        layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.24
+        layer?.shadowRadius = 16
+        layer?.shadowOffset = CGSize(width: 0, height: -5)
+
+        addSubview(hostingView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override var isFlipped: Bool { false }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+    }
+
+    /// 工具栏内容尺寸不定，先让 SwiftUI 自行布局，再按内容 + padding 设置 frame。
+    func sizeToFitContent() -> NSSize {
+        hostingView.layoutSubtreeIfNeeded()
+        let fitting = hostingView.fittingSize
+        let contentWidth = max(1, fitting.width)
+        let contentHeight = max(1, fitting.height)
+        let size = NSSize(
+            width: contentWidth + Self.horizontalPadding * 2,
+            height: contentHeight + Self.verticalPadding * 2
+        )
+        frame.size = size
+        return size
+    }
+
+    override func layout() {
+        super.layout()
+        hostingView.frame = NSRect(
+            x: Self.horizontalPadding,
+            y: Self.verticalPadding,
+            width: max(1, bounds.width - Self.horizontalPadding * 2),
+            height: max(1, bounds.height - Self.verticalPadding * 2)
+        )
+    }
+
+    /// 让上层（选区视图）拿到一个可用的固定尺寸。
+    var toolbarSize: NSSize {
+        let size = sizeToFitContent()
+        return size
+    }
+}

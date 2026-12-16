@@ -15,7 +15,7 @@
 | 选区读取 | `SelectionProvider.swift`（Accessibility + 模拟 ⌘C） | 0%，Windows 用 UI Automation + 模拟 Ctrl+C |
 | 剪贴板 | `NSPasteboard` | 0%，Windows 用 Clipboard API |
 | 语音 | `VoiceInputService.swift`（AVAudioEngine + SFSpeechRecognizer） | 0%，Windows 用 WASAPI + 系统/云端识别 |
-| 截图 | `ScreenshotCapture.swift`（系统交互式截图） | 0%，Windows 用 Windows.Graphics.Capture |
+| 截图 | `ScreenshotCapture.swift` + `ScreenshotOverlay*.swift`（自绘选区 / 标注浮层） | 0%，Windows 用 Windows.Graphics.Capture |
 | 服务商 / 模型 / 预设 | `EngineStore.swift` + `EnginePicker.swift` | 60–80%，数据模型和预设可共享 |
 | 提示词 / 变量替换 | `PromptTemplate.swift`、`TranslationService.swift` | 70–80%，逻辑可移植 |
 | LLM 请求 / SSE 流式 | `LLMClient.swift` | 70–80%，协议和解析可共享 |

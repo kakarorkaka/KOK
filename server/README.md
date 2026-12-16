@@ -111,7 +111,8 @@ sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
 
 > DNSPod 的 TXT 变更通常几秒钟生效。不要在短时间内反复失败重试：ACME 验证器的
 > 递归解析器可能缓存 NXDOMAIN（由 zone SOA 的 minimum TTL 决定），等缓存过期后
-> 再试成功率更高。hook 会在创建 TXT 后等待它出现在权威 DNS 上。
+> 再试成功率更高。hook 会在创建 TXT 后等待它出现在所有权威 NS 上；多域名订单
+> 某个域名失败时，已通过域名的有效授权可能被复用，只需重新验证失败的那个。
 
 ## 限额、日志与隐私
 

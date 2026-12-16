@@ -134,13 +134,14 @@ def nameservers_for(zone):
 
 
 def wait_for_txt(zone, fqdn, value):
-    nameservers = nameservers_for(zone)
+    nameservers = list(dict.fromkeys(nameservers_for(zone)))
     initialWait = int(os.environ.get("KOK_ACME_DNS_INITIAL_WAIT", "8"))
     maxWait = int(os.environ.get("KOK_ACME_DNS_MAX_WAIT", "180"))
     time.sleep(initialWait)
 
     deadline = time.time() + maxWait
     while time.time() < deadline:
+        pending = []
         for nameserver in nameservers:
             try:
                 completed = subprocess.run(
@@ -149,10 +150,14 @@ def wait_for_txt(zone, fqdn, value):
                     text=True,
                     timeout=8,
                 )
-                if value in (completed.stdout or ""):
-                    return
+                if value not in (completed.stdout or ""):
+                    pending.append(nameserver)
             except Exception:
-                continue
+                pending.append(nameserver)
+        # 必须所有权威 NS 都返回同一条 TXT 才放行；只看到一台就返回时，
+        # ACME 验证器可能恰好问到还没同步的那一台，从而拿到 NXDOMAIN。
+        if not pending:
+            return
         time.sleep(5)
 
     raise RuntimeError(f"TXT record did not propagate for {fqdn}")

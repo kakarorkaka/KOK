@@ -97,6 +97,11 @@ sudo certbot certonly --manual --preferred-challenges dns \
   --agree-tos --register-unsafely-without-email --non-interactive
 ```
 
+主站也可以用同一套 hook：把 `-d` 换成 `-d openvoice.top -d www.openvoice.top`，
+并把 `--cert-name` 改成 `openvoice.top`。签发后让 Nginx 的 `ssl_certificate` /
+`ssl_certificate_key` 指向 `/etc/letsencrypt/live/<cert-name>/fullchain.pem` 与
+`privkey.pem`；上面的 deploy hook 会在续期后自动重载 Nginx。
+
 certbot 会把两个 hook 写进续期配置；再安装一个 Nginx 重载 hook：
 
 ```bash

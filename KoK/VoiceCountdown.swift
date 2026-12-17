@@ -41,11 +41,20 @@ enum VoiceCountdown {
 /// 不能一边假装 Esc 可用，一边静默失效。
 enum VoiceHUDCopy {
     static let trustedListening = "选中内容会一起带上 · 松开后确认发送 · Esc 取消"
+    static let trustedListeningAutoSend = "选中内容会一起带上 · 松开后直接发送 · Esc 取消"
     static let trustedTranscribing = "正在整理识别结果…"
+    static let trustedTranscribingAutoSend = "正在整理并发送…"
     static let untrusted = "未授权辅助功能：抓不到选中内容，Esc 取消不可用；可点右上角 ✕ 取消"
 
-    static func hint(accessibilityTrusted: Bool, listening: Bool) -> String {
+    static func hint(
+        accessibilityTrusted: Bool,
+        listening: Bool,
+        autoSend: Bool = false
+    ) -> String {
         if !accessibilityTrusted { return untrusted }
-        return listening ? trustedListening : trustedTranscribing
+        if listening {
+            return autoSend ? trustedListeningAutoSend : trustedListening
+        }
+        return autoSend ? trustedTranscribingAutoSend : trustedTranscribing
     }
 }

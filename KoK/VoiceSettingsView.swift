@@ -2,15 +2,16 @@
 //  VoiceSettingsView.swift
 //  KoK
 //
-//  设置 ▸ 语音：Fn 听写、AI 整理、个人词典和本地历史。
+//  设置 ▸ 语音：⌘3 语音提问、Fn 听写、AI 整理、个人词典和本地历史。
 //
-//  这些都是「说话落字」这条线的记忆和手感设置；通用页只留快捷键和系统权限。
+//  语音提问与「说话落字」的记忆和手感设置；通用页只留快捷键和系统权限。
 //
 
 import AppKit
 import SwiftUI
 
 struct VoiceSettingsTab: View {
+    @AppStorage("voice_chat_auto_send") private var voiceChatAutoSend = true
     @AppStorage("voice_typing_fn_enabled") private var voiceTypingFnEnabled = true
     @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
     @AppStorage("voice_typing_fn_mode") private var voiceTypingFnMode = VoiceTypingController.FnMode.toggle.rawValue
@@ -30,7 +31,19 @@ struct VoiceSettingsTab: View {
     @State private var metricsSummary: VoiceMetricsSummary?
 
     var body: some View {
-        SettingsPage("语音", subtitle: "听写、AI 整理与本地历史") {
+        SettingsPage("语音", subtitle: "语音提问、听写、AI 整理与本地历史") {
+            SettingsSectionHeader("语音提问", hint: "按住 ⌘3 说话")
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        "识别后直接发送",
+                        subtitle: "松手后直接发出，不再停下来确认",
+                        isOn: $voiceChatAutoSend
+                    )
+                }
+            }
+            SettingsNote("关闭后，识别结果会先放进输入框，可修改后按 ↩ 发送。打开会更快，但识别错了会直接发出去。录音最长 60 秒。")
+
             SettingsSectionHeader("听写", hint: "语音识别在本机完成")
             SettingsCard {
                 VStack(spacing: 0) {

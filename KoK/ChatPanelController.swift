@@ -145,7 +145,7 @@ final class ChatPanelController: PanelController {
             }
             .store(in: &cancellables)
         
-        // 语音结束后从 HUD 展开成对话面板：识别结果已经放进输入框（等用户确认），
+        // 语音结束后从 HUD 展开成对话面板：识别结果已经放进输入框（关闭自动发送时等用户确认），
         // 或者已经带着用户消息发出去。
         viewModel.$isTranscribing
             .dropFirst()

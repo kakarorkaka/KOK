@@ -4,15 +4,17 @@
 //
 //  第 3 轮第二段：按住说话提问链路的手感（#12 #13 #14 #15 #31 #32）。
 //
-//  - #12 松手后不再直接发送：转写结果放进输入框，用户可修改 / 取消，确认后按 ↩ 发送
+//  - #12 语音提问识别后默认直接发送；关闭自动发送时放进输入框，用户可修改 / 取消，确认后按 ↩ 发送
 //  - #13 带上的上下文（选中文字 / 图片）在发出前可见，可单独移除
 //  - #14 只采用 KoK 自己刚写进剪贴板的图片；很久以前复制的图片不会被带上
 //  - #15 选中文字与图片同时存在时两者都带上
-//  - #31 录音有倒计时；到 60 秒上限不自动发送，停在输入框等确认
+//  - #31 录音有倒计时；到 60 秒上限同样按是否自动发送处理
 //  - #32 语音进行期间用全局 Esc 监听取消（只认 Esc，命中一次后自动卸掉）
 //
 //  测试不联网（注入流来源），不碰麦克风（注入 FakeVoice），
 //  不触发系统权限弹窗（permission 闭包注入），不碰用户数据（临时目录 + 命名剪贴板）。
+//  旧用例在 setUp 里固定关闭自动发送，覆盖“放进输入框等确认”的路径；
+//  直接发送的用例单独把这个开关打开。
 //
 
 import XCTest
@@ -87,6 +89,7 @@ final class VoiceFlowTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "translation_direction")
+        UserDefaults.standard.set(false, forKey: "voice_chat_auto_send")
         ClipboardImageProvenance.reset()
 
         tempDirectory = FileManager.default.temporaryDirectory
@@ -121,6 +124,7 @@ final class VoiceFlowTests: XCTestCase {
     override func tearDown() async throws {
         ClipboardImageProvenance.reset()
         UserDefaults.standard.removeObject(forKey: "translation_direction")
+        UserDefaults.standard.removeObject(forKey: "voice_chat_auto_send")
         EngineManager.shared.providers = []
         EngineManager.shared.selectedEngineId = nil
         EngineManager.shared.chatEngineId = nil
@@ -128,7 +132,7 @@ final class VoiceFlowTests: XCTestCase {
         try await super.tearDown()
     }
 
-    // MARK: - #12 松手后不再直接发送：放进输入框等确认
+    // MARK: - #12 语音提问：直接发送 / 关闭自动发送时放进输入框等确认
 
     func testReleasingVoiceStagesTranscriptInsteadOfSending() async throws {
         fakeVoice.scriptedTranscript = " 帮我看看这段代码 "
@@ -160,6 +164,77 @@ final class VoiceFlowTests: XCTestCase {
         try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "好的" } }
         XCTAssertEqual(sent.value, 1)
         XCTAssertTrue(viewModel.messages.contains { $0.role == .user && $0.content == "帮我看看这段代码（改过）" }, "发出去的是用户改过的内容")
+    }
+
+    func testReleasingVoiceAutoSendsWhenEnabled() async throws {
+        UserDefaults.standard.set(true, forKey: "voice_chat_auto_send")
+        fakeVoice.scriptedTranscript = " 帮我看看这段代码 "
+        let sent = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            sent.increment()
+            return AsyncThrowingStream { continuation in
+                continuation.yield("好的")
+                continuation.finish()
+            }
+        }
+
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.startCount == 1 }
+        viewModel.endVoiceAndSend()
+        try await waitUntil {
+            !self.viewModel.isStreaming
+                && self.viewModel.messages.contains { $0.content == "好的" }
+        }
+
+        XCTAssertEqual(sent.value, 1)
+        XCTAssertTrue(viewModel.input.isEmpty, "直接发送后输入框清空")
+        XCTAssertNil(viewModel.notice)
+        XCTAssertTrue(viewModel.messages.contains { $0.role == .user && $0.content == "帮我看看这段代码" })
+        XCTAssertFalse(viewModel.isTranscribing)
+    }
+
+    func testAutoSendVoiceQuestionCarriesSelectedContext() async throws {
+        UserDefaults.standard.set(true, forKey: "voice_chat_auto_send")
+        let sent = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            sent.increment()
+            return AsyncThrowingStream { continuation in
+                continuation.yield("明白")
+                continuation.finish()
+            }
+        }
+
+        viewModel.stageVoiceResult(
+            spoken: "这段代码什么意思",
+            captured: SelectionProvider.Capture(text: "func hello() {}"),
+            reachedLimit: false
+        )
+
+        XCTAssertNil(viewModel.context, "自动发出后 context 已被消费")
+        let userMessage = try XCTUnwrap(viewModel.messages.first { $0.role == .user })
+        XCTAssertTrue(userMessage.content.contains("func hello() {}"), "选中的内容随语音一起发出")
+        XCTAssertTrue(userMessage.content.contains("这段代码什么意思"))
+        try await waitUntil {
+            !self.viewModel.isStreaming
+                && self.viewModel.messages.contains { $0.content == "明白" }
+        }
+        XCTAssertEqual(sent.value, 1)
+    }
+
+    func testAutoSendFallsBackToInputWithoutChatEngine() {
+        UserDefaults.standard.set(true, forKey: "voice_chat_auto_send")
+        EngineManager.shared.providers = []
+
+        viewModel.stageVoiceResult(
+            spoken: "没有引擎时的话",
+            captured: nil,
+            reachedLimit: false
+        )
+
+        XCTAssertEqual(viewModel.input, "没有引擎时的话", "发送失败时仍保留转写，避免丢话")
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(viewModel.notice, "已识别，可修改后按 ↩ 发送")
     }
 
     func testEmptyTranscriptShowsVoiceErrorAndDoesNotSend() async throws {
@@ -324,7 +399,7 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertEqual(capture.label, "截图", "恢复出来的上下文带来源标签（界面 chip 显示「截图」而不是普通的「图片」）")
     }
 
-    // MARK: - #31 倒计时与上限：到点不自动发送，停在输入框等确认
+    // MARK: - #31 倒计时与上限：按自动发送设置处理
 
     func testVoiceCountdownMath() {
         XCTAssertEqual(VoiceCountdown.remainingSeconds(max: 60, elapsed: 0), 60)
@@ -359,6 +434,32 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertEqual(sent.value, 0)
         XCTAssertEqual(fakeVoice.finishCount, 1)
         XCTAssertEqual(viewModel.notice, "已到 1 秒上限，识别结果已放进输入框，按 ↩ 发送")
+        XCTAssertNil(viewModel.voiceSecondsRemaining)
+    }
+
+    func testVoiceAtLimitAutoSendsWhenEnabled() async throws {
+        UserDefaults.standard.set(true, forKey: "voice_chat_auto_send")
+        viewModel.voiceMaxSeconds = 1
+        fakeVoice.scriptedTranscript = "很长的一段话"
+        let sent = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            sent.increment()
+            return AsyncThrowingStream { continuation in
+                continuation.yield("收到")
+                continuation.finish()
+            }
+        }
+
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil({
+            !self.viewModel.isStreaming
+                && self.viewModel.messages.contains { $0.content == "收到" }
+        }, timeout: 6)
+
+        XCTAssertEqual(sent.value, 1)
+        XCTAssertTrue(viewModel.messages.contains { $0.role == .user && $0.content == "很长的一段话" })
+        XCTAssertTrue(viewModel.input.isEmpty)
+        XCTAssertNil(viewModel.notice)
         XCTAssertNil(viewModel.voiceSecondsRemaining)
     }
 
@@ -668,6 +769,28 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertTrue(viewModel.voiceHint.contains("未授权辅助功能"))
         viewModel.accessibilityTrustCheck = { true }
         XCTAssertEqual(viewModel.voiceHint, VoiceHUDCopy.hint(accessibilityTrusted: true, listening: true))
+        viewModel.isListening = false
+    }
+
+    func testVoiceHUDCopyReflectsAutoSendSetting() {
+        UserDefaults.standard.set(true, forKey: "voice_chat_auto_send")
+        XCTAssertEqual(
+            VoiceHUDCopy.hint(accessibilityTrusted: true, listening: true, autoSend: true),
+            VoiceHUDCopy.trustedListeningAutoSend
+        )
+        XCTAssertEqual(
+            VoiceHUDCopy.hint(accessibilityTrusted: true, listening: false, autoSend: true),
+            VoiceHUDCopy.trustedTranscribingAutoSend
+        )
+        viewModel.accessibilityTrustCheck = { true }
+        viewModel.isListening = true
+        XCTAssertTrue(viewModel.voiceHint.contains("直接发送"))
+        XCTAssertTrue(viewModel.voiceListeningPrompt.contains("直接发送"))
+        XCTAssertTrue(viewModel.voiceTranscribingPrompt.contains("发送"))
+
+        UserDefaults.standard.set(false, forKey: "voice_chat_auto_send")
+        XCTAssertTrue(viewModel.voiceHint.contains("确认发送"))
+        XCTAssertTrue(viewModel.voiceListeningPrompt.contains("确认发送"))
         viewModel.isListening = false
     }
 

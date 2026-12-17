@@ -183,7 +183,9 @@ struct ChatView: View {
                 .opacity(viewModel.isListening ? 1 : 0.38)
 
                 Text(viewModel.voice.transcript.isEmpty
-                     ? (viewModel.isListening ? "说吧，松开后确认发送" : "正在整理…")
+                     ? (viewModel.isListening
+                        ? viewModel.voiceListeningPrompt
+                        : viewModel.voiceTranscribingPrompt)
                      : viewModel.voice.transcript)
                     .font(KOKType.display)
                     .lineSpacing(4)

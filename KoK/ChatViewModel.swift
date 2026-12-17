@@ -117,7 +117,7 @@ final class ChatViewModel: ObservableObject {
     /// 本次录音是否需要抓取选中内容
     private var wantsSelection = false
     
-    /// 语音刚识别完、还没发送的那一轮（等用户确认）。
+    /// 语音刚识别完、还没发送的那一轮（关闭自动发送时等用户确认）。
     /// 记下这一轮之前的输入与上下文：取消时只撤销这一轮语音加进来的东西，
     /// 用户自己打的字、从翻译卡片「追问」带进来的上下文原样保留。
     private struct PendingVoiceRound {
@@ -141,9 +141,27 @@ final class ChatViewModel: ObservableObject {
     var accessibilityTrustCheck: () -> Bool = { Permissions.accessibilityTrusted }
     /// 当前是否已获得辅助功能授权
     var accessibilityTrusted: Bool { accessibilityTrustCheck() }
+    /// ⌘3 语音提问识别完成后是否直接发送。默认开启，可在设置 ▸ 语音里关掉。
+    var voiceAutoSendCheck: () -> Bool = {
+        (UserDefaults.standard.object(forKey: "voice_chat_auto_send") as? Bool) ?? true
+    }
+    /// 当前语音提问是否自动发送
+    var voiceAutoSendEnabled: Bool { voiceAutoSendCheck() }
+    /// 聆听卡片的提示文案
+    var voiceListeningPrompt: String {
+        voiceAutoSendEnabled ? "说吧，松开后直接发送" : "说吧，松开后确认发送"
+    }
+    /// 收尾阶段的提示文案
+    var voiceTranscribingPrompt: String {
+        voiceAutoSendEnabled ? "正在整理并发送…" : "正在整理…"
+    }
     /// 语音 HUD 底部提示：未授权时如实说明 Esc 取消不可用并给出 ✕ 退路
     var voiceHint: String {
-        VoiceHUDCopy.hint(accessibilityTrusted: accessibilityTrusted, listening: isListening)
+        VoiceHUDCopy.hint(
+            accessibilityTrusted: accessibilityTrusted,
+            listening: isListening,
+            autoSend: voiceAutoSendEnabled
+        )
     }
     
     /// 「把面板提到前台」的回调。
@@ -1039,15 +1057,16 @@ final class ChatViewModel: ObservableObject {
         context = nil
     }
     
-    func send() {
+    @discardableResult
+    func send() -> Bool {
         // v5：生图已从主界面移除，输入框只走问答
         isImageMode = false
         
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isStreaming, !isGeneratingImage else { return }
+        guard !text.isEmpty, !isStreaming, !isGeneratingImage else { return false }
         guard let config = engineManager.selectedChatEngine else {
             setError("没有可用于对话的引擎，请先在设置中添加 OpenAI 兼容或 Gemini 引擎", action: .openEngineSettings)
-            return
+            return false
         }
         
         // 这一轮已经发出去了：待确认标记作废，之后再也不需要取消清理
@@ -1059,6 +1078,7 @@ final class ChatViewModel: ObservableObject {
         startStreaming(using: config)
         // 动作是临时形态：这条已经发出去了，下一条回到默认「问答」
         activeAction = .chat
+        return true
     }
     
     /// 把选中内容拼进用户消息：图片作为独立片段，文本带个前缀标明来源
@@ -1152,7 +1172,7 @@ final class ChatViewModel: ObservableObject {
         }
         
         // 倒计时：HUD 显示「还可说 Ns」（最后 10 秒变橙）。
-        // 到了上限也不替用户发送——结束录音、把识别结果放进输入框等确认（与松手同一条路）。
+        // 到了上限按当前设置结束这轮录音：直接发送，或把识别结果放进输入框等确认。
         voiceCountdownTask?.cancel()
         let startedAt = Date()
         voiceCountdownTask = Task { [weak self] in
@@ -1178,7 +1198,7 @@ final class ChatViewModel: ObservableObject {
         case reachedLimit
     }
     
-    /// 松开快捷键：结束录音，带上抓到的选中内容，把识别结果放进输入框等用户确认。
+    /// 松开快捷键：结束录音，带上抓到的选中内容；识别完成后按设置直接发送或放进输入框等确认。
     func endVoiceAndSend(reason: VoiceEndReason = .released) {
         guard isListening else { return }
         // 录音 → 收尾是同一个连续的「语音进行中」状态：
@@ -1234,8 +1254,8 @@ final class ChatViewModel: ObservableObject {
     
     /// 语音识别完成后的落地（内部可见，单元测试直接调用）：
     /// - 抓到的选中内容 / 图片写进 context —— 面板上以 chip 显示，发出前能看到、能单独移除
-    /// - 转写结果放进输入框，由用户确认后按 ↩ 发送（不再松手即发：识别错了可以先改）
-    /// - 到时长上限时同样停在这里，只把提示换成「已到上限」
+    /// - 默认直接发送；关闭自动发送后，转写结果放进输入框，由用户确认后按 ↩ 发送
+    /// - 到时长上限也走这条路径
     func stageVoiceResult(spoken: String, captured: SelectionProvider.Capture?, reachedLimit: Bool) {
         // 开新一轮之前，上一轮待确认的东西先清掉（正常流程 beginVoice 已做，这里兜底）
         discardPendingVoiceRound()
@@ -1274,6 +1294,15 @@ final class ChatViewModel: ObservableObject {
         
         input = text
         requestFocus()
+        if voiceAutoSendEnabled {
+            if isStreaming || isGeneratingImage {
+                showNotice("已识别，等当前回答结束后按 ↩ 发送")
+                return
+            }
+            if send() {
+                return
+            }
+        }
         showNotice(reachedLimit
                    ? "已到 \(Int(voiceMaxSeconds)) 秒上限，识别结果已放进输入框，按 ↩ 发送"
                    : "已识别，可修改后按 ↩ 发送")

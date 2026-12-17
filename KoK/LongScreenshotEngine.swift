@@ -18,10 +18,13 @@ nonisolated struct LongScreenshotCaptureSpec: Sendable {
     let interval: TimeInterval
 }
 
-nonisolated struct LongScreenshotProgress: Sendable {
+nonisolated struct LongScreenshotProgress: @unchecked Sendable {
     let frameCount: Int
     let acceptedShiftCount: Int
     let warning: String?
+    let previewImage: CGImage?
+    let pixelWidth: Int
+    let pixelHeight: Int
 }
 
 nonisolated struct LongScreenshotCaptureResult: @unchecked Sendable {
@@ -36,6 +39,10 @@ nonisolated struct LongScreenshotCaptureResult: @unchecked Sendable {
 }
 
 nonisolated final class LongScreenshotEngine: @unchecked Sendable {
+    private static let previewMaxWidth: CGFloat = 760
+    private static let previewMaxHeight: CGFloat = 600
+    private static let previewMinInterval: TimeInterval = 0.2
+
     private enum StopMode {
         case running
         case finishing
@@ -108,6 +115,7 @@ nonisolated final class LongScreenshotEngine: @unchecked Sendable {
             var consecutiveRejections = 0
             var warning: String?
             var stoppedAtLimit = false
+            var lastPreviewTime: TimeInterval = 0
 
             // 让截图浮层彻底消失、原 App 重新拿到焦点后再开始抓帧。
             try? await Task.sleep(nanoseconds: 200_000_000)
@@ -125,7 +133,10 @@ nonisolated final class LongScreenshotEngine: @unchecked Sendable {
                     await publishProgress(
                         frameCount: frameCount,
                         acceptedCount: assembler.acceptedShiftCount,
-                        warning: "采集画面暂时失败，正在重试…"
+                        warning: "采集画面暂时失败，正在重试…",
+                        previewImage: nil,
+                        pixelWidth: assembler.baseline?.width ?? 0,
+                        pixelHeight: assembler.totalHeight
                     )
                     try? await Task.sleep(nanoseconds: 180_000_000)
                     continue
@@ -156,10 +167,32 @@ nonisolated final class LongScreenshotEngine: @unchecked Sendable {
                     warning = "长图可能缺少一段（之前有帧未能对齐）"
                 }
 
+                var previewImage: CGImage?
+                let now = Date().timeIntervalSinceReferenceDate
+                let shouldPreview: Bool
+                switch addResult {
+                case .baseline, .limitReached:
+                    shouldPreview = true
+                case .appended:
+                    shouldPreview = now - lastPreviewTime >= Self.previewMinInterval
+                default:
+                    shouldPreview = false
+                }
+                if shouldPreview {
+                    previewImage = assembler.makePreview(
+                        maxWidth: Self.previewMaxWidth,
+                        maxHeight: Self.previewMaxHeight
+                    )
+                    lastPreviewTime = now
+                }
+
                 await publishProgress(
                     frameCount: frameCount,
                     acceptedCount: assembler.acceptedShiftCount,
-                    warning: warning
+                    warning: warning,
+                    previewImage: previewImage,
+                    pixelWidth: assembler.baseline?.width ?? 0,
+                    pixelHeight: assembler.totalHeight
                 )
 
                 if case .limitReached = addResult {
@@ -272,13 +305,19 @@ nonisolated final class LongScreenshotEngine: @unchecked Sendable {
     private func publishProgress(
         frameCount: Int,
         acceptedCount: Int,
-        warning: String?
+        warning: String?,
+        previewImage: CGImage?,
+        pixelWidth: Int,
+        pixelHeight: Int
     ) async {
         let progress = self.progress
         let update = LongScreenshotProgress(
             frameCount: frameCount,
             acceptedShiftCount: acceptedCount,
-            warning: warning
+            warning: warning,
+            previewImage: previewImage,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight
         )
         await MainActor.run {
             progress(update)

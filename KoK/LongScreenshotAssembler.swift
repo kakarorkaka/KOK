@@ -315,6 +315,60 @@ nonisolated final class LongScreenshotAssembler {
         return image
     }
 
+    /// 抓取过程中的实时画面：把当前已经拼出来的整张长图按比例缩进给定尺寸。
+    func makePreview(maxWidth: CGFloat, maxHeight: CGFloat) -> CGImage? {
+        guard let baseline, totalHeight > 0 else { return nil }
+
+        let widthLimit = max(1, maxWidth)
+        let heightLimit = max(1, maxHeight)
+        let scale = min(
+            1,
+            widthLimit / CGFloat(baseline.width),
+            heightLimit / CGFloat(totalHeight)
+        )
+
+        let targetWidth = max(1, Int((CGFloat(baseline.width) * scale).rounded()))
+        let targetHeight = max(1, Int((CGFloat(totalHeight) * scale).rounded()))
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)
+                ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        context.interpolationQuality = .high
+
+        var y = totalHeight - baseline.height
+        context.draw(
+            baseline,
+            in: CGRect(
+                x: 0,
+                y: CGFloat(y) * scale,
+                width: CGFloat(baseline.width) * scale,
+                height: CGFloat(baseline.height) * scale
+            )
+        )
+        for strip in strips {
+            y -= strip.height
+            context.draw(
+                strip,
+                in: CGRect(
+                    x: 0,
+                    y: CGFloat(y) * scale,
+                    width: CGFloat(strip.width) * scale,
+                    height: CGFloat(strip.height) * scale
+                )
+            )
+        }
+        return context.makeImage()
+    }
+
     private static func makeBottomStrip(from image: CGImage, rows: Int) -> CGImage? {
         guard rows > 0, rows < image.height else { return nil }
         let cropRect = CGRect(

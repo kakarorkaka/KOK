@@ -164,7 +164,7 @@ final class LongScreenshotPreviewWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    func show(_ capture: LongScreenshotCaptureResult) {
+    func show(_ capture: LongScreenshotCaptureResult, autoSave: Bool = false) {
         let window = ensureWindow()
         let model = LongScreenshotPreviewModel(capture: capture)
         self.model = model
@@ -178,6 +178,11 @@ final class LongScreenshotPreviewWindowController: NSObject, NSWindowDelegate {
         )
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        if autoSave {
+            DispatchQueue.main.async { [weak self] in
+                self?.save()
+            }
+        }
     }
 
     private func ensureWindow() -> NSWindow {

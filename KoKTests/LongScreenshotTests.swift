@@ -85,6 +85,42 @@ final class LongScreenshotTests: XCTestCase {
         }
     }
 
+    func testPreviewFitsWholeImageWithinRequestedBounds() throws {
+        let tall = makeTallImage()
+        let assembler = LongScreenshotAssembler()
+        for offset in [0, 40, 80, 120] {
+            let frame = try XCTUnwrap(
+                tall.cropping(to: CGRect(x: 0, y: offset, width: 300, height: 300))
+            )
+            _ = assembler.add(frame)
+        }
+
+        let preview = try XCTUnwrap(
+            assembler.makePreview(maxWidth: 150, maxHeight: 100)
+        )
+
+        XCTAssertLessThanOrEqual(preview.width, 150)
+        XCTAssertEqual(preview.height, 100)
+        let expectedWidth = Int((CGFloat(300) * (100.0 / 420.0)).rounded())
+        XCTAssertEqual(preview.width, expectedWidth)
+    }
+
+    func testPreviewShowsWholeImageWhenItFits() throws {
+        let tall = makeTallImage()
+        let assembler = LongScreenshotAssembler()
+        let frame = try XCTUnwrap(
+            tall.cropping(to: CGRect(x: 0, y: 0, width: 300, height: 300))
+        )
+        _ = assembler.add(frame)
+
+        let preview = try XCTUnwrap(
+            assembler.makePreview(maxWidth: 300, maxHeight: 600)
+        )
+
+        XCTAssertEqual(preview.width, 300)
+        XCTAssertEqual(preview.height, 300)
+    }
+
     // MARK: - 辅助
 
     /// 一张非周期纹理的长图；裁出两块重叠窗口，验证 Vision 配准是否能还原位移。

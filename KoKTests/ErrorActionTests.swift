@@ -113,32 +113,42 @@ final class ErrorActionTests: XCTestCase {
         XCTAssertEqual(viewModel.errorAction, .retry, "拔网线这种错重试是有意义的")
     }
 
-    // MARK: - 抓不到选区：给提示，并把上一轮的卡片收起来
+    // MARK: - 抓不到选区：给提示，已完成历史保留、但本次动作不显示旧卡片
 
     func testCaptureFailureWithoutAccessibilityOffersGrantAction() {
-        viewModel.messages = [makeCard("旧译文"), hiddenSource("hello")]
+        viewModel.activeAction = .translate
+        viewModel.messages = [hiddenSource("hello"), makeCard("旧译文")]
+        viewModel.adoptLatestTransformCardAsCurrent()
 
         viewModel.handleCaptureFailure(accessibilityTrusted: false)
 
         XCTAssertEqual(viewModel.errorAction, .grantAccessibility)
-        XCTAssertTrue(
-            viewModel.messages.filter { $0.transformSource != nil || $0.hidden }.isEmpty,
-            "上一轮的卡片（含隐藏的原文）要收起来"
-        )
+        XCTAssertEqual(viewModel.messages.filter { $0.transformSource != nil }.count, 1, "已完成的翻译历史保留")
+        XCTAssertEqual(viewModel.messages.filter(\.hidden).count, 1, "历史卡片隐藏的原文也保留")
+        XCTAssertTrue(viewModel.displayedMessages.isEmpty, "这次没抓到文字，翻译模式不能把旧译文当成新结果")
+        XCTAssertNil(viewModel.currentTransformCardId)
+        XCTAssertFalse(viewModel.hasTransformCard, "旧历史卡片不能响应这次动作的替换快捷键")
     }
 
-    func testCaptureFailureWithAccessibilityClearsOldCardsButKeepsChat() {
+    func testCaptureFailureWithAccessibilityKeepsHistoryAndChat() {
+        viewModel.activeAction = .translate
         viewModel.messages = [
-            makeCard("旧译文"),
             hiddenSource("hello"),
+            makeCard("旧译文"),
             ChatMessage(role: .user, content: "问答里的一句话")
         ]
+        viewModel.adoptLatestTransformCardAsCurrent()
 
         viewModel.handleCaptureFailure(accessibilityTrusted: true)
 
         XCTAssertEqual(viewModel.errorAction, .openGeneralSettings)
-        XCTAssertTrue(viewModel.messages.filter { $0.transformSource != nil || $0.hidden }.isEmpty)
-        XCTAssertEqual(viewModel.messages.count, 1, "问答消息不动——那可能是用户还在进行的对话")
+        XCTAssertEqual(viewModel.messages.count, 3, "已完成的翻译卡片、原文和问答消息都保留")
+        XCTAssertEqual(viewModel.messages.filter { $0.transformSource != nil }.count, 1)
+        XCTAssertTrue(viewModel.displayedMessages.isEmpty, "翻译模式看不到旧历史")
+        XCTAssertNil(viewModel.currentTransformCardId)
+
+        viewModel.activeAction = .chat
+        XCTAssertEqual(viewModel.displayedMessages.count, 2, "切到提问后历史问答和翻译卡片一起出现")
     }
 
     // MARK: - 空态：没有可用模型时提示去设置

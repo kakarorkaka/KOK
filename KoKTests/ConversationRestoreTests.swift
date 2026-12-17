@@ -161,6 +161,8 @@ final class ConversationRestoreTests: XCTestCase {
         XCTAssertNil(card.transformState, "正常完成的卡片重启后必须仍然是完整状态")
         XCTAssertEqual(card.content, "你好，世界")
         XCTAssertTrue(card.canReplaceSource, "正常完成的译文卡重启后必须还能替换回原文")
+        XCTAssertEqual(restored.currentTransformCardId, card.id, "恢复后最近的译文卡仍是当前卡片")
+        XCTAssertTrue(restored.hasTransformCard)
     }
 
     // MARK: - 存档里必须真的带状态字段（不能靠启发式蒙对）

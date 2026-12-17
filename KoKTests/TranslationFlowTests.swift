@@ -70,7 +70,7 @@ final class TranslationFlowTests: XCTestCase {
 
     // MARK: - #9 卡片不堆积
 
-    func testConsecutiveTranslationsKeepOnlyTheLatestCard() async throws {
+    func testConsecutiveTranslationsKeepCompletedCardsWhileShowingOnlyCurrent() async throws {
         viewModel.transformStreamProvider = { _, _, text in
             AsyncThrowingStream { continuation in
                 continuation.yield("译:" + text)
@@ -80,20 +80,57 @@ final class TranslationFlowTests: XCTestCase {
 
         viewModel.runTransform(text: "one", action: .translate)
         try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "译:one" } }
+        XCTAssertEqual(viewModel.displayedMessages.map(\.content), ["译:one"], "翻译模式只显示当前这张")
 
         viewModel.runTransform(text: "two", action: .translate)
         try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "译:two" } }
 
         let cards = viewModel.messages.filter { $0.transformSource != nil }
-        XCTAssertEqual(cards.count, 1, "面板里只留当前这一张卡片")
-        XCTAssertEqual(cards.first?.transformSource, "two")
-        XCTAssertEqual(cards.first?.content, "译:two")
-        XCTAssertEqual(viewModel.messages.filter { $0.hidden }.count, 1, "旧卡片隐藏的原文消息也一起收起来")
+        XCTAssertEqual(cards.map(\.transformSource), ["one", "two"], "已完成的翻译卡片按时间保留")
+        XCTAssertEqual(cards.map(\.content), ["译:one", "译:two"])
+        XCTAssertEqual(viewModel.messages.filter(\.hidden).count, 2, "每张历史卡片自己的原文也保留")
+        XCTAssertEqual(viewModel.displayedMessages.map(\.content), ["译:two"], "翻译模式只显示当前这张")
+        XCTAssertEqual(viewModel.currentTransformCardId, cards.last?.id, "当前动作指向新译文")
         XCTAssertEqual(viewModel.history.count, 2, "旧译文已经进了结果历史，不能丢")
         XCTAssertEqual(Set(viewModel.history.map(\.outputText)), ["译:one", "译:two"])
+
+        viewModel.activeAction = .chat
+        XCTAssertEqual(
+            viewModel.displayedMessages.map(\.content),
+            ["译:one", "译:two"],
+            "切回提问后，历史翻译卡片按时间顺序展开"
+        )
     }
 
-    func testRetranslateReplacesTheCardInsteadOfStacking() async throws {
+    func testTranslationModeHidesEarlierChatAndChatModeShowsItInTimeline() async throws {
+        viewModel.messages = [
+            ChatMessage(role: .user, content: "上面那句怎么理解？"),
+            ChatMessage(role: .assistant, content: "旧对话回答"),
+        ]
+        viewModel.activeAction = .chat
+        viewModel.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("译:hello")
+                continuation.finish()
+            }
+        }
+
+        viewModel.runTransform(text: "hello", action: .translate)
+        try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "译:hello" } }
+
+        XCTAssertEqual(viewModel.displayedMessages.count, 1, "翻译模式只看得到本次翻译卡片")
+        XCTAssertEqual(viewModel.displayedMessages.first?.transformSource, "hello")
+        XCTAssertFalse(viewModel.displayedMessages.contains { $0.content == "旧对话回答" })
+
+        viewModel.activeAction = .chat
+        XCTAssertEqual(
+            viewModel.displayedMessages.map(\.content),
+            ["上面那句怎么理解？", "旧对话回答", "译:hello"],
+            "切回提问后完整对话按时间顺序出现，翻译卡片在末尾"
+        )
+    }
+
+    func testRetranslateKeepsTheOldCardInHistory() async throws {
         let counter = Counter()
         viewModel.transformStreamProvider = { _, _, text in
             counter.increment()
@@ -111,8 +148,8 @@ final class TranslationFlowTests: XCTestCase {
         try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content == "第2遍:hello" } }
 
         let cards = viewModel.messages.filter { $0.transformSource != nil }
-        XCTAssertEqual(cards.count, 1, "重译也替换旧卡片，不再往下堆")
-        XCTAssertEqual(cards.first?.content, "第2遍:hello")
+        XCTAssertEqual(cards.map(\.content), ["第1遍:hello", "第2遍:hello"], "重译不删旧译文")
+        XCTAssertEqual(viewModel.displayedMessages.map(\.content), ["第2遍:hello"], "重译后只展示新译文")
     }
 
     func testStartingNewTranslationWhilePreviousIsStreamingSettlesOldCardFirst() async throws {
@@ -219,7 +256,7 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: "translation_direction"), "ja", "方向会持久化")
     }
 
-    func testSelectingDirectionWithACardRerunsWithNewDirectionAndKeepsOneCard() async throws {
+    func testSelectingDirectionWithACardRerunsWithNewDirectionAndKeepsHistory() async throws {
         let counter = Counter()
         viewModel.transformStreamProvider = { _, _, text in
             counter.increment()
@@ -240,8 +277,8 @@ final class TranslationFlowTests: XCTestCase {
         try await waitUntil { !self.viewModel.isStreaming && self.viewModel.messages.contains { $0.content.hasPrefix("第2次:") } }
 
         let cards = viewModel.messages.filter { $0.transformSource != nil }
-        XCTAssertEqual(cards.count, 1, "切方向重译后仍然只有一张卡片")
-        XCTAssertEqual(cards.first?.content, "第2次:hello")
+        XCTAssertEqual(cards.map(\.content), ["第1次:hello", "第2次:hello"], "切方向重译保留旧译文")
+        XCTAssertEqual(viewModel.displayedMessages.map(\.content), ["第2次:hello"], "当前只展示新方向的结果")
         XCTAssertEqual(counter.value, 2)
     }
 

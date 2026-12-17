@@ -546,6 +546,7 @@ final class ChatPanelController: PanelController {
                 transformActionId: ChatAction.translate.rawValue
             ),
         ]
+        translateVM.adoptLatestTransformCardAsCurrent()
         renderPreview(
             ChatView(viewModel: translateVM),
             height: Self.compactHeight,
@@ -569,6 +570,7 @@ final class ChatPanelController: PanelController {
                 transformActionId: ChatAction.translate.rawValue
             ),
         ]
+        longTranslateVM.adoptLatestTransformCardAsCurrent()
         renderPreview(
             ChatView(viewModel: longTranslateVM),
             height: Self.conversationHeight,

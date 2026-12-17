@@ -381,6 +381,7 @@ struct ChatView: View {
                             // 只有最后一条才显示「正在生成图片」：文字已经流完了，
                             // 不提示的话用户会以为这句话就到此为止
                             isImagePending: viewModel.isGeneratingImage && index == visibleMessages.count - 1,
+                            isCurrentTransform: message.id == viewModel.currentTransformCardId,
                             onCopy: { viewModel.copy($0) },
                             onPreview: { viewModel.preview($0) },
                             onReplace: { viewModel.replaceSelection(cardId: message.id) },
@@ -461,7 +462,7 @@ struct ChatView: View {
     
     /// 「变换卡片」的原文是一条隐藏消息（内容已经显示在卡片里了），不渲染
     private var visibleMessages: [ChatMessage] {
-        viewModel.messages.filter { !$0.hidden }
+        viewModel.displayedMessages
     }
 
     private func reportTranscriptOverflow() {
@@ -871,6 +872,8 @@ struct MessageRow: View {
     let isGeneratingImage: Bool
     /// 这条消息下面正在出图（文字已经流完，但图还没回来）
     let isImagePending: Bool
+    /// 当前动作的结果卡片（历史翻译卡片只保留复制 / 重译）
+    let isCurrentTransform: Bool
     let onCopy: (String) -> Void
     let onPreview: (ImageAttachment) -> Void
     let onReplace: () -> Void
@@ -1046,9 +1049,9 @@ struct MessageRow: View {
                 if !isStreaming {
                     // 「替换」是翻译的主动作，放第一位；复制和重译次之。
                     HStack(spacing: 8) {
-                        // 只有完整完成的卡片才给「替换」：
+                        // 只有当前动作的完整卡片才给「替换」：
                         // 失败 / 中止 / 未完成的写回去会破坏用户的原文。
-                        if message.canReplaceSource {
+                        if message.canReplaceSource, isCurrentTransform {
                             Button { onReplace() } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "arrow.triangle.2.circlepath")

@@ -273,6 +273,9 @@ final class ChatViewModel: ObservableObject {
     /// 正在流式输出、还没出结果的那张变换卡片。
     /// 换动作 / 停止时要把这张卡收尾，否则会留一张永远「正在处理…」的僵尸卡片。
     private var runningTransformCardId: UUID?
+    /// 当前动作对应的结果卡片。旧翻译卡片仍然留在 messages 里作为历史，
+    /// 但翻译 / 总结 / 润色模式只展示这一张。
+    @Published private(set) var currentTransformCardId: UUID?
     /// 最近一次抓取时的来源 App（「替换」时切回它再粘贴）
     private var lastSourceApp: NSRunningApplication?
     private let directionKey = "translation_direction"
@@ -309,13 +312,28 @@ final class ChatViewModel: ObservableObject {
     
     // MARK: - 变换动作（⌘2 开场：抓取选中 → 立即翻译）
     
-    /// 最近一张变换卡片（可能还在流式输出，也可能是失败后的空卡片）
-    private var lastTransformCard: ChatMessage? {
-        messages.last(where: { $0.transformSource != nil })
+    /// 当前动作的变换卡片（可能还在流式输出，也可能是失败后的空卡片）
+    private var currentTransformCard: ChatMessage? {
+        currentTransformCardId.flatMap { id in messages.first { $0.id == id } }
     }
     
-    /// 面板上有没有变换卡片（不管它这次成没成功）
-    var hasTransformCard: Bool { lastTransformCard != nil }
+    /// 面板当前展示的消息。
+    ///
+    /// - 提问模式：完整时间线，含历史翻译卡片，按消息产生顺序排列；
+    /// - 翻译 / 总结 / 润色等动作模式：只显示本次动作的结果卡片，旧对话暂时收起。
+    var displayedMessages: [ChatMessage] {
+        let visible = messages.filter { !$0.hidden }
+        guard activeAction != .chat else { return visible }
+        return currentTransformCard.map { [$0] } ?? []
+    }
+
+    /// 恢复对话 / 构造预览时，把最后一张变换卡片登记为当前卡片。
+    func adoptLatestTransformCardAsCurrent() {
+        currentTransformCardId = messages.last(where: { $0.transformSource != nil })?.id
+    }
+
+    /// 当前动作有没有结果卡片（不管它这次成没成功）
+    var hasTransformCard: Bool { currentTransformCard != nil }
     
     /// 语音错误条上要不要给「去授权」：只有权限被拒才给。
     /// （按住说话途中不自动弹系统设置，那会打断用户；但错误条上必须能点。）
@@ -347,7 +365,7 @@ final class ChatViewModel: ObservableObject {
     
     /// 面板上最后一条可见的助手消息（卡片或回答）
     private var lastVisibleAssistant: ChatMessage? {
-        messages.last { $0.role == .assistant && !$0.hidden }
+        displayedMessages.last { $0.role == .assistant }
     }
     
     /// 面板上有没有可见的助手消息
@@ -355,11 +373,11 @@ final class ChatViewModel: ObservableObject {
     
     /// ⌘C 复制最近一条有内容的助手消息（翻译卡片或问答回答）
     private var lastCopyableMessage: ChatMessage? {
-        messages.last(where: { $0.role == .assistant && !$0.hidden && $0.canCopyContent })
+        displayedMessages.last { $0.role == .assistant && $0.canCopyContent }
     }
     
     var canRetranslate: Bool {
-        !isStreaming && lastTransformCard?.transformSource != nil
+        !isStreaming && currentTransformCard?.transformSource != nil
     }
     
     /// ⌘C：复制最近一条回答/译文
@@ -426,13 +444,15 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 抓不到选区时的处理：收起上一轮的变换卡片，并给一个能点的下一步。
+    /// 抓不到选区时的处理：清掉未完成/失败的旧动作卡片，保留已完成的翻译历史，
+    /// 并给一个能点的下一步。
     ///
     /// 抽成方法并传入权限状态，是为了能在测试里覆盖两条分支——
     /// 测试进程不能真的去模拟 ⌘C 抓选区。
     func handleCaptureFailure(accessibilityTrusted: Bool = AXIsProcessTrusted()) {
-        // 面板弹出来如果显示的是旧译文，看起来就像「按了没反应」
-        discardTransformCards()
+        // 这次没有生成新的翻译卡片：动作模式里不要再露出上一张旧卡片。
+        currentTransformCardId = nil
+        discardIncompleteTransformCards()
         
         if !accessibilityTrusted {
             setError(
@@ -444,10 +464,27 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 把上一轮的变换卡片（连同它们隐藏的原文消息）收起来。
-    /// 只动变换卡片，不动问答消息——那可能是用户还在进行的对话。
-    private func discardTransformCards() {
-        messages.removeAll { $0.transformSource != nil || $0.hidden }
+    /// 只清理失败 / 中止 / 未完成的旧动作卡片（连同它们隐藏的原文消息），
+    /// 已完成的翻译卡片保留下来作为历史。
+    private func discardIncompleteTransformCards() {
+        var index = messages.count - 1
+        while index >= 0 {
+            let message = messages[index]
+            let incomplete = message.transformSource != nil
+                && (message.transformState != nil
+                    || message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if incomplete {
+                messages.remove(at: index)
+                if index > 0, messages[index - 1].hidden {
+                    messages.remove(at: index - 1)
+                    index -= 1
+                }
+                if currentTransformCardId == message.id {
+                    currentTransformCardId = nil
+                }
+            }
+            index -= 1
+        }
     }
     
     /// 显示一条会自己消失的提示（不是错误，只是告诉用户这次没什么可做的）。
@@ -463,7 +500,7 @@ final class ChatViewModel: ObservableObject {
     
     /// ⌘R：用同一段原文重新翻译。传 cardId 时只重跑那一张卡片。
     func retranslate(cardId: UUID? = nil) {
-        let card = cardId.flatMap { id in messages.first { $0.id == id } } ?? lastTransformCard
+        let card = cardId.flatMap { id in messages.first { $0.id == id } } ?? currentTransformCard
         guard let card, let source = card.transformSource else { return }
         runTransform(text: source, action: card.transformAction ?? .translate)
     }
@@ -471,7 +508,10 @@ final class ChatViewModel: ObservableObject {
     /// ⌘2 入口：抓取当前选中文本，立即翻译（v5：不再让「当前动作」决定入口）
     func beginTransform() {
         activeAction = .translate
-        transformTask?.cancel()
+        currentTransformCardId = nil
+        // 上一次还在流式输出 / 采集的任务先收尾；完成的翻译卡片进入历史，未完成的清掉。
+        settleRunningTransformCard()
+        discardIncompleteTransformCards()
         transformTask = Task { [weak self] in
             guard let self else { return }
             self.prepareForNewOpening()
@@ -489,7 +529,7 @@ final class ChatViewModel: ObservableObject {
             } else {
                 self.handleCaptureFailure()
             }
-            // 抓不到就不打扰：面板上还留着上一轮的结果
+            // 抓不到就给出权限 / 选区提示；已完成的翻译历史不受影响
             
             self.onNeedsForeground?()
         }
@@ -510,14 +550,12 @@ final class ChatViewModel: ObservableObject {
             return false
         }
         
-        // 翻译面板只留当前这一张卡片：已完成的译文已经进了结果历史，
-        // 失败 / 中止的也不该留在面板里越堆越多（连续划词翻译时旧卡片会一摞摞堆起来）。
-        //
-        // 先收尾、再收起：上一张还在流式输出时，先取消旧流并把它按「已中止」收尾，
-        // 再收起。这样半截内容不会被当成完整结果（不进结果历史），
-        // 旧任务的收尾也不会写到已经移除的卡片上。
+        // 新的动作开始时，上一张还在流式输出的卡片先按「已中止」收尾；
+        // 只有未完成 / 失败的卡片会被清掉，已完成的翻译卡片保留在历史里。
+        // 当前动作的视图只展示新卡片，旧对话不会挤在它上面。
+        currentTransformCardId = nil
         settleRunningTransformCard()
-        discardTransformCards()
+        discardIncompleteTransformCards()
         // 上一轮失败留下的「重试」不再适用：这次是新的一段原文
         retryable = nil
         // 正在流式输出的对话也让位：用户已经切去用动作处理了
@@ -537,6 +575,7 @@ final class ChatViewModel: ObservableObject {
         messages.append(card)
         let cardId = card.id
         runningTransformCardId = cardId
+        currentTransformCardId = cardId
         
         isStreaming = true
         streamFinished = false
@@ -695,6 +734,9 @@ final class ChatViewModel: ObservableObject {
             if index > 0, messages[index - 1].hidden {
                 messages.remove(at: index - 1)
             }
+            if currentTransformCardId == id {
+                currentTransformCardId = nil
+            }
         } else {
             messages[index].transformState = state
         }
@@ -742,7 +784,7 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 换方向：有最后一张翻译卡片就按新方向重译；没有就只提示下次生效。
+    /// 换方向：有当前翻译卡片就按新方向重译；没有就只提示下次生效。
     /// 两种情况都给一条明确反馈——原先切完方向界面上什么都不变，只有菜单标题里
     /// 几个灰色小字跟着换。
     func selectDirection(_ newDirection: TranslateDirection) {
@@ -750,12 +792,16 @@ final class ChatViewModel: ObservableObject {
         direction = newDirection
         UserDefaults.standard.set(newDirection.rawValue, forKey: directionKey)
         
-        guard let source = messages.last(where: { $0.transformAction == .translate })?.transformSource else {
+        guard let card = currentTransformCard,
+              card.transformAction == .translate,
+              let source = card.transformSource
+        else {
             showNotice(Self.directionNotice(newDirection))
             return
         }
         
-        // 收起旧卡片并按新方向重译。只有真的开始了重译才说「正在译成 …」；
+        // 按新方向重译；旧卡片保留为历史，当前动作只展示新结果。
+        // 只有真的开始了重译才说「正在译成 …」；
         // 没有可用的翻译引擎时 runTransform 会给出「去设置」错误条并返回 false，
         // 这时提示要说清方向已切、但这次没有重译。
         if runTransform(text: source, action: .translate) {
@@ -773,7 +819,7 @@ final class ChatViewModel: ObservableObject {
     /// - 先激活、确认来源 App 真的回到前台，再隐藏并粘贴，避免结果落到别的窗口；
     /// - 粘贴前后保存/恢复剪贴板，不让用户原来复制的东西被这次操作弄丢。
     func replaceSelection(cardId: UUID? = nil) {
-        let card = cardId.flatMap { id in messages.first { $0.id == id } } ?? lastTransformCard
+        let card = cardId.flatMap { id in messages.first { $0.id == id } } ?? currentTransformCard
         guard let card,
               card.transformSource != nil,
               !isStreaming
@@ -1035,6 +1081,9 @@ final class ChatViewModel: ObservableObject {
             )
         }
         Diagnostics.log("conversation: 已恢复 \(messages.count) 条消息")
+        // 恢复出来的最近一张变换卡片仍可被 ⌘R / ⌘↩ 使用（来源 App 没保存，
+        // 替换会按既有的「找不到来源 App」兜底处理）。
+        adoptLatestTransformCardAsCurrent()
     }
     
     /// 删除已保存的对话（点「新对话」或关掉开关时调用）
@@ -1555,6 +1604,7 @@ final class ChatViewModel: ObservableObject {
     func clear() {
         stop()
         messages.removeAll()
+        currentTransformCardId = nil
         clearError()
         retryable = nil
         discardSavedConversation()

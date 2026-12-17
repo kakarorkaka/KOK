@@ -320,6 +320,9 @@ struct ChatView: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        // 菜单按钮会吃掉 HStack 剩下的全部宽度，导致标题栏几乎无处可拖；
+        // 让它只占当前引擎名需要的宽度，其余区域交还给 HStack 的拖动手势。
+        .fixedSize(horizontal: true, vertical: false)
         .tint(KOKColor.inkSecondary)
         .help("切换引擎")
     }

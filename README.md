@@ -203,7 +203,7 @@ open /Applications/KoK.app
 | `MARKETING_VERSION` | 用户可见版本（`CFBundleShortVersionString`） | 功能更新 / 修复发布 `+0.1`；重大重构 / 不兼容变更 `+1.0` |
 | `CURRENT_PROJECT_VERSION` | 构建号（`CFBundleVersion`） | **每次 Archive 或分发都 `+1`**，只增不减 |
 
-当前为 `5.18 (57)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
+当前为 `5.19 (58)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
 `2.1` 为 2026-09 的快速问答面板，`2.2` 把引擎配置改成「服务商 → 模型」两层结构，
 `2.3` 补齐模型自动发现与账号备注，`2.4` 移除了从不生效的服务商级提示词，
 `2.5` 修好提示词变量替换，`2.6` 翻译改为流式输出，`2.7` 精简设置界面文案，
@@ -268,6 +268,8 @@ OCR 后按段落调用当前引擎翻译，原文 / 译文可分别复制；新�
 `5.17` 面板时间线：翻译模式只显示当前翻译卡片，旧对话暂时收起；开始追问或切回提问时，
 完整对话按时间顺序展开；已完成的翻译卡片保留为历史（旧卡片仍可复制 / 重译，替换只针对当前卡片）。
 `5.18` 标题栏修复：引擎菜单不再撑满整行，只占当前引擎名需要的宽度，标题栏中间重新留出拖动面板的区域。
+`5.19` 实时听写保留完整内容：SFSpeechRecognizer 在停顿或句子边界后会只返回新一段，
+现在实时显示、最终插入和语音提问都会合并已经完成的段落与当前段，不再丢失停顿前的文字。
 
 > 内置默认快捷键也带版本号（`shortcut_defaults_version`）：更换默认键时，只有保存值
 > 恰好等于「历史默认值」的配置才会自动升级，用户手动改过的组合不受影响。
@@ -284,6 +286,7 @@ KoK/                     # 源码（Xcode 同步文件夹）
 ├── ModelDiscovery.swift # 调 /models 自动发现可用模型（含按状态码分类的错误提示）
 ├── PromptTemplate.swift # 提示词变量替换（大小写 / 单双括号容错 + 未知占位符检测）
 ├── VoiceInputService.swift      # 按住说话：录音 + SpeechAnalyzer / SFSpeechRecognizer 回落
+├── VoiceTranscriptAccumulator.swift # 本地识别按停顿切段时的跨段全文合并
 ├── SpeechAnalyzerLiveSession.swift # macOS 26+ 实时 SpeechAnalyzer 会话
 ├── VoiceTypingController.swift  # 语音输入：按住/点按 → 转写 → 可选整理 → 插入光标
 ├── VoiceTypingHUD.swift         # 语音输入的轻量 HUD（不抢焦点）
@@ -527,6 +530,7 @@ emoji 或切换输入法。现在的识别精度仍是系统 `SFSpeechRecognizer
   关闭 thinking 开关、按目标 App 调语气、辅助功能授权状态。
 - **识别路径**：macOS 26 上优先 SpeechAnalyzer；语言模型未就绪或旧系统时回落 SFSpeechRecognizer。
   启动和切换语言时会后台预热模型。
+  本地识别按停顿切段时，已完成段和当前段会合并显示，停顿不会清掉之前说过的文字。
 - **个人词典**：最多 100 个词，保存在本机；同时作为识别提示（contextualStrings）和 AI 整理提示词，
   用来保住人名、项目名、缩写和术语。
 - **历史**：只存最终文字、来源 App 和时间，不存录音；保留时长可选 1 天 / 7 天 / 30 天 / 永久 / 不保存。

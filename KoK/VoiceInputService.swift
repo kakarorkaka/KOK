@@ -72,6 +72,9 @@ final class VoiceInputService: ObservableObject {
     
     @Published private(set) var isRecording = false
     @Published private(set) var transcript = ""
+    /// SFSpeechRecognizer 在本地识别时会按停顿切段，只保留新一段的
+    /// bestTranscription。这里分别保存已完成的段和当前段，界面始终显示全文。
+    private var sfTranscriptAccumulator = VoiceTranscriptAccumulator()
     @Published private(set) var errorMessage: String?
     /// 0...1 的实时输入电平，只用来画「它在听」的音量条
     @Published private(set) var audioLevel: CGFloat = 0
@@ -145,6 +148,7 @@ final class VoiceInputService: ObservableObject {
         guard Self.speechAuthorized else { throw VoiceError.speechDenied }
         
         transcript = ""
+        sfTranscriptAccumulator.reset()
         errorMessage = nil
         audioLevel = 0
         isFinal = false
@@ -243,11 +247,23 @@ final class VoiceInputService: ObservableObject {
             throw VoiceError.audioEngineFailed(error.localizedDescription)
         }
         
+        sfTranscriptAccumulator.reset()
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if let result {
-                    self.transcript = result.bestTranscription.formattedString
+                    let text = result.bestTranscription.formattedString
+                    // macOS 15 的本地识别会在停顿 / 句子边界先给出带 metadata（且首段
+                    // 置信度 > 0）的收尾段，再从头返回新一段的 partial；后者不能直接
+                    // 覆盖已收尾的段。云端 / 累积式结果则仍以完整前缀到达。
+                    let firstConfidence = result.bestTranscription.segments.first?.confidence ?? 0
+                    let isFinalSegment = result.isFinal
+                        || result.speechRecognitionMetadata != nil
+                        || firstConfidence > 0
+                    self.transcript = self.sfTranscriptAccumulator.accept(
+                        text,
+                        isFinalSegment: isFinalSegment
+                    )
                     if result.isFinal { self.isFinal = true }
                 }
                 if error != nil { self.isFinal = true }
@@ -290,10 +306,13 @@ final class VoiceInputService: ObservableObject {
         request = nil
         startedAt = nil
         
-        return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        transcript = sfTranscriptAccumulator.text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return transcript
     }
     
     func cancel() {
+        sfTranscriptAccumulator.reset()
         if let session = analyzerSession {
             analyzerSession = nil
             isRecording = false

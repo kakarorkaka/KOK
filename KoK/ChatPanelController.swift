@@ -384,6 +384,7 @@ final class ChatPanelController: PanelController {
     /// 独立截图：框选后进入 KoK 自己的标注浮层，确认复制或保存。
     func captureScreenshot() {
         guard !ScreenshotCapture.isActive,
+              !LongScreenshotController.shared.isActive,
               !VoiceTypingController.shared.isActive,
               !viewModel.isListening,
               !viewModel.isTranscribing else {
@@ -397,6 +398,12 @@ final class ChatPanelController: PanelController {
                     handleScreenshotCopied(result)
                 case .saved(let url):
                     showScreenshotSaved(url)
+                case .context(let output):
+                    attachScreenshotContext(output)
+                case .translate(let output):
+                    ScreenshotPageTranslationWindowController.shared.show(output)
+                case .longScreenshot(let selection):
+                    LongScreenshotController.shared.start(selection: selection)
                 }
             } catch ScreenshotCapture.CaptureError.cancelled {
                 // 用户按 Esc / 取消，不打扰
@@ -416,6 +423,20 @@ final class ChatPanelController: PanelController {
         }
     }
 
+    /// 截图工具栏的「作为上下文」：直接把截图带到提问面板，不经过剪贴板。
+    private func attachScreenshotContext(_ output: ScreenshotRenderedImage) {
+        guard let image = ImageEncoder.encode(data: output.pngData) else {
+            StatusToast.shared.show(
+                message: "截图无法作为上下文：编码图片失败",
+                systemImage: "exclamationmark.triangle.fill",
+                tint: KOKColor.warning
+            )
+            return
+        }
+        viewModel.attachScreenshot(image)
+        openChat()
+    }
+
     /// 截图复制成功：只闪一下状态栏图标，不弹提示；恢复原剪贴板的出口临时留在状态栏菜单。
     private func handleScreenshotCopied(_ result: ScreenshotCapture.CopyResult) {
         StatusToast.shared.flashStatusIcon()
@@ -432,6 +453,11 @@ final class ChatPanelController: PanelController {
             guard !Task.isCancelled else { return }
             self?.clearScreenshotClipboardRestore()
         }
+    }
+
+    /// 长截图等其它截图结果复制成功后，复用同一套状态栏恢复/闪烁反馈。
+    func recordScreenshotCopy(_ result: ScreenshotCapture.CopyResult) {
+        handleScreenshotCopied(result)
     }
 
     /// 状态栏右键菜单据此决定要不要显示「恢复原剪贴板」。

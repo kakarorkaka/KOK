@@ -94,7 +94,9 @@ final class VoiceTypingController {
         targetApp = target
         model.targetAppName = target.localizedName ?? "当前 App"
         model.message = ""
-        model.phase = .requestingPermission
+        // 权限已经拿到时不要先进入「等待授权」——否则 HUD 会在每次 Fn 开始时
+        // 闪一下「请在系统弹窗中允许…」，看起来像每次都要重新授权。
+        model.phase = Self.initialPhase(needsPermission: VoiceInputService.needsPermission)
         isPressed = true
         recordingStartedAt = nil
         let isToggle = fnMode == .toggle
@@ -193,6 +195,14 @@ final class VoiceTypingController {
     func functionKeyUp() {
         guard fnMode == .hold else { return }
         endSession()
+    }
+
+    /// 进入 Fn 会话时 HUD 的起始阶段。
+    ///
+    /// 已经授权时直接进入「准备中」；只有真的还需要弹系统权限框时才显示
+    /// 「等待授权」。否则 HUD 会在每次 Fn 开始时闪一下授权提示。
+    static func initialPhase(needsPermission: Bool) -> VoiceTypingPhase {
+        needsPermission ? .requestingPermission : .preparing
     }
 
     /// Fn 监听被关闭（用户关了开关）时，收掉正在进行的 Fn 会话。

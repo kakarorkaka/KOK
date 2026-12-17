@@ -228,6 +228,33 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
         }
     }
 
+    func overlayViewDidRequestContext(_ view: ScreenshotOverlayView) {
+        guard !isFinished else { return }
+        guard let output = view.makeFinalOutput() else {
+            finish(.failure(ScreenshotCapture.CaptureError.failed("无法生成截图")))
+            return
+        }
+        finish(.success(.context(output)))
+    }
+
+    func overlayViewDidRequestTranslate(_ view: ScreenshotOverlayView) {
+        guard !isFinished else { return }
+        guard let output = view.makeBaseOutput() else {
+            finish(.failure(ScreenshotCapture.CaptureError.failed("无法生成截图")))
+            return
+        }
+        finish(.success(.translate(output)))
+    }
+
+    func overlayViewDidRequestLongScreenshot(_ view: ScreenshotOverlayView) {
+        guard !isFinished else { return }
+        guard let selection = view.makeLongScreenshotSelection() else {
+            finish(.failure(ScreenshotCapture.CaptureError.failed("无法确定长截图选区")))
+            return
+        }
+        finish(.success(.longScreenshot(selection)))
+    }
+
     func overlayViewDidRequestCancel(_ view: ScreenshotOverlayView) {
         guard !isFinished else { return }
         finish(.failure(ScreenshotCapture.CaptureError.cancelled))

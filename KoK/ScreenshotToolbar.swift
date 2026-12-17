@@ -26,6 +26,9 @@ final class ScreenshotToolbarModel: ObservableObject {
     var onSave: (() -> Void)?
     var onCancel: (() -> Void)?
     var onConfirm: (() -> Void)?
+    var onUseAsContext: (() -> Void)?
+    var onTranslatePage: (() -> Void)?
+    var onLongScreenshot: (() -> Void)?
 
     func selectTool(_ tool: ScreenshotTool) {
         selectedTool = tool
@@ -47,6 +50,9 @@ final class ScreenshotToolbarModel: ObservableObject {
     func save() { onSave?() }
     func cancel() { onCancel?() }
     func confirm() { onConfirm?() }
+    func useAsContext() { onUseAsContext?() }
+    func translatePage() { onTranslatePage?() }
+    func longScreenshot() { onLongScreenshot?() }
 }
 
 struct ScreenshotToolbarView: View {
@@ -95,6 +101,15 @@ struct ScreenshotToolbarView: View {
 
             Spacer(minLength: 9)
 
+            featureButton("plus.bubble", title: "作为上下文") {
+                model.useAsContext()
+            }
+            featureButton("character.bubble", title: "翻译整页") {
+                model.translatePage()
+            }
+            featureButton("scroll", title: "长截图") {
+                model.longScreenshot()
+            }
             iconButton("square.and.arrow.down", title: "保存") {
                 model.save()
             }
@@ -207,6 +222,24 @@ struct ScreenshotToolbarView: View {
         .help("复制到剪贴板")
         .accessibilityLabel("复制到剪贴板")
     }
+
+    private func featureButton(
+        _ symbol: String,
+        title: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+        }
+        .buttonStyle(ScreenshotFeatureButtonStyle(tint: inkColor))
+        .help(title)
+        .accessibilityLabel(title)
+    }
 }
 
 private struct ScreenshotIconButtonStyle: ButtonStyle {
@@ -261,6 +294,21 @@ private struct ScreenshotWidthButtonStyle: ButtonStyle {
                             ? Color.black.opacity(0.10)
                             : (configuration.isPressed ? Color.black.opacity(0.06) : Color.clear)
                     )
+            )
+    }
+}
+
+private struct ScreenshotFeatureButtonStyle: ButtonStyle {
+    let tint: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(configuration.isPressed ? tint.opacity(0.10) : Color.clear)
             )
     }
 }

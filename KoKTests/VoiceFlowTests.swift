@@ -235,6 +235,25 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertNil(viewModel.context)
     }
 
+    func testAttachScreenshotReplacesContextWithImage() {
+        let image = ImageAttachment(
+            base64: "AA==",
+            mimeType: "image/jpeg",
+            width: 1200,
+            height: 800,
+            byteCount: 180_000
+        )
+        viewModel.context = SelectionProvider.Capture(text: "之前的选区")
+        viewModel.input = "保留草稿"
+
+        viewModel.attachScreenshot(image)
+
+        XCTAssertEqual(viewModel.context?.image, image)
+        XCTAssertNil(viewModel.context?.text, "截图作为上下文时替换掉旧选区")
+        XCTAssertEqual(viewModel.context?.label, "截图")
+        XCTAssertEqual(viewModel.input, "保留草稿")
+    }
+
     func testReadFromPasteboardKeepsBothTextAndImage() {
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("KoKTests-read-\(UUID().uuidString)"))
         let tiff = makeTiff()

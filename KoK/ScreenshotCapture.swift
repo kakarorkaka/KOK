@@ -22,10 +22,23 @@ struct ScreenshotScreen {
     let scale: CGFloat
 }
 
+/// 长截图需要的选区：屏幕 + 屏幕内坐标（左下原点，点）+ 截图倍率。
+struct ScreenshotLongSelection {
+    let screen: NSScreen
+    let rect: CGRect
+    let scale: CGFloat
+}
+
 /// 截图浮层完成后的结果。
 enum ScreenshotOutcome {
     case copied(ScreenshotCapture.CopyResult)
     case saved(URL)
+    /// 不写剪贴板，直接把这张图带回提问面板作为上下文。
+    case context(ScreenshotRenderedImage)
+    /// 对当前选区做 OCR 并翻译整页文字。
+    case translate(ScreenshotRenderedImage)
+    /// 对当前选区进行手动滚动的长截图。
+    case longScreenshot(ScreenshotLongSelection)
 }
 
 @MainActor
@@ -106,7 +119,10 @@ enum ScreenshotCapture {
 
     /// 确认复制：写入剪贴板。快照在真正覆盖剪贴板之前才拍，
     /// 这样用户标注期间剪贴板里原来的内容不会被提前动到。
-    static func writeToPasteboard(_ output: ScreenshotRenderedImage) throws -> CopyResult {
+    static func writeToPasteboard(
+        _ output: ScreenshotRenderedImage,
+        label: String = "截图"
+    ) throws -> CopyResult {
         let pasteboard = NSPasteboard.general
         let snapshot = ClipboardSnapshot(pasteboard)
 
@@ -125,9 +141,9 @@ enum ScreenshotCapture {
 
         // 记下这张图是 KoK 自己写的：之后按住 ⌘3 时只认这一张
         // （用户很久以前复制的图片不会被当成这次的上下文）。
-        ClipboardImageProvenance.noteWrite(to: pasteboard, label: "截图")
+        ClipboardImageProvenance.noteWrite(to: pasteboard, label: label)
 
-        Diagnostics.log("screenshot: 已复制到剪贴板  \(output.pixelWidth)×\(output.pixelHeight)")
+        Diagnostics.log("screenshot: 已复制到剪贴板（\(label)）  \(output.pixelWidth)×\(output.pixelHeight)")
         return CopyResult(
             width: output.pixelWidth,
             height: output.pixelHeight,

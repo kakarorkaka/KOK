@@ -14,6 +14,9 @@ protocol ScreenshotOverlayViewDelegate: AnyObject {
     func overlayViewDidFinishSelection(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestCopy(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestSave(_ view: ScreenshotOverlayView)
+    func overlayViewDidRequestContext(_ view: ScreenshotOverlayView)
+    func overlayViewDidRequestTranslate(_ view: ScreenshotOverlayView)
+    func overlayViewDidRequestLongScreenshot(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestCancel(_ view: ScreenshotOverlayView)
 }
 
@@ -74,6 +77,24 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
 
     /// 把当前选区、标注和（如果正在输入的）文字合成为最终 PNG。
     func makeFinalOutput() -> ScreenshotRenderedImage? {
+        makeOutput(annotations: history.annotations)
+    }
+
+    /// 给「翻译整页」用的底图：忽略标注，避免画笔/马赛克挡住 OCR 文字。
+    func makeBaseOutput() -> ScreenshotRenderedImage? {
+        makeOutput(annotations: [])
+    }
+
+    func makeLongScreenshotSelection() -> ScreenshotLongSelection? {
+        guard let selection else { return nil }
+        return ScreenshotLongSelection(
+            screen: screenCapture.screen,
+            rect: selection,
+            scale: screenCapture.scale
+        )
+    }
+
+    private func makeOutput(annotations: [ScreenshotAnnotation]) -> ScreenshotRenderedImage? {
         commitActiveText()
         guard let selection else { return nil }
         return ScreenshotAnnotationRenderer.renderFinal(
@@ -82,7 +103,7 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
             screenPointSize: screenCapture.pointSize,
             screenScale: screenCapture.scale,
             selection: selection,
-            annotations: history.annotations
+            annotations: annotations
         )
     }
 
@@ -396,6 +417,9 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
         model.onSave = { [weak self] in self?.requestSave() }
         model.onCancel = { [weak self] in self?.requestCancel() }
         model.onConfirm = { [weak self] in self?.requestConfirm() }
+        model.onUseAsContext = { [weak self] in self?.requestContext() }
+        model.onTranslatePage = { [weak self] in self?.requestTranslate() }
+        model.onLongScreenshot = { [weak self] in self?.requestLongScreenshot() }
 
         let host = ScreenshotToolbarHostView(model: model)
         addSubview(host)
@@ -654,6 +678,21 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
     private func requestConfirm() {
         commitActiveText()
         delegate?.overlayViewDidRequestCopy(self)
+    }
+
+    private func requestContext() {
+        commitActiveText()
+        delegate?.overlayViewDidRequestContext(self)
+    }
+
+    private func requestTranslate() {
+        commitActiveText()
+        delegate?.overlayViewDidRequestTranslate(self)
+    }
+
+    private func requestLongScreenshot() {
+        commitActiveText()
+        delegate?.overlayViewDidRequestLongScreenshot(self)
     }
 
     private func requestCancel() {

@@ -1282,6 +1282,11 @@ final class ChatViewModel: ObservableObject {
     func removeContext() {
         context = nil
     }
+
+    /// 截图工具栏直接把截图带回输入框：以这张图替换当前上下文。
+    func attachScreenshot(_ image: ImageAttachment) {
+        context = SelectionProvider.Capture(image: image, label: "截图")
+    }
     
     /// 只移除上下文里的图片（保留选中的文字）
     func removeContextImage() {

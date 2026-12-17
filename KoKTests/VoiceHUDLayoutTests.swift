@@ -40,6 +40,17 @@ final class VoiceHUDLayoutTests: XCTestCase {
         XCTAssertTrue(reported.contains(where: { $0 > 160 }))
     }
 
+    func testInitialFnPhaseSkipsAuthorizationWhenAlreadyAuthorized() {
+        XCTAssertEqual(
+            VoiceTypingController.initialPhase(needsPermission: false),
+            .preparing
+        )
+        XCTAssertEqual(
+            VoiceTypingController.initialPhase(needsPermission: true),
+            .requestingPermission
+        )
+    }
+
     private func makeHUDHost(
         transcript: String,
         onHeightChange: ((CGFloat) -> Void)? = nil

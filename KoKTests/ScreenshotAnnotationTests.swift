@@ -11,6 +11,36 @@ import ImageIO
 
 @MainActor
 final class ScreenshotAnnotationTests: XCTestCase {
+    func testToolbarUseAsContextCallbackFires() async {
+        let model = ScreenshotToolbarModel()
+        var fired = false
+        model.onUseAsContext = { fired = true }
+
+        model.useAsContext()
+
+        XCTAssertTrue(fired)
+    }
+
+    func testToolbarTranslatePageCallbackFires() async {
+        let model = ScreenshotToolbarModel()
+        var fired = false
+        model.onTranslatePage = { fired = true }
+
+        model.translatePage()
+
+        XCTAssertTrue(fired)
+    }
+
+    func testToolbarLongScreenshotCallbackFires() async {
+        let model = ScreenshotToolbarModel()
+        var fired = false
+        model.onLongScreenshot = { fired = true }
+
+        model.longScreenshot()
+
+        XCTAssertTrue(fired)
+    }
+
     func testHistoryUndoRedoAndNewEditClearsRedo() {
         var history = ScreenshotAnnotationHistory()
         let first = ScreenshotAnnotation.rectangle(

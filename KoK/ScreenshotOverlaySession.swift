@@ -210,6 +210,10 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
                 if response == .OK, let url = panel.url {
                     do {
                         try output.pngData.write(to: url, options: .atomic)
+                        Diagnostics.log(
+                            "screenshot: 已保存  \(output.pixelWidth)×\(output.pixelHeight)"
+                                + "  \(output.pngData.count / 1024) KB  \(url.path)"
+                        )
                         self.finish(.success(.saved(url)))
                     } catch {
                         self.finish(

@@ -39,7 +39,8 @@ final class StatusToast {
         message: String,
         systemImage: String = "checkmark.circle.fill",
         tint: Color? = nil,
-        actions: [Action] = []
+        actions: [Action] = [],
+        duration: TimeInterval? = nil
     ) {
         guard let anchorView = anchor?() else { return }
 
@@ -62,7 +63,7 @@ final class StatusToast {
         popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
         self.popover = popover
 
-        let seconds: TimeInterval = actions.isEmpty ? 3.5 : 6
+        let seconds = duration ?? (actions.isEmpty ? 3.5 : 6)
         dismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }

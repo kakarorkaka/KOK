@@ -496,14 +496,16 @@ final class ChatPanelController: PanelController {
     }
 
     private func showScreenshotSaved(_ url: URL) {
+        let savedPath = (url.path as NSString).abbreviatingWithTildeInPath
         StatusToast.shared.flashStatusIcon()
         StatusToast.shared.show(
-            message: "已保存截图：\(url.lastPathComponent)",
+            message: "已保存截图：\(savedPath)",
             actions: [
                 StatusToast.Action(title: "在 Finder 中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
-            ]
+            ],
+            duration: 10
         )
     }
 

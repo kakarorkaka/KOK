@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Reflection;
 
 namespace KoK.Windows.Services;
 
@@ -8,8 +9,30 @@ public static class StartupManager
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "KoK";
 
-    public static string ExpectedCommand =>
-        $"\"{Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "KoK.exe")}\" --background";
+    public static string ExpectedCommand => $"\"{ExecutablePath}\" --background";
+
+    private static string ExecutablePath
+    {
+        get
+        {
+            var processPath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(processPath)
+                && !Path.GetFileName(processPath).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return processPath;
+            }
+            var entry = Assembly.GetEntryAssembly()?.Location;
+            if (!string.IsNullOrWhiteSpace(entry))
+            {
+                var candidate = Path.ChangeExtension(entry, ".exe");
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+            return processPath ?? Path.Combine(AppContext.BaseDirectory, "KoK.exe");
+        }
+    }
 
     public static bool IsEnabled()
     {

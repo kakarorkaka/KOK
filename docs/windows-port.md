@@ -5,6 +5,8 @@
 > OpenAI 兼容 / Gemini / DeepL 协议、SSE 解析、错误分类、结果历史字段），不共享 UI。
 > 首版范围、构建方式和已知限制见 `windows/README.md`；构建与窗口 smoke test 在
 > `.github/workflows/windows-ci.yml`。下文保留当初的选型与边界讨论。
+> 首个可验证版本采用 C# + WPF（同为原生 XAML 桌面栈，不引入额外 Windows App SDK
+> 运行时依赖）；等首版链路稳定后，再评估是否迁移到 WinUI 3。
 
 > **结论：现在不要为了 Windows 把 macOS 客户端改成跨平台 UI。**
 > macOS 继续用 SwiftUI + AppKit 做原生体验；Windows 未来做一个独立 shell，

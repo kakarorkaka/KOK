@@ -39,8 +39,18 @@ public sealed class GlobalHotkeyManager : IDisposable
             PositionX = 0,
             PositionY = 0
         };
-        _source = new HwndSource(parameters);
-        _source.AddHook(WndProc);
+        try
+        {
+            _source = new HwndSource(parameters);
+            _source.AddHook(WndProc);
+        }
+        catch (Exception exception)
+        {
+            _source?.Dispose();
+            _source = null;
+            error = $"无法创建全局快捷键窗口：{exception.Message}";
+            return false;
+        }
         if (!SetGestures(translate, ask, out error))
         {
             Dispose();

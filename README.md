@@ -22,7 +22,9 @@
 **Windows Preview（MVP）**：独立的 `.NET 8 + WPF` 客户端在 [`windows/`](windows/README.md)，
 用 `Ctrl+2` 翻译选中文字、`Ctrl+3` 提问（可带选中内容），支持内置 / 自定义服务商、
 流式输出、复制 / 替换原处 / 重译、最近 100 条翻译历史和托盘运行。Windows CI 会产出
-`KoK-Windows-x64.zip`；首版**不含**语音、截图等 macOS 专有能力，详细范围与构建方式见
+`KoK-Windows-x64.zip`，也可以直接下载
+[KoK 5.20 Windows Preview](https://github.com/kakarorkaka/KOK/releases/tag/v5.20.0-windows-preview.1)；
+首版**不含**语音、截图等 macOS 专有能力，详细范围与构建方式见
 [`windows/README.md`](windows/README.md)。
 
 ## 功能

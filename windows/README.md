@@ -29,9 +29,11 @@ DeepL 请求与 SSE 解析、错误分类、结果历史字段——而不是共
 
 ## 获取与运行
 
-Windows CI 每次构建都会产出 **`KoK-Windows-x64`** artifact（即
-`windows-dist/KoK-Windows-x64.zip`）。在仓库 Actions 的对应运行里下载、解压后运行
-`KoK.exe` 即可。构建是 **win-x64 自包含**，目标机器不需要安装 .NET。
+可以直接下载
+[KoK 5.20 Windows Preview (MVP)](https://github.com/kakarorkaka/KOK/releases/tag/v5.20.0-windows-preview.1)；
+Windows CI 每次构建也会产出 **`KoK-Windows-x64`** artifact（即
+`windows-dist/KoK-Windows-x64.zip`）。下载、解压后运行 `KoK.exe` 即可。构建是
+**win-x64 自包含**，目标机器不需要安装 .NET。
 
 需要 **Windows 10 1809+ x64**。首版是未签名构建，SmartScreen 可能提示未知发布者：
 「更多信息」→「仍要运行」。

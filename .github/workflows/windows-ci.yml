@@ -34,7 +34,7 @@ jobs:
       - name: Smoke-test windows
         shell: pwsh
         run: |
-          $exe = (Resolve-Path "windows/src/KoK.Windows/bin/Release/net8.0-windows/KoK.exe").Path
+          $exe = (Resolve-Path "windows/src/KoK.Windows/bin/Release/net8.0-windows10.0.19041.0/KoK.exe").Path
           $process = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru -Wait
           Write-Host "Smoke exit code: $($process.ExitCode)"
           if ($process.ExitCode -ne 0) {

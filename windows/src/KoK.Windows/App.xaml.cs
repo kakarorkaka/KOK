@@ -143,6 +143,20 @@ public partial class App : Application
                 hud.Close();
             }
 
+            using (var ocrImage = new Drawing.Bitmap(320, 120, Imaging.PixelFormat.Format32bppPArgb))
+            {
+                var ocrWindow = new Views.ScreenshotOcrWindow(ocrImage, autoRun: false);
+                ocrWindow.Show();
+                ocrWindow.UpdateLayout();
+                ocrWindow.Close();
+            }
+            using (var textEntry = new ScreenshotTextEntryForm())
+            {
+                textEntry.Show();
+                textEntry.Update();
+                textEntry.Close();
+            }
+
             ExerciseLongScreenshotMatcher();
             await ExerciseOcrAsync();
 

@@ -37,9 +37,9 @@ jobs:
           $exe = (Resolve-Path "windows/src/KoK.Windows/bin/Release/net8.0-windows10.0.19041.0/KoK.exe").Path
           $process = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru -Wait
           Write-Host "Smoke exit code: $($process.ExitCode)"
+          $log = Join-Path $env:LOCALAPPDATA "KoK/logs/koke.log"
+          if (Test-Path $log) { Get-Content $log -Tail 20 }
           if ($process.ExitCode -ne 0) {
-            $log = Join-Path $env:LOCALAPPDATA "KoK/logs/koke.log"
-            if (Test-Path $log) { Get-Content $log -Tail 60 }
             throw "Windows smoke test failed with exit code $($process.ExitCode)"
           }
 

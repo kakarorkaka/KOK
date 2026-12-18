@@ -11,16 +11,18 @@ namespace KoK.Windows.Views;
 public partial class ScreenshotOcrWindow : Window
 {
     private readonly AppHost _host;
+    private readonly bool _autoRun;
     private Drawing.Bitmap? _image;
     private CancellationTokenSource? _cts;
     private int _runId;
     private bool _closed;
 
-    public ScreenshotOcrWindow(Drawing.Bitmap image)
+    public ScreenshotOcrWindow(Drawing.Bitmap image, bool autoRun = true)
     {
         InitializeComponent();
         _host = AppHost.Current ?? throw new InvalidOperationException("AppHost is not initialized");
         _image = image;
+        _autoRun = autoRun;
         Closed += (_, _) =>
         {
             _closed = true;
@@ -28,7 +30,13 @@ public partial class ScreenshotOcrWindow : Window
             _image?.Dispose();
             _image = null;
         };
-        Loaded += (_, _) => BeginRun();
+        Loaded += (_, _) =>
+        {
+            if (_autoRun)
+            {
+                BeginRun();
+            }
+        };
     }
 
     public void ReplaceImage(Drawing.Bitmap image)

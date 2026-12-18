@@ -91,6 +91,7 @@ public sealed class AppSettings
     public string VoiceInputHotkey { get; set; } = "Ctrl+Shift+2";
     public string VoiceAskHotkey { get; set; } = "Ctrl+Shift+3";
     public string VoiceLanguage { get; set; } = "";
+    public string ScreenshotHotkey { get; set; } = "Alt+C";
     public bool LaunchAtLogin { get; set; }
 
     public static AppSettings CreateDefault() => new();

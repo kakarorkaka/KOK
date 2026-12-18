@@ -1,0 +1,45 @@
+<Window x:Class="KoK.Windows.Views.ImagePreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KoK · 长截图预览"
+        Width="980" Height="760" MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0" Margin="2,0,0,8">
+            <TextBlock Text="长截图预览" Style="{StaticResource KoKSectionTitle}"/>
+            <TextBlock x:Name="InfoText" Margin="12,0,0,0" VerticalAlignment="Center"
+                       Style="{StaticResource KoKHintText}"/>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource KoKCard}" Padding="0">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Auto"
+                          Background="{StaticResource KoKSubtleBrush}"
+                          CanContentScroll="False">
+                <Image x:Name="PreviewImage" Stretch="None"
+                       HorizontalAlignment="Left" VerticalAlignment="Top"
+                       RenderOptions.BitmapScalingMode="None"/>
+            </ScrollViewer>
+        </Border>
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Grid.Column="0"
+                       Style="{StaticResource KoKHintText}" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="复制图片" Style="{StaticResource KoKSecondaryButton}"
+                    Click="CopyButton_Click" Margin="0,0,8,0"/>
+            <Button Grid.Column="2" Content="保存 PNG" Style="{StaticResource KoKPrimaryButton}"
+                    Click="SaveButton_Click" Margin="0,0,8,0"/>
+            <Button Grid.Column="3" Content="关闭" Style="{StaticResource KoKSecondaryButton}"
+                    Click="CloseButton_Click"/>
+        </Grid>
+    </Grid>
+</Window>

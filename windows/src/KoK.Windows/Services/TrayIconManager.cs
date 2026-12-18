@@ -31,6 +31,8 @@ public sealed class TrayIconManager : IDisposable
         voiceInputItem.Click += (_, _) => _host.VoiceController.ToggleInput();
         var voiceAskItem = new Forms.ToolStripMenuItem("语音提问（切换）");
         voiceAskItem.Click += (_, _) => _host.VoiceController.ToggleAsk();
+        var screenshotItem = new Forms.ToolStripMenuItem("截图 / 图片文字翻译…");
+        screenshotItem.Click += (_, _) => _host.Screenshots.Start();
         var settingsItem = new Forms.ToolStripMenuItem("设置");
         settingsItem.Click += (_, _) => _host.OpenSettings();
         var historyItem = new Forms.ToolStripMenuItem("最近翻译");
@@ -39,7 +41,8 @@ public sealed class TrayIconManager : IDisposable
         exitItem.Click += (_, _) => _host.Shutdown();
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            translateItem, askItem, voiceInputItem, voiceAskItem, new Forms.ToolStripSeparator(),
+            translateItem, askItem, voiceInputItem, voiceAskItem, screenshotItem,
+            new Forms.ToolStripSeparator(),
             settingsItem, historyItem, new Forms.ToolStripSeparator(), exitItem
         });
 

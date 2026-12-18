@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -9,13 +9,13 @@
     <RootNamespace>KoK.Windows</RootNamespace>
     <ApplicationIcon>Resources\kok.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>5.20.0</Version>
-    <FileVersion>5.20.0.0</FileVersion>
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <Version>5.21.0</Version>
+    <FileVersion>5.21.0.0</FileVersion>
     <AssemblyTitle>KoK for Windows</AssemblyTitle>
     <Product>KoK</Product>
     <Company>KoK</Company>
-    <Description>KoK for Windows - quick translation and questions</Description>
+    <Description>KoK for Windows - translation, questions, voice and screenshots</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -30,6 +30,7 @@ public partial class SettingsWindow : Window
             AskHotkeyBox.Text = _host.Settings.AskHotkey;
             VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
             VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
+            ScreenshotHotkeyBox.Text = _host.Settings.ScreenshotHotkey;
             LoadVoiceLanguages();
             LaunchAtLoginBox.IsChecked = StartupManager.IsEnabled();
             RefreshProviderList(selectId: null);
@@ -214,6 +215,7 @@ public partial class SettingsWindow : Window
                 AskHotkeyBox.Text,
                 VoiceInputHotkeyBox.Text,
                 VoiceAskHotkeyBox.Text,
+                ScreenshotHotkeyBox.Text,
                 out var hotkeyError))
         {
             SetStatus(hotkeyError ?? "快捷键注册失败。", error: true);
@@ -228,6 +230,7 @@ public partial class SettingsWindow : Window
         AskHotkeyBox.Text = _host.Settings.AskHotkey;
         VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
         VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
+        ScreenshotHotkeyBox.Text = _host.Settings.ScreenshotHotkey;
         _host.NotifySettingsChanged();
 
         var launchAtLogin = LaunchAtLoginBox.IsChecked == true;

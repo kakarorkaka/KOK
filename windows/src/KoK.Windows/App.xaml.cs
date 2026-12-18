@@ -1,6 +1,9 @@
 using System.Windows;
 using KoK.Windows.Platform;
+using KoK.Windows.Screenshots;
 using KoK.Windows.Services;
+using Drawing = System.Drawing;
+using Imaging = System.Drawing.Imaging;
 
 namespace KoK.Windows;
 
@@ -68,7 +71,7 @@ public partial class App : Application
     /// isolated data directory, then exit. This exercises XAML loading without
     /// touching the user's settings, tray or global hotkeys.
     /// </summary>
-    private void RunSmokeTest()
+    private async void RunSmokeTest()
     {
         var tempDirectory = Path.Combine(
             Path.GetTempPath(),
@@ -111,7 +114,40 @@ public partial class App : Application
                 window.UpdateLayout();
                 window.Close();
             }
+
+            // Exercise the frozen-screen overlay and real GDI screen capture.
+            var screenBounds = ScreenCapture.VirtualBounds;
+            var screenShot = ScreenCapture.Capture(screenBounds);
+            var overlay = new ScreenshotOverlayForm(screenShot, screenBounds);
+            overlay.Show();
+            overlay.Update();
+            overlay.Close();
+
+            using (var preview = new Drawing.Bitmap(160, 80, Imaging.PixelFormat.Format32bppPArgb))
+            {
+                using (var graphics = Drawing.Graphics.FromImage(preview))
+                {
+                    graphics.Clear(Drawing.Color.White);
+                    graphics.DrawString("KoK", new Drawing.Font("Segoe UI", 20), Drawing.Brushes.Black, 8, 8);
+                }
+                var previewWindow = new Views.ImagePreviewWindow(preview, "smoke", "160 × 80");
+                previewWindow.Show();
+                previewWindow.UpdateLayout();
+                previewWindow.Close();
+            }
+
+            using (var hud = new LongScreenshotHudForm(new Drawing.Rectangle(0, 0, 160, 90)))
+            {
+                hud.Show();
+                hud.Update();
+                hud.Close();
+            }
+
+            ExerciseLongScreenshotMatcher();
+            await ExerciseOcrAsync();
+
             AppLog.Info($"smoke: speech recognizers = {VoiceRecognitionService.InstalledLanguages().Count}");
+            AppLog.Info($"smoke: OCR languages = {string.Join(", ", WindowsOcrService.AvailableLanguages())}");
             AppLog.Info("smoke: OK");
             Shutdown(0);
         }
@@ -119,6 +155,74 @@ public partial class App : Application
         {
             AppLog.Error("smoke: FAILED", error);
             Shutdown(1);
+        }
+    }
+
+    private static void ExerciseLongScreenshotMatcher()
+    {
+        const int width = 420;
+        const int height = 420;
+        const int shift = 37;
+        using var previous = new Drawing.Bitmap(width, height, Imaging.PixelFormat.Format32bppPArgb);
+        using (var graphics = Drawing.Graphics.FromImage(previous))
+        {
+            graphics.Clear(Drawing.Color.White);
+            using var titleFont = new Drawing.Font("Segoe UI", 16, Drawing.FontStyle.Bold);
+            using var bodyFont = new Drawing.Font("Segoe UI", 11);
+            for (var index = 0; index < 8; index++)
+            {
+                var y = 8 + index * 44;
+                using var band = new Drawing.SolidBrush(
+                    Drawing.Color.FromArgb(255, 20 + index * 20, 70 + index * 12, 150 - index * 10));
+                graphics.FillRectangle(band, 12, y, 70, 28);
+                graphics.DrawString($"KoK long screenshot line {index} — scroll test",
+                    index == 0 ? titleFont : bodyFont, Drawing.Brushes.Black, 96, y + 3);
+            }
+        }
+        using var current = new Drawing.Bitmap(width, height, Imaging.PixelFormat.Format32bppPArgb);
+        using (var graphics = Drawing.Graphics.FromImage(current))
+        {
+            graphics.Clear(Drawing.Color.White);
+            graphics.DrawImage(previous,
+                new Drawing.Rectangle(0, 0, width, height - shift),
+                new Drawing.Rectangle(0, shift, width, height - shift),
+                Drawing.GraphicsUnit.Pixel);
+            using var font = new Drawing.Font("Segoe UI", 12);
+            graphics.DrawString("fresh bottom content for the next scroll", font,
+                Drawing.Brushes.DarkGreen, 20, height - shift + 8);
+        }
+
+        var found = LongScreenshotMatcher.FindVerticalShift(previous, current);
+        if (found != shift)
+        {
+            throw new InvalidOperationException(
+                $"Long screenshot matcher expected {shift}, got {found}");
+        }
+        if (LongScreenshotMatcher.FindVerticalShift(previous, previous) != 0)
+        {
+            throw new InvalidOperationException("Long screenshot matcher should ignore static frames");
+        }
+    }
+
+    private static async Task ExerciseOcrAsync()
+    {
+        if (WindowsOcrService.AvailableLanguages().Count == 0)
+        {
+            AppLog.Info("smoke: no OCR language installed; OCR check skipped");
+            return;
+        }
+        using var image = new Drawing.Bitmap(620, 150, Imaging.PixelFormat.Format32bppPArgb);
+        using (var graphics = Drawing.Graphics.FromImage(image))
+        {
+            graphics.Clear(Drawing.Color.White);
+            using var font = new Drawing.Font("Segoe UI", 30, Drawing.FontStyle.Regular);
+            graphics.DrawString("KoK screenshot OCR 2026", font, Drawing.Brushes.Black, 18, 36);
+        }
+        var text = await WindowsOcrService.RecognizeAsync(image);
+        if (!text.Contains("KoK", StringComparison.OrdinalIgnoreCase)
+            || !text.Contains("OCR", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Windows OCR returned unexpected text: {text}");
         }
     }
 }

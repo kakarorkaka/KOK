@@ -1,6 +1,7 @@
 using System.Windows;
 using KoK.Windows.Core;
 using KoK.Windows.Platform;
+using KoK.Windows.Screenshots;
 using KoK.Windows.Services;
 using KoK.Windows.Views;
 
@@ -22,6 +23,7 @@ public sealed class AppHost : IDisposable
     public GlobalHotkeyManager Hotkeys { get; }
     public TrayIconManager Tray { get; }
     public VoiceInputController VoiceController { get; }
+    public ScreenshotController Screenshots { get; }
 
     public AppSettings Settings => SettingsStore.Settings;
 
@@ -54,6 +56,8 @@ public sealed class AppHost : IDisposable
         Hotkeys.VoiceInputPressed += VoiceController.ToggleInput;
         Hotkeys.VoiceAskPressed += VoiceController.ToggleAsk;
         Hotkeys.EscapeCancelPressed += VoiceController.Cancel;
+        Screenshots = new ScreenshotController(this);
+        Hotkeys.ScreenshotPressed += Screenshots.Start;
     }
 
     public void Start()
@@ -64,6 +68,7 @@ public sealed class AppHost : IDisposable
                 Settings.AskHotkey,
                 Settings.VoiceInputHotkey,
                 Settings.VoiceAskHotkey,
+                Settings.ScreenshotHotkey,
                 out var error))
         {
             AppLog.Error("hotkey start: " + error);
@@ -217,9 +222,16 @@ public sealed class AppHost : IDisposable
         string askText,
         string voiceInputText,
         string voiceAskText,
+        string screenshotText,
         out string? error)
     {
-        if (!Hotkeys.Update(translateText, askText, voiceInputText, voiceAskText, out error))
+        if (!Hotkeys.Update(
+                translateText,
+                askText,
+                voiceInputText,
+                voiceAskText,
+                screenshotText,
+                out error))
         {
             return false;
         }
@@ -227,10 +239,12 @@ public sealed class AppHost : IDisposable
         HotkeyGesture.TryParse(askText, out var ask);
         HotkeyGesture.TryParse(voiceInputText, out var voiceInput);
         HotkeyGesture.TryParse(voiceAskText, out var voiceAsk);
+        HotkeyGesture.TryParse(screenshotText, out var screenshot);
         Settings.TranslateHotkey = translate!.ToString();
         Settings.AskHotkey = ask!.ToString();
         Settings.VoiceInputHotkey = voiceInput!.ToString();
         Settings.VoiceAskHotkey = voiceAsk!.ToString();
+        Settings.ScreenshotHotkey = screenshot!.ToString();
         SettingsStore.Save();
         return true;
     }
@@ -302,6 +316,7 @@ public sealed class AppHost : IDisposable
         {
             // Windowing can already be shutting down.
         }
+        Screenshots.Dispose();
         VoiceController.Dispose();
         Hotkeys.Dispose();
         Tray.Dispose();

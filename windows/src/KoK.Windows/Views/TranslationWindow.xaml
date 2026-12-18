@@ -1,0 +1,101 @@
+<Window x:Class="KoK.Windows.Views.TranslationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="KoK · 翻译"
+        Width="660" Height="500" MinWidth="460" MinHeight="320"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_KeyDown">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6"
+                            GlassFrameThickness="0" CornerRadius="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+    <Grid Margin="10">
+        <Border Background="{StaticResource KoKWindowBrush}" CornerRadius="12"
+                BorderBrush="{StaticResource KoKHairlineBrush}" BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16"/>
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="14,10,10,6" Background="Transparent"
+                      MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="EngineBox" Grid.Column="0" MinWidth="160" MaxWidth="260"
+                              DisplayMemberPath="Display"
+                              SelectionChanged="EngineBox_SelectionChanged"/>
+                    <ComboBox x:Name="DirectionBox" Grid.Column="1" Width="100" Margin="8,0,0,0"
+                              DisplayMemberPath="Display"
+                              SelectionChanged="DirectionBox_SelectionChanged"/>
+                    <Button Grid.Column="3" Content="历史" Style="{StaticResource KoKGhostButton}"
+                            Click="HistoryButton_Click" Margin="0,0,2,0"/>
+                    <Button Grid.Column="4" Content="设置" Style="{StaticResource KoKGhostButton}"
+                            Click="SettingsButton_Click" Margin="0,0,2,0"/>
+                    <Button Grid.Column="5" Content="✕" Width="28" Height="28"
+                            Style="{StaticResource KoKGhostButton}" FontSize="14"
+                            Click="CloseButton_Click" ToolTip="关闭 (Esc)"/>
+                </Grid>
+
+                <Grid Grid.Row="1" Margin="16,0,16,8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="原文" Style="{StaticResource KoKCaption}" Margin="2,0,0,4"/>
+                    <Border Grid.Row="1" Style="{StaticResource KoKCard}" Padding="0" MaxHeight="118">
+                        <TextBox x:Name="SourceText" IsReadOnly="True" TextWrapping="Wrap"
+                                 AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                                 Background="Transparent" BorderThickness="0"
+                                 Margin="7,3,7,3" MaxHeight="112" Padding="3"/>
+                    </Border>
+                    <TextBlock Grid.Row="2" Text="译文" Style="{StaticResource KoKCaption}"
+                               Margin="2,10,0,4"/>
+                    <TextBox x:Name="ResultText" Grid.Row="3" IsReadOnly="True"
+                             TextWrapping="Wrap" AcceptsReturn="True"
+                             VerticalScrollBarVisibility="Auto"
+                             Background="{StaticResource KoKSurfaceBrush}"
+                             BorderBrush="{StaticResource KoKHairlineBrush}"
+                             BorderThickness="1" Padding="10,8" MinHeight="110"/>
+                </Grid>
+
+                <Grid Grid.Row="2" Margin="16,0,16,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="ReplaceButton" Grid.Column="0" Content="替换原处"
+                            Style="{StaticResource KoKPrimaryButton}"
+                            Click="ReplaceButton_Click" Margin="0,0,8,0"/>
+                    <Button x:Name="CopyButton" Grid.Column="1" Content="复制"
+                            Style="{StaticResource KoKSecondaryButton}"
+                            Click="CopyButton_Click" Margin="0,0,8,0"/>
+                    <Button x:Name="RetryButton" Grid.Column="2" Content="重译"
+                            Style="{StaticResource KoKSecondaryButton}"
+                            Click="RetryButton_Click"/>
+                    <TextBlock x:Name="StatusText" Grid.Column="3"
+                               Style="{StaticResource KoKHintText}"
+                               VerticalAlignment="Center" Margin="12,0,0,0"/>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

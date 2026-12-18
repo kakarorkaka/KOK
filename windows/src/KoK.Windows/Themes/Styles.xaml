@@ -1,0 +1,111 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <FontFamily x:Key="KoKFont">Segoe UI, Microsoft YaHei UI</FontFamily>
+
+    <SolidColorBrush x:Key="KoKWindowBrush" Color="#FCFCFA"/>
+    <SolidColorBrush x:Key="KoKSurfaceBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="KoKSubtleBrush" Color="#F2F1ED"/>
+    <SolidColorBrush x:Key="KoKHairlineBrush" Color="#E5E4DF"/>
+    <SolidColorBrush x:Key="KoKInkBrush" Color="#202124"/>
+    <SolidColorBrush x:Key="KoKInkSecondaryBrush" Color="#64686C"/>
+    <SolidColorBrush x:Key="KoKInkMutedBrush" Color="#8A8E92"/>
+    <SolidColorBrush x:Key="KoKAccentBrush" Color="#D95543"/>
+    <SolidColorBrush x:Key="KoKAccentSoftBrush" Color="#FCEDE9"/>
+    <SolidColorBrush x:Key="KoKOnAccentBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="KoKDangerBrush" Color="#C33C2B"/>
+    <SolidColorBrush x:Key="KoKSuccessBrush" Color="#2E7E55"/>
+    <SolidColorBrush x:Key="KoKWarningBrush" Color="#A56A1A"/>
+
+    <Style TargetType="Window">
+        <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Background" Value="{StaticResource KoKWindowBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+    </Style>
+
+    <Style TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+    </Style>
+
+    <Style x:Key="KoKCaption" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkSecondaryBrush}"/>
+    </Style>
+
+    <Style x:Key="KoKSectionTitle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+    </Style>
+
+    <Style TargetType="TextBox">
+        <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Padding" Value="7,5"/>
+        <Setter Property="BorderBrush" Value="{StaticResource KoKHairlineBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Background" Value="{StaticResource KoKSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+    </Style>
+
+    <Style TargetType="ComboBox">
+        <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="28"/>
+    </Style>
+
+    <Style TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+        <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="Padding" Value="10,5"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+
+    <Style x:Key="KoKGhostButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkSecondaryBrush}"/>
+        <Setter Property="Padding" Value="7,4"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+
+    <Style x:Key="KoKPrimaryButton" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource KoKAccentBrush}"/>
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="14,6"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+
+    <Style x:Key="KoKSecondaryButton" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource KoKSubtleBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource KoKHairlineBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="11,5"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+
+    <Style x:Key="KoKCard" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource KoKSurfaceBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource KoKHairlineBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Padding" Value="12"/>
+    </Style>
+
+    <Style x:Key="KoKErrorText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource KoKDangerBrush}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+
+    <Style x:Key="KoKHintText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource KoKInkSecondaryBrush}"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+</ResourceDictionary>

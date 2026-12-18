@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>KoK.Windows.Core</RootNamespace>
+    <AssemblyName>KoK.Windows.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

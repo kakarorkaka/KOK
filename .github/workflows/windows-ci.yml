@@ -1,0 +1,62 @@
+name: Windows CI
+
+# Windows 首版（MVP）：构建 WPF 客户端、跑核心测试、做窗口 smoke test，
+# 并产出可直接运行的 win-x64 构建。macOS 的 CI 仍由 ci.yml 单独负责。
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore windows/KoK.Windows.sln
+
+      - name: Test portable core
+        run: dotnet test windows/tests/KoK.Windows.Core.Tests/KoK.Windows.Core.Tests.csproj -c Release --no-restore
+
+      - name: Build WPF app
+        run: dotnet build windows/src/KoK.Windows/KoK.Windows.csproj -c Release --no-restore
+
+      - name: Smoke-test windows
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "windows/src/KoK.Windows/bin/Release/net8.0-windows/KoK.exe").Path
+          $process = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru -Wait
+          Write-Host "Smoke exit code: $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) {
+            $log = Join-Path $env:LOCALAPPDATA "KoK/logs/koke.log"
+            if (Test-Path $log) { Get-Content $log -Tail 60 }
+            throw "Windows smoke test failed with exit code $($process.ExitCode)"
+          }
+
+      - name: Publish win-x64 self-contained
+        run: >
+          dotnet publish windows/src/KoK.Windows/KoK.Windows.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:DebugType=None -p:DebugSymbols=false
+          -o windows-dist/KoK-win-x64
+
+      - name: Zip Windows build
+        shell: pwsh
+        run: Compress-Archive -Path windows-dist/KoK-win-x64/* -DestinationPath windows-dist/KoK-Windows-x64.zip
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoK-Windows-x64
+          path: windows-dist/KoK-Windows-x64.zip
+          if-no-files-found: error

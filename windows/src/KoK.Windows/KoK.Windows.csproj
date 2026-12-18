@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>KoK</AssemblyName>
+    <RootNamespace>KoK.Windows</RootNamespace>
+    <ApplicationIcon>Resources\kok.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>5.20.0</Version>
+    <FileVersion>5.20.0.0</FileVersion>
+    <AssemblyTitle>KoK for Windows</AssemblyTitle>
+    <Product>KoK</Product>
+    <Company>KoK</Company>
+    <Description>KoK for Windows - quick translation and questions</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KoK.Windows.Core\KoK.Windows.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\kok.ico" />
+  </ItemGroup>
+
+  <!-- WinForms is enabled only for the tray icon; its implicit usings collide
+       with WPF types such as Application, KeyEventArgs and IDataObject. -->
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+</Project>

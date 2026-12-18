@@ -1,0 +1,56 @@
+namespace KoK.Windows.Core;
+
+/// <summary>
+/// Fixed IDs and wire contract for the built-in relay. These must stay stable:
+/// they are the Windows counterpart of the macOS built-in provider.
+/// </summary>
+public static class KoKBuiltinService
+{
+    public static readonly Guid ProviderId = Guid.Parse("EA55ED3A-DE25-4025-80CD-A62E36509D8E");
+    public static readonly Guid ModelId = Guid.Parse("D6A12F84-CC08-4710-A99F-DD70905F94ED");
+
+    public const string ProviderName = "KoK 内置";
+    public const string ModelDisplayName = "KoK 闪速";
+    public const string ModelName = "kok-flash";
+    public const string Endpoint = "https://api.openvoice.top/v1/chat/completions";
+    public const string UsageEndpoint = "https://api.openvoice.top/v1/usage";
+
+    public static Provider MakeProvider(string installId) => new()
+    {
+        Id = ProviderId,
+        Name = ProviderName,
+        Type = EngineType.OpenAICompatible,
+        ApiUrl = Endpoint,
+        ApiKey = installId,
+        IsEnabled = true,
+        Models =
+        [
+            new ProviderModel
+            {
+                Id = ModelId,
+                Name = ModelDisplayName,
+                ModelName = ModelName,
+                IsEnabled = true
+            }
+        ],
+        Note = "免配置"
+    };
+
+    public static bool IsBuiltIn(this Provider provider) => provider.Id == ProviderId;
+}
+
+public sealed class BuiltinServiceUsage
+{
+    public sealed class Amount
+    {
+        public int Limit { get; set; }
+        public int Used { get; set; }
+        public int? Remaining { get; set; }
+    }
+
+    public string Day { get; set; } = "";
+    public string Model { get; set; } = "";
+    public Amount? Install { get; set; }
+    public Amount? Ip { get; set; }
+    public Amount? Global { get; set; }
+}

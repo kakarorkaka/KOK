@@ -26,6 +26,13 @@ build/
 # Old snapshots
 KoK/KoK 2025-*/
 
+# Windows / .NET
+windows/**/bin/
+windows/**/obj/
+windows/**/.vs/
+windows-dist/
+*.user
+
 # Built-in relay local state
 server/.env
 server/data/

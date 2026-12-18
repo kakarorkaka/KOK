@@ -1,4 +1,6 @@
 using System.Windows;
+using KoK.Windows.Platform;
+using KoK.Windows.Services;
 
 namespace KoK.Windows;
 
@@ -75,6 +77,25 @@ public partial class App : Application
         {
             var host = new AppHost(tempDirectory);
             _host = host;
+
+            var originalText = ClipboardService.TryGetText();
+            var snapshot = ClipboardSnapshot.TryCapture();
+            var marker = "KoK Windows clipboard smoke " + Guid.NewGuid().ToString("N");
+            if (!ClipboardService.TrySetText(marker)
+                || ClipboardService.TryGetText() != marker)
+            {
+                throw new InvalidOperationException("Clipboard round-trip failed");
+            }
+            var changedSequence = NativeMethods.GetClipboardSequenceNumber();
+            if (snapshot is null || !snapshot.RestoreIfUnchanged(changedSequence))
+            {
+                throw new InvalidOperationException("Clipboard snapshot restore failed");
+            }
+            if (ClipboardService.TryGetText() != originalText)
+            {
+                throw new InvalidOperationException("Clipboard did not restore its original text");
+            }
+
             var windows = new Window[]
             {
                 new Views.TranslationWindow(),

@@ -57,10 +57,12 @@ public static class ApiProblemExtensions
         _ => null
     };
 
-    public static bool NeedsEngineSettings(this ApiProblem problem) => problem is
-        ApiProblem.InsufficientBalance or ApiProblem.BuiltinQuotaExceeded
-        or ApiProblem.InvalidKey or ApiProblem.ModelNotFound or ApiProblem.BadRequest
-        or ApiProblem.ContextTooLong;
+    public static bool NeedsEngineSettings(this ApiProblem problem) => problem
+        is ApiProblem.InsufficientBalance
+        or ApiProblem.BuiltinQuotaExceeded
+        or ApiProblem.InvalidKey
+        or ApiProblem.ModelNotFound
+        or ApiProblem.BadRequest;
 }
 
 public enum ServiceErrorKind

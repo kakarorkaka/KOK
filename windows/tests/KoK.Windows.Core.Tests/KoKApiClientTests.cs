@@ -46,15 +46,15 @@ public class KoKApiClientTests
     [Fact]
     public async Task StreamAsync_FallsBackToNonStreamingWhenTransportFailsBeforeAnyText()
     {
-        var handler = new ScriptedHandler((request, _) =>
+        var handler = new ScriptedHandler(async (request, _) =>
         {
-            if (request.Content?.Headers.ContentType?.MediaType == "application/json"
-                && request.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("\"stream\":true"))
+            if (request.Content is not null
+                && (await request.Content.ReadAsStringAsync()).Contains("\"stream\":true"))
             {
                 throw new HttpRequestException("stream unavailable");
             }
-            return Task.FromResult(JsonResponse(
-                """{"choices":[{"message":{"role":"assistant","content":"full answer"}}]}"""));
+            return JsonResponse(
+                """{"choices":[{"message":{"role":"assistant","content":"full answer"}}]}""");
         });
         using var http = new HttpClient(handler);
         using var client = new KoKApiClient(http);
@@ -89,7 +89,7 @@ public class KoKApiClientTests
         Assert.Equal(ServiceErrorKind.ApiError, error.Kind);
         Assert.Equal(401, error.StatusCode);
         Assert.True(error.NeedsSettings);
-        Assert.Equal(1, handler.Requests.Count);
+        Assert.Single(handler.Requests);
     }
 
     [Fact]

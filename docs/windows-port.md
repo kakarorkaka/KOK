@@ -1,5 +1,11 @@
 # KoK 的 Windows 兼容性路线
 
+> **2026-12-18 状态更新**：Windows Preview 已经按路线 A 落地在 `windows/`：独立的
+> .NET 8 + WPF 客户端，与 macOS 共享核心契约（内置服务、服务商/模型、提示词变量、
+> OpenAI 兼容 / Gemini / DeepL 协议、SSE 解析、错误分类、结果历史字段），不共享 UI。
+> 首版范围、构建方式和已知限制见 `windows/README.md`；构建与窗口 smoke test 在
+> `.github/workflows/windows-ci.yml`。下文保留当初的选型与边界讨论。
+
 > **结论：现在不要为了 Windows 把 macOS 客户端改成跨平台 UI。**
 > macOS 继续用 SwiftUI + AppKit 做原生体验；Windows 未来做一个独立 shell，
 > 和 macOS 共享「核心契约」（提示词、服务商预设、请求/流式协议、历史 schema），

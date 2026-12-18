@@ -55,14 +55,6 @@ public sealed class SettingsStore
             Settings = loaded ?? AppSettings.CreateDefault();
             Normalize();
             Save();
-            if (loaded is null && !File.Exists(FilePath))
-            {
-                Save();
-            }
-            else if (loaded is not null)
-            {
-                Save();
-            }
         }
     }
 

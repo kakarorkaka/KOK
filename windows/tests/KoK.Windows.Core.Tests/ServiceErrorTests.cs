@@ -36,4 +36,13 @@ public class ServiceErrorTests
         Assert.True(error.NeedsSettings);
         Assert.Contains("测试引擎", error.Message);
     }
+
+    [Fact]
+    public void ContextTooLong_IsNotASettingsProblem()
+    {
+        var problem = ApiProblemExtensions.Classify("HTTP 400: context_length_exceeded");
+
+        Assert.Equal(ApiProblem.ContextTooLong, problem);
+        Assert.False(problem.NeedsEngineSettings());
+    }
 }

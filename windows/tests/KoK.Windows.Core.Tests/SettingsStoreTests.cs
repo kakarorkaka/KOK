@@ -102,4 +102,24 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Single(store.Settings.Providers, item => item.IsBuiltIn());
         Assert.NotEmpty(Directory.GetFiles(_directory, "settings.json.corrupt-*"));
     }
+
+    [Fact]
+    public void DeepLProvider_GetsOneSelectableDefaultModel()
+    {
+        var store = new SettingsStore(SettingsPath);
+        var deepl = new Provider
+        {
+            Name = "DeepL",
+            Type = EngineType.DeepL,
+            ApiUrl = "https://api-free.deepl.com/v2/translate",
+            ApiKey = "key"
+        };
+
+        store.AddProvider(deepl);
+
+        var saved = Assert.Single(store.Settings.Providers, item => item.Name == "DeepL");
+        Assert.Single(saved.Models);
+        Assert.Contains(store.Engines, engine => engine.Type == EngineType.DeepL);
+        Assert.DoesNotContain(store.ChatEngines, engine => engine.Type == EngineType.DeepL);
+    }
 }

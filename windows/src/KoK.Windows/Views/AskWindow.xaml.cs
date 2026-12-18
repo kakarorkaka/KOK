@@ -78,6 +78,26 @@ public partial class AskWindow : Window
         ContextPanel.Visibility = Visibility.Visible;
     }
 
+    /// <summary>Put a transcript into the input box without sending it.</summary>
+    public void SetDraftText(string text)
+    {
+        InputBox.Text = text;
+        InputBox.CaretIndex = text.Length;
+        InputBox.Focus();
+    }
+
+    /// <summary>Send a finished voice transcript; if a reply is already streaming, leave it as a draft.</summary>
+    public void AskWithTranscript(string text)
+    {
+        InputBox.Text = text;
+        InputBox.CaretIndex = text.Length;
+        if (_busy)
+        {
+            return;
+        }
+        _ = SendOrStopAsync();
+    }
+
     private void CancelCurrent()
     {
         var previous = _cts;

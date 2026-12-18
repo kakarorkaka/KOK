@@ -88,6 +88,9 @@ public sealed class AppSettings
     public TranslateDirection Direction { get; set; } = TranslateDirection.Auto;
     public string TranslateHotkey { get; set; } = "Ctrl+2";
     public string AskHotkey { get; set; } = "Ctrl+3";
+    public string VoiceInputHotkey { get; set; } = "Ctrl+Shift+2";
+    public string VoiceAskHotkey { get; set; } = "Ctrl+Shift+3";
+    public string VoiceLanguage { get; set; } = "";
     public bool LaunchAtLogin { get; set; }
 
     public static AppSettings CreateDefault() => new();

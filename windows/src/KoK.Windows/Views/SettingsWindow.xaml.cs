@@ -28,6 +28,9 @@ public partial class SettingsWindow : Window
             ChatPromptBox.Text = _host.Settings.ChatSystemPrompt;
             TranslateHotkeyBox.Text = _host.Settings.TranslateHotkey;
             AskHotkeyBox.Text = _host.Settings.AskHotkey;
+            VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
+            VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
+            LoadVoiceLanguages();
             LaunchAtLoginBox.IsChecked = StartupManager.IsEnabled();
             RefreshProviderList(selectId: null);
         }
@@ -206,22 +209,12 @@ public partial class SettingsWindow : Window
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!HotkeyGesture.TryParse(TranslateHotkeyBox.Text, out var translate) || translate is null)
-        {
-            SetStatus("翻译快捷键格式无效，例如 Ctrl+2。", error: true);
-            return;
-        }
-        if (!HotkeyGesture.TryParse(AskHotkeyBox.Text, out var ask) || ask is null)
-        {
-            SetStatus("提问快捷键格式无效，例如 Ctrl+3。", error: true);
-            return;
-        }
-        if (translate == ask)
-        {
-            SetStatus("翻译和提问不能使用同一个快捷键。", error: true);
-            return;
-        }
-        if (!_host.TryUpdateHotkeys(translate.ToString(), ask.ToString(), out var hotkeyError))
+        if (!_host.TryUpdateHotkeys(
+                TranslateHotkeyBox.Text,
+                AskHotkeyBox.Text,
+                VoiceInputHotkeyBox.Text,
+                VoiceAskHotkeyBox.Text,
+                out var hotkeyError))
         {
             SetStatus(hotkeyError ?? "快捷键注册失败。", error: true);
             return;
@@ -229,8 +222,12 @@ public partial class SettingsWindow : Window
 
         _host.Settings.GlobalSystemPrompt = TranslationPromptBox.Text;
         _host.Settings.ChatSystemPrompt = ChatPromptBox.Text;
+        _host.Settings.VoiceLanguage =
+            (VoiceLanguageBox.SelectedItem as VoiceLanguageInfo)?.CultureName ?? "";
         TranslateHotkeyBox.Text = _host.Settings.TranslateHotkey;
         AskHotkeyBox.Text = _host.Settings.AskHotkey;
+        VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
+        VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
         _host.NotifySettingsChanged();
 
         var launchAtLogin = LaunchAtLoginBox.IsChecked == true;
@@ -247,6 +244,23 @@ public partial class SettingsWindow : Window
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void LoadVoiceLanguages()
+    {
+        var installed = VoiceRecognitionService.InstalledLanguages();
+        var choices = new List<VoiceLanguageInfo>
+        {
+            new("", "跟随系统默认")
+        };
+        choices.AddRange(installed);
+        VoiceLanguageBox.ItemsSource = choices;
+        VoiceLanguageBox.SelectedItem = choices.FirstOrDefault(choice =>
+            choice.CultureName.Equals(_host.Settings.VoiceLanguage, StringComparison.OrdinalIgnoreCase))
+            ?? choices[0];
+        VoiceLanguageHint.Text = installed.Count == 0
+            ? "Windows 没有安装可用的语音识别语言。请在 Windows 设置 → 语言中安装对应语言的语音识别。"
+            : "使用 Windows 自带的桌面语音识别（System.Speech）。需要麦克风权限，语言包在 Windows 设置中管理。";
+    }
 
     private void SetStatus(string text, bool error = false)
     {

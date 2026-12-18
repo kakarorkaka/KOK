@@ -102,7 +102,8 @@ public partial class App : Application
                 new Views.AskWindow(),
                 new Views.SettingsWindow(),
                 new Views.HistoryWindow(),
-                new Views.ProviderEditorWindow()
+                new Views.ProviderEditorWindow(),
+                new Views.VoiceHudWindow()
             };
             foreach (var window in windows)
             {
@@ -110,6 +111,7 @@ public partial class App : Application
                 window.UpdateLayout();
                 window.Close();
             }
+            AppLog.Info($"smoke: speech recognizers = {VoiceRecognitionService.InstalledLanguages().Count}");
             AppLog.Info("smoke: OK");
             Shutdown(0);
         }

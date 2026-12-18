@@ -21,6 +21,7 @@ public sealed class AppHost : IDisposable
     public TranslationService TranslationService { get; }
     public GlobalHotkeyManager Hotkeys { get; }
     public TrayIconManager Tray { get; }
+    public VoiceInputController VoiceController { get; }
 
     public AppSettings Settings => SettingsStore.Settings;
 
@@ -49,12 +50,21 @@ public sealed class AppHost : IDisposable
         Hotkeys.TranslatePressed += OnTranslateHotkey;
         Hotkeys.AskPressed += OnAskHotkey;
         Tray = new TrayIconManager(this);
+        VoiceController = new VoiceInputController(this);
+        Hotkeys.VoiceInputPressed += VoiceController.ToggleInput;
+        Hotkeys.VoiceAskPressed += VoiceController.ToggleAsk;
+        Hotkeys.EscapeCancelPressed += VoiceController.Cancel;
     }
 
     public void Start()
     {
         Tray.Install();
-        if (!Hotkeys.Start(Settings.TranslateHotkey, Settings.AskHotkey, out var error))
+        if (!Hotkeys.Start(
+                Settings.TranslateHotkey,
+                Settings.AskHotkey,
+                Settings.VoiceInputHotkey,
+                Settings.VoiceAskHotkey,
+                out var error))
         {
             AppLog.Error("hotkey start: " + error);
             Tray.ShowError("快捷键没有注册成功", error ?? "请在设置里换一组快捷键。");
@@ -202,30 +212,25 @@ public sealed class AppHost : IDisposable
         HistoryWindow?.RefreshRecords();
     }
 
-    public bool TryUpdateHotkeys(string translateText, string askText, out string? error)
+    public bool TryUpdateHotkeys(
+        string translateText,
+        string askText,
+        string voiceInputText,
+        string voiceAskText,
+        out string? error)
     {
-        error = null;
-        if (!HotkeyGesture.TryParse(translateText, out var translate) || translate is null)
-        {
-            error = "翻译快捷键格式无效，例如 Ctrl+2。";
-            return false;
-        }
-        if (!HotkeyGesture.TryParse(askText, out var ask) || ask is null)
-        {
-            error = "提问快捷键格式无效，例如 Ctrl+3。";
-            return false;
-        }
-        if (translate == ask)
-        {
-            error = "翻译和提问不能使用同一个快捷键。";
-            return false;
-        }
-        if (!Hotkeys.Update(translate.ToString(), ask.ToString(), out error))
+        if (!Hotkeys.Update(translateText, askText, voiceInputText, voiceAskText, out error))
         {
             return false;
         }
-        Settings.TranslateHotkey = translate.ToString();
-        Settings.AskHotkey = ask.ToString();
+        HotkeyGesture.TryParse(translateText, out var translate);
+        HotkeyGesture.TryParse(askText, out var ask);
+        HotkeyGesture.TryParse(voiceInputText, out var voiceInput);
+        HotkeyGesture.TryParse(voiceAskText, out var voiceAsk);
+        Settings.TranslateHotkey = translate!.ToString();
+        Settings.AskHotkey = ask!.ToString();
+        Settings.VoiceInputHotkey = voiceInput!.ToString();
+        Settings.VoiceAskHotkey = voiceAsk!.ToString();
         SettingsStore.Save();
         return true;
     }
@@ -297,6 +302,7 @@ public sealed class AppHost : IDisposable
         {
             // Windowing can already be shutting down.
         }
+        VoiceController.Dispose();
         Hotkeys.Dispose();
         Tray.Dispose();
         ApiClient.Dispose();

@@ -92,6 +92,17 @@
                     <TextBox x:Name="TranslateHotkeyBox" Width="220" HorizontalAlignment="Left"/>
                     <TextBlock Text="打开提问（会带入选区）" Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
                     <TextBox x:Name="AskHotkeyBox" Width="220" HorizontalAlignment="Left"/>
+                    <TextBlock Text="语音输入（按一次开始，再按一次结束并插入光标）"
+                               Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
+                    <TextBox x:Name="VoiceInputHotkeyBox" Width="220" HorizontalAlignment="Left"/>
+                    <TextBlock Text="语音提问（按一次开始，再按一次结束并发送）"
+                               Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
+                    <TextBox x:Name="VoiceAskHotkeyBox" Width="220" HorizontalAlignment="Left"/>
+                    <TextBlock Text="语音识别语言" Style="{StaticResource KoKCaption}" Margin="0,16,0,4"/>
+                    <ComboBox x:Name="VoiceLanguageBox" Width="320" HorizontalAlignment="Left"
+                              DisplayMemberPath="DisplayName"/>
+                    <TextBlock x:Name="VoiceLanguageHint" Style="{StaticResource KoKHintText}"
+                               Margin="0,6,0,0"/>
                     <CheckBox x:Name="LaunchAtLoginBox" Content="开机时自动启动 KoK（当前用户）"
                               Margin="0,20,0,0"/>
                     <TextBlock Style="{StaticResource KoKHintText}" Margin="0,8,0,0"

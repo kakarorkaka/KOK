@@ -31,7 +31,15 @@ public static class WindowsOcrService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+        OcrEngine? engine = null;
+        try
+        {
+            engine = OcrEngine.TryCreateFromUserProfileLanguages();
+        }
+        catch
+        {
+            // Some Windows Server/CI images have no user profile OCR engine.
+        }
         if (engine is null)
         {
             try

@@ -22,7 +22,7 @@
                           CanContentScroll="False">
                 <Image x:Name="PreviewImage" Stretch="None"
                        HorizontalAlignment="Left" VerticalAlignment="Top"
-                       RenderOptions.BitmapScalingMode="None"/>
+                       RenderOptions.BitmapScalingMode="NearestNeighbor"/>
             </ScrollViewer>
         </Border>
         <Grid Grid.Row="2" Margin="0,10,0,0">

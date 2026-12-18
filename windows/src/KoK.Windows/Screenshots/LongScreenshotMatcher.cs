@@ -39,6 +39,25 @@ public static class LongScreenshotMatcher
             .Select(i => (int)((i + 0.5) * width / Math.Min(24, width)))
             .Distinct()
             .ToArray();
+
+        // Prefer "no scroll" when the frames match at the same position. This
+        // matters for pages with repeated rows, where a zero-cost periodic
+        // shift could otherwise look like real scrolling.
+        double zeroTotal = 0;
+        var zeroCount = 0;
+        var zeroRows = Math.Min(32, height);
+        for (var row = 0; row < zeroRows; row++)
+        {
+            var y = (int)((row + 0.5) * height / zeroRows);
+            var offset = y * width;
+            foreach (var x in xSamples)
+            {
+                zeroTotal += Math.Abs(previousGray[offset + x] - currentGray[offset + x]);
+                zeroCount++;
+            }
+        }
+        var zeroScore = zeroTotal / Math.Max(1, zeroCount);
+
         var candidates = new List<(int Shift, double Score)>();
         for (var shift = 1; shift <= maxShift; shift++)
         {
@@ -61,6 +80,10 @@ public static class LongScreenshotMatcher
             candidates.Add((shift, score));
         }
         if (candidates.Count == 0)
+        {
+            return 0;
+        }
+        if (zeroScore <= candidates.Min(candidate => candidate.Score) + 0.75)
         {
             return 0;
         }

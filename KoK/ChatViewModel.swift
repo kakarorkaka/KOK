@@ -111,6 +111,12 @@ final class ChatViewModel: ObservableObject {
     @Published var previewImage: ImageAttachment?
     
     let voice: VoiceRecognizing
+    /// 朗读引擎（系统 TTS）。测试时注入假的实现，不真的发声。
+    let speech: SpeechEngine
+    /// 当前正在朗读的按钮 / 位置；nil = 没在朗读。
+    @Published private(set) var speakingPronunciation: PronunciationSlot?
+    private var pronunciationToken: UUID?
+    private var pronunciationText: String?
     private var voiceCountdownTask: Task<Void, Never>?
     private var voiceStartTask: Task<Void, Never>?
     private var voiceFinalizeTask: Task<Void, Never>?
@@ -178,11 +184,16 @@ final class ChatViewModel: ObservableObject {
     init(
         resultStore: ResultStore? = nil,
         conversationStore: ConversationStore? = nil,
-        voice: VoiceRecognizing? = nil
+        voice: VoiceRecognizing? = nil,
+        speech: SpeechEngine? = nil
     ) {
         self.resultStore = resultStore ?? .shared
         self.conversationStore = conversationStore ?? .shared
         self.voice = voice ?? VoiceInputService()
+        self.speech = speech ?? SystemSpeechEngine()
+        self.speech.onFinish = { [weak self] id in
+            self?.speechDidFinish(id)
+        }
         // voice 是内层 ObservableObject，它自己的变化不会触发外层视图刷新，
         // 这里把它的变更转发出去，聆听时的实时转写才能显示出来。
         // 注意用 self.：init 的参数 voice 会遮蔽同名属性
@@ -539,6 +550,8 @@ final class ChatViewModel: ObservableObject {
     /// 返回是否真的开始了这次变换（没有可用引擎时返回 false，只设错误条）。
     @discardableResult
     func runTransform(text: String, action: ChatAction) -> Bool {
+        // 旧卡片正在朗读时开始新一轮：先把上一段声音停下。
+        stopPronunciation()
         let config = action.usesTranslationPath ? engineManager.selectedEngine : engineManager.selectedChatEngine
         guard let config else {
             setError(
@@ -1094,6 +1107,7 @@ final class ChatViewModel: ObservableObject {
     
     /// 每次面板重新打开时调用（⌘2 / ⌘3 各自的开场由控制器决定）
     func prepareForNewOpening() {
+        stopPronunciation()
         // 上一次语音还在录 / 还在收尾时，按 ⌘2 应该直接开始翻译，
         // 不能让那条语音过一会儿又自己发出来。
         if isListening || isTranscribing {
@@ -1108,6 +1122,7 @@ final class ChatViewModel: ObservableObject {
     
     @discardableResult
     func send() -> Bool {
+        stopPronunciation()
         // v5：生图已从主界面移除，输入框只走问答
         isImageMode = false
         
@@ -1603,6 +1618,7 @@ final class ChatViewModel: ObservableObject {
     
     func clear() {
         stop()
+        stopPronunciation()
         messages.removeAll()
         currentTransformCardId = nil
         clearError()
@@ -1623,6 +1639,111 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
+    // MARK: - 朗读（发音）
+
+    /// 点同一个按钮两次是「停」，换一个按钮是「停掉旧的、读新的」。
+    /// 同一个位置如果文字已经变了（例如还在流式的译文），也当作新内容重读。
+    @discardableResult
+    func togglePronunciation(
+        text: String,
+        language: String,
+        slot: PronunciationSlot
+    ) -> PronunciationOutcome {
+        guard let payload = PronunciationText.prepare(text) else { return .empty }
+
+        if speakingPronunciation == slot, pronunciationText == payload.text {
+            stopPronunciation()
+            return .stopped
+        }
+
+        stopPronunciation()
+        let token = UUID()
+        pronunciationToken = token
+        pronunciationText = payload.text
+        speakingPronunciation = slot
+        guard speech.speak(id: token, text: payload.text, language: language) else {
+            pronunciationToken = nil
+            pronunciationText = nil
+            speakingPronunciation = nil
+            return .unavailable
+        }
+        return .started(truncated: payload.wasTruncated)
+    }
+
+    /// 停止当前朗读。没有在朗读时是空操作，不会去碰朗读引擎。
+    func stopPronunciation() {
+        guard pronunciationToken != nil || speakingPronunciation != nil else { return }
+        // 先作废旧 token：引擎随后发来的 didCancel 不能影响下一次朗读。
+        pronunciationToken = nil
+        pronunciationText = nil
+        speakingPronunciation = nil
+        speech.stop()
+    }
+
+    private func speechDidFinish(_ id: UUID) {
+        guard pronunciationToken == id else { return }
+        pronunciationToken = nil
+        pronunciationText = nil
+        speakingPronunciation = nil
+    }
+
+    /// 朗读卡片的原文。译文还在流式输出时也可以先听原文。
+    @discardableResult
+    func pronounceSource(of message: ChatMessage) -> PronunciationOutcome {
+        guard let source = message.transformSource else { return .empty }
+        return togglePronunciation(
+            text: source,
+            language: PronunciationLanguage.sourceLanguage(for: source),
+            slot: .source(message.id)
+        )
+    }
+
+    /// 朗读卡片的结果。翻译卡片按目标语言选声音，总结 / 润色等按结果文字本身判断。
+    @discardableResult
+    func pronounceResult(of message: ChatMessage) -> PronunciationOutcome {
+        guard message.transformSource != nil, message.transformState != .failed else { return .empty }
+        let language: String
+        if message.transformAction == .translate, let source = message.transformSource {
+            language = PronunciationLanguage.resultLanguage(
+                sourceText: source,
+                direction: direction
+            )
+        } else {
+            language = PronunciationLanguage.sourceLanguage(for: message.content)
+        }
+        return togglePronunciation(
+            text: message.content,
+            language: language,
+            slot: .result(message.id)
+        )
+    }
+
+    /// 全局快捷键「朗读选中文字」。同一段文字再按一次会停止；换了文字就直接读新的。
+    @discardableResult
+    func pronounceSelection(_ text: String) -> PronunciationOutcome {
+        togglePronunciation(
+            text: text,
+            language: PronunciationLanguage.sourceLanguage(for: text),
+            slot: .selection
+        )
+    }
+
+    /// 卡片按钮的反馈：正常开始时不打扰，截断 / 没有声音 / 空内容要明确说明。
+    func presentPronunciationOutcome(_ outcome: PronunciationOutcome) {
+        switch outcome {
+        case .started(let truncated):
+            if truncated {
+                showNotice("内容较长，只朗读前 \(PronunciationText.maxCharacters) 字")
+            }
+        case .unavailable:
+            showNotice("这台 Mac 没有可用的朗读声音")
+        case .empty:
+            showNotice("没有可朗读的内容")
+        case .stopped:
+            break
+        }
+    }
+
     // MARK: - 流式
     
     /// 看门狗：这么久没收到任何新内容就认为请求已经死了。

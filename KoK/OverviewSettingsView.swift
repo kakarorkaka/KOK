@@ -226,6 +226,7 @@ struct OverviewSettingsTab: View {
             items.append(ShortcutItem(id: "fn", title: "语音输入", shortcut: "Fn"))
         }
         append(.screenshot, id: "screenshot", title: "截图")
+        append(.speak, id: "speak", title: "朗读")
         return items
     }
 

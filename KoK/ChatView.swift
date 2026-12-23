@@ -385,10 +385,18 @@ struct ChatView: View {
                             // 不提示的话用户会以为这句话就到此为止
                             isImagePending: viewModel.isGeneratingImage && index == visibleMessages.count - 1,
                             isCurrentTransform: message.id == viewModel.currentTransformCardId,
+                            isSpeakingSource: viewModel.speakingPronunciation == .source(message.id),
+                            isSpeakingResult: viewModel.speakingPronunciation == .result(message.id),
                             onCopy: { viewModel.copy($0) },
                             onPreview: { viewModel.preview($0) },
                             onReplace: { viewModel.replaceSelection(cardId: message.id) },
-                            onRetranslate: { viewModel.retranslate(cardId: message.id) }
+                            onRetranslate: { viewModel.retranslate(cardId: message.id) },
+                            onSpeakSource: {
+                                viewModel.presentPronunciationOutcome(viewModel.pronounceSource(of: message))
+                            },
+                            onSpeakResult: {
+                                viewModel.presentPronunciationOutcome(viewModel.pronounceResult(of: message))
+                            }
                         )
                     }
                     
@@ -877,10 +885,14 @@ struct MessageRow: View {
     let isImagePending: Bool
     /// 当前动作的结果卡片（历史翻译卡片只保留复制 / 重译）
     let isCurrentTransform: Bool
+    let isSpeakingSource: Bool
+    let isSpeakingResult: Bool
     let onCopy: (String) -> Void
     let onPreview: (ImageAttachment) -> Void
     let onReplace: () -> Void
     let onRetranslate: () -> Void
+    let onSpeakSource: () -> Void
+    let onSpeakResult: () -> Void
     
     /// 就地反馈：点哪个按钮就在哪个按钮上显示「已复制」
     @State private var copied = false
@@ -978,6 +990,50 @@ struct MessageRow: View {
         .animation(KOKMotion.quick, value: copied)
     }
     
+    // MARK: - 朗读按钮
+
+    /// 原文的喇叭跟在原文行尾。做成纯图标，和只在长文本时才出现的「原文」折叠按钮区分开；
+    /// 译文还没回来时它也已经在，可以等译文的同时先听原文。
+    private var sourcePronunciationButton: some View {
+        Button(action: onSpeakSource) {
+            Image(systemName: isSpeakingSource ? "stop.fill" : "speaker.wave.2")
+                .font(.system(size: 10, weight: .medium))
+                .frame(width: 22, height: 22)
+        }
+        .buttonStyle(IconButtonStyle())
+        .foregroundStyle(isSpeakingSource ? KOKAccent.strong : KOKColor.inkSecondary)
+        .help(isSpeakingSource ? "停止朗读原文" : "朗读原文；选中部分文字后按 ⌥L 可只读那一段")
+        .accessibilityLabel(isSpeakingSource ? "停止朗读原文" : "朗读原文")
+    }
+
+    private var resultPronunciationButton: some View {
+        Button(action: onSpeakResult) {
+            Label(
+                isSpeakingResult ? "停止" : "朗读",
+                systemImage: isSpeakingResult ? "stop.fill" : "speaker.wave.2"
+            )
+            .font(KOKType.caption)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(IconButtonStyle())
+        .foregroundStyle(isSpeakingResult ? KOKAccent.strong : KOKColor.inkSecondary)
+        .help(
+            isSpeakingResult
+                ? "停止朗读"
+                : "朗读\(message.transformAction == .translate ? "译文" : "结果")；选中部分文字后按 ⌥L 可只读那一段"
+        )
+        .accessibilityLabel(
+            isSpeakingResult ? "停止朗读" : "朗读\(message.transformAction == .translate ? "译文" : "结果")"
+        )
+    }
+
+    /// 失败卡片里的「内容」是错误说明，不读；中止 / 未完成的半截译文可以照常听。
+    private var canSpeakResult: Bool {
+        message.transformState != .failed
+            && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var transformCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
@@ -1006,20 +1062,25 @@ struct MessageRow: View {
             }
             
             if let source = message.transformSource {
-                Text(source)
-                    .font(KOKType.caption)
-                    .lineSpacing(3)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .lineLimit(sourceExpanded ? nil : 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(.leading, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(KOKColor.borderStrong)
-                            .frame(width: 2)
-                    }
+                HStack(alignment: .top, spacing: 4) {
+                    Text(source)
+                        .font(KOKType.caption)
+                        .lineSpacing(3)
+                        .foregroundStyle(KOKColor.inkSecondary)
+                        .lineLimit(sourceExpanded ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.leading, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(KOKColor.borderStrong)
+                                .frame(width: 2)
+                        }
+
+                    sourcePronunciationButton
+                        .padding(.top, -4)
+                }
             }
             
             if message.content.isEmpty && message.transformState == nil {
@@ -1083,6 +1144,10 @@ struct MessageRow: View {
                         .foregroundStyle(KOKColor.inkSecondary)
                         .help("重新翻译这段（⌘R）")
                         
+                        if canSpeakResult {
+                            resultPronunciationButton
+                        }
+
                         Spacer(minLength: 0)
                     }
                 }

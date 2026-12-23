@@ -46,6 +46,8 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
     case chat
     /// 框选屏幕区域作为上下文
     case screenshot
+    /// 朗读当前选中的单词 / 文字（系统 TTS）
+    case speak
     
     var id: String { rawValue }
     
@@ -54,15 +56,17 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
         case .translate: return "翻译"
         case .chat: return "提问"
         case .screenshot: return "截图"
+        case .speak: return "朗读"
         }
     }
     
     /// 说明文字，用在设置页的注释里
     var hint: String? {
         switch self {
+        case .translate: return nil
         case .chat: return "点按提问，按住说话（带选中内容）"
         case .screenshot: return "框选屏幕区域，标注后可复制或保存"
-        default: return nil
+        case .speak: return "朗读选中的文字，再按一次停止"
         }
     }
     
@@ -77,6 +81,8 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
         case .chat: return (.three, [.command])
         // ⌥S / ⌥A 都被 iShot 占了（区域截图 / 快速截图）
         case .screenshot: return (.c, [.option])
+        // L = Listen。避开 README 里列出的 iShot 已占用组合（不含 ⌥L）。
+        case .speak: return (.l, [.option])
         }
     }
 }

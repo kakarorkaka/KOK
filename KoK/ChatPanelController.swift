@@ -64,6 +64,8 @@ final class ChatPanelController: PanelController {
 
     /// 语音进行期间临时装的全局 Esc 监听（此时面板不抢焦点，本地监听收不到 Esc）
     private let voiceEscapeMonitor: VoiceEscapeMonitor
+    /// ⌥L 抓选区进行中时忽略重复触发，避免同一段文字被连读两遍。
+    private var isCapturingPronunciation = false
     
     override init() {
         self.viewModel = ChatViewModel()
@@ -199,6 +201,8 @@ final class ChatPanelController: PanelController {
     /// 用户自己打的字、从翻译卡片「追问」带进来的上下文不受影响。
     override func hideWindow() {
         viewModel.cancelVoiceSession()
+        // 面板收起后不再出声；这句话由本地朗读按钮 / 全局快捷键触发。
+        viewModel.stopPronunciation()
         super.hideWindow()
     }
     
@@ -289,6 +293,79 @@ final class ChatPanelController: PanelController {
         viewModel.beginTransform()
     }
     
+    // MARK: - 入口三：⌥L（朗读选中文字）
+
+    /// 全局快捷键「朗读选中文字」。
+    ///
+    /// 选区仍然走和 ⌘2 同一套：模拟 ⌘C → 读剪贴板 → 恢复原剪贴板。
+    /// 所以选中的是别的 App 里的单词，还是面板译文里刚用鼠标划的生词，都能读。
+    /// - 同一段文字正在读：再按一次停止；
+    /// - 换了一段文字：停掉旧的，读新的；
+    /// - 没有选中文字：正在读就停止，否则给一句能解决问题的提示。
+    func pronounceSelection() {
+        guard !isCapturingPronunciation else { return }
+        guard !VoiceTypingController.shared.isActive,
+              !ScreenshotCapture.isActive,
+              !LongScreenshotController.shared.isActive,
+              !viewModel.isListening,
+              !viewModel.isTranscribing else { return }
+
+        isCapturingPronunciation = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCapturingPronunciation = false }
+
+            let capture = await SelectionProvider.capture()
+            guard let text = capture.text,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                if self.viewModel.speakingPronunciation != nil {
+                    self.viewModel.stopPronunciation()
+                } else {
+                    self.presentPronunciationCaptureEmpty()
+                }
+                return
+            }
+
+            switch self.viewModel.pronounceSelection(text) {
+            case .started(let truncated):
+                if truncated {
+                    StatusToast.shared.show(
+                        message: "内容较长，只朗读前 \(PronunciationText.maxCharacters) 字",
+                        systemImage: "speaker.wave.2",
+                        tint: KOKColor.inkSecondary
+                    )
+                }
+            case .unavailable:
+                StatusToast.shared.show(
+                    message: "这台 Mac 没有可用的朗读声音",
+                    systemImage: "speaker.slash",
+                    tint: KOKColor.warning
+                )
+            case .empty, .stopped:
+                break
+            }
+        }
+    }
+
+    private func presentPronunciationCaptureEmpty() {
+        if Permissions.accessibilityTrusted {
+            StatusToast.shared.show(
+                message: "没有选中可朗读的文字，请先选中单词或文字",
+                systemImage: "speaker.slash",
+                tint: KOKColor.warning
+            )
+        } else {
+            StatusToast.shared.show(
+                message: "朗读选中文字需要「辅助功能」权限",
+                systemImage: "speaker.slash",
+                tint: KOKColor.warning,
+                actions: [
+                    StatusToast.Action(title: "去授权") { Permissions.grantAccessibility() }
+                ]
+            )
+        }
+    }
+
     // MARK: - 入口二：⌘3（点按打开 / 按住说话）
     
     /// 打开面板并聚焦输入框。已可见时只聚焦、不关闭——

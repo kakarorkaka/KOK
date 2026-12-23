@@ -260,6 +260,7 @@ struct GeneralSettingsTab: View {
         case .translate: return "翻译选中内容"
         case .chat: return "提问 / 语音"
         case .screenshot: return "截图"
+        case .speak: return "朗读选中内容"
         }
     }
 
@@ -268,6 +269,7 @@ struct GeneralSettingsTab: View {
         case .translate: return "选中任意文字后按下快捷键"
         case .chat: return "点按打开面板，按住说话"
         case .screenshot: return "框选屏幕区域，标注后可复制或保存"
+        case .speak: return "听选中单词 / 文字的发音，再按一次停止"
         }
     }
 

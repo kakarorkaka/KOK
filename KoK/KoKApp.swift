@@ -85,6 +85,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.handlers[.screenshot] = {
             ChatPanelController.shared.captureScreenshot()
         }
+        // ⌥L = 朗读选中文字。与 ⌘2 共用同一套选区抓取（模拟 ⌘C），
+        // 不打开面板、不调用模型；再按一次停止。
+        HotKeyManager.shared.handlers[.speak] = {
+            ChatPanelController.shared.pronounceSelection()
+        }
 
         // Fn 是单独监听的（Carbon 不能注册纯 Fn 键）。默认开启，可在设置里关。
         // 这个监听只负责按下/松开；录音启停与 ⌘3 语音提问的互斥在 VoiceTypingController 里。

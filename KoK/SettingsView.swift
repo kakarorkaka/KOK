@@ -172,7 +172,7 @@ struct GeneralSettingsTab: View {
                 }
             }
 
-            SettingsSectionHeader("权限", hint: "语音识别在本机完成")
+            SettingsSectionHeader("权限", hint: "语音识别默认在本机")
             SettingsCard {
                 VStack(spacing: 0) {
                     permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
@@ -194,7 +194,7 @@ struct GeneralSettingsTab: View {
                     .help("读取选区、插入文字、Fn 监听、语音 Esc 取消")
                 }
             }
-            SettingsNote("开启 AI 整理时，转写文字会发给当前对话引擎；授权后回到这里，状态会立刻更新。")
+            SettingsNote("选择混元 ASR 时，录音会发送到腾讯云。开启 AI 整理时，转写文字会发给当前对话引擎；授权后回到这里，状态会立刻更新。")
 
             SettingsSectionHeader("启动与记录", hint: "全部只保存在本机")
             SettingsCard {

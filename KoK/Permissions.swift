@@ -52,7 +52,7 @@ enum Permissions {
     /// 申请麦克风与语音识别。
     /// 只在「还没问过」时真正申请；已经拒绝的直接返回 false，不去碰系统设置——
     /// 语音流程是按着键触发的，不该在用户说话途中突然弹出系统设置窗口。
-    static func requestVoice() async -> (microphone: Bool, speech: Bool) {
+    static func requestVoice(includeSpeech: Bool = true) async -> (microphone: Bool, speech: Bool) {
         let microphone: Bool
         switch microphoneStatus {
         case .authorized: microphone = true
@@ -61,15 +61,19 @@ enum Permissions {
         }
         
         let speech: Bool
-        switch speechStatus {
-        case .authorized: speech = true
-        case .notDetermined:
-            speech = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { status in
-                    continuation.resume(returning: status == .authorized)
+        if !includeSpeech {
+            speech = true
+        } else {
+            switch speechStatus {
+            case .authorized: speech = true
+            case .notDetermined:
+                speech = await withCheckedContinuation { continuation in
+                    SFSpeechRecognizer.requestAuthorization { status in
+                        continuation.resume(returning: status == .authorized)
+                    }
                 }
+            default: speech = false
             }
-        default: speech = false
         }
         
         return (microphone, speech)

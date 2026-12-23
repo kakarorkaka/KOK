@@ -115,9 +115,14 @@ final class VoiceTypingController {
             guard let self else { return }
 
             if VoiceInputService.needsPermission {
-                let granted = await Permissions.requestVoice()
+                let granted = await Permissions.requestVoice(
+                    includeSpeech: VoiceInputService.requiresSpeechPermission
+                )
                 guard !Task.isCancelled else { return }
-                guard granted.microphone && granted.speech else {
+                guard VoiceInputService.permissionGranted(
+                    microphone: granted.microphone,
+                    speech: granted.speech
+                ) else {
                     self.failPermission()
                     return
                 }
@@ -475,12 +480,16 @@ final class VoiceTypingController {
 
     private func failPermission() {
         model.phase = .failed
-        model.message = "没有麦克风或语音识别权限"
+        model.message = VoiceInputService.requiresSpeechPermission
+            ? "没有麦克风或语音识别权限"
+            : "没有麦克风权限"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.5)
         StatusToast.shared.show(
-            message: "语音输入需要麦克风与语音识别权限",
+            message: VoiceInputService.requiresSpeechPermission
+                ? "语音输入需要麦克风与语音识别权限"
+                : "语音输入需要麦克风权限",
             systemImage: "mic.slash.fill",
             tint: KOKColor.warning,
             actions: [

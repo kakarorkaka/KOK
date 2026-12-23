@@ -100,6 +100,7 @@ final class VoiceInputService: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var analyzerSession: SpeechAnalyzerSessionProtocol?
+    private var tencentSession: TencentHyASRLiveSession?
     private var isTapInstalled = false
     private var isFinal = false
     private var startedAt: Date?
@@ -115,12 +116,21 @@ final class VoiceInputService: ObservableObject {
     }
     
     static var needsPermission: Bool {
-        !microphoneAuthorized || !speechAuthorized
+        !microphoneAuthorized || (requiresSpeechPermission && !speechAuthorized)
+    }
+
+    /// 腾讯云混元 ASR 只走麦克风；系统语音识别才需要「语音识别」授权。
+    static var requiresSpeechPermission: Bool {
+        VoiceRecognitionSettings.backend == .system
+    }
+
+    static func permissionGranted(microphone: Bool, speech: Bool) -> Bool {
+        microphone && (speech || !requiresSpeechPermission)
     }
     
     /// 依次申请麦克风与语音识别权限（只在「还没问过」时真正申请，不跳系统设置）
     static func requestPermissions() async -> (microphone: Bool, speech: Bool) {
-        await Permissions.requestVoice()
+        await Permissions.requestVoice(includeSpeech: requiresSpeechPermission)
     }
 
     static var preferredVoiceEngineDescription: String {
@@ -145,6 +155,12 @@ final class VoiceInputService: ObservableObject {
         guard !isRecording else { return }
         
         guard Self.microphoneAuthorized else { throw VoiceError.microphoneDenied }
+
+        if VoiceRecognitionSettings.backend == .tencentHyASR {
+            try await startWithTencentHyASR(contextualStrings: contextualStrings)
+            return
+        }
+
         guard Self.speechAuthorized else { throw VoiceError.speechDenied }
         
         transcript = ""
@@ -152,6 +168,8 @@ final class VoiceInputService: ObservableObject {
         errorMessage = nil
         audioLevel = 0
         isFinal = false
+        tencentSession?.cancel()
+        tencentSession = nil
         analyzerSession?.cancel()
         analyzerSession = nil
 
@@ -196,6 +214,49 @@ final class VoiceInputService: ObservableObject {
             cancel()
             throw CancellationError()
         }
+    }
+
+    /// 腾讯云混元 ASR 3.0 实时 WebSocket 路径。
+    /// 只有用户把「识别引擎」切到混元 ASR 才会走到这里；录音会发给腾讯云。
+    private func startWithTencentHyASR(contextualStrings: [String]) async throws {
+        guard let configuration = VoiceRecognitionSettings.tencentConfiguration else {
+            throw TencentHyASRError.missingConfiguration
+        }
+
+        transcript = ""
+        sfTranscriptAccumulator.reset()
+        errorMessage = nil
+        audioLevel = 0
+        isFinal = false
+        analyzerSession?.cancel()
+        analyzerSession = nil
+        tencentSession?.cancel()
+        tencentSession = nil
+
+        let session = TencentHyASRLiveSession()
+        do {
+            try await session.start(
+                configuration: configuration,
+                contextualStrings: contextualStrings,
+                onTranscript: { [weak self] text in self?.transcript = text },
+                onAudioLevel: { [weak self] level in self?.audioLevel = level },
+                onError: { [weak self] message in
+                    self?.errorMessage = message
+                    self?.isFinal = true
+                }
+            )
+        } catch {
+            session.cancel()
+            throw error
+        }
+        if Task.isCancelled {
+            session.cancel()
+            throw CancellationError()
+        }
+        tencentSession = session
+        startedAt = Date()
+        isRecording = true
+        Diagnostics.log("voice: engine=TencentHyASR")
     }
 
     /// 旧系统 / SpeechAnalyzer 模型未就绪 / 启动失败时的回落路径。
@@ -278,6 +339,17 @@ final class VoiceInputService: ObservableObject {
     /// 松开快捷键：停止录音，等最终转写（最多 1.2 秒）
     @discardableResult
     func finish() async -> String {
+        if let session = tencentSession {
+            tencentSession = nil
+            isRecording = false
+            let text = await session.finish()
+            startedAt = nil
+            audioLevel = 0
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            transcript = trimmed
+            return trimmed
+        }
+
         if let session = analyzerSession {
             analyzerSession = nil
             isRecording = false
@@ -313,6 +385,15 @@ final class VoiceInputService: ObservableObject {
     
     func cancel() {
         sfTranscriptAccumulator.reset()
+        if let session = tencentSession {
+            tencentSession = nil
+            isRecording = false
+            session.cancel()
+            startedAt = nil
+            audioLevel = 0
+            transcript = ""
+            return
+        }
         if let session = analyzerSession {
             analyzerSession = nil
             isRecording = false

@@ -1192,7 +1192,10 @@ final class ChatViewModel: ObservableObject {
                 let granted = await self.voicePermissionRequest()
                 // 等权限期间如果已经被取消（例如按 Esc / 关面板），不要再报错留下残留状态
                 guard !Task.isCancelled else { return }
-                guard granted.microphone && granted.speech else {
+                guard VoiceInputService.permissionGranted(
+                    microphone: granted.microphone,
+                    speech: granted.speech
+                ) else {
                     self.voiceError = granted.microphone
                         ? VoiceInputService.VoiceError.speechDenied.localizedDescription
                         : VoiceInputService.VoiceError.microphoneDenied.localizedDescription

@@ -31,6 +31,7 @@ public partial class SettingsWindow : Window
             VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
             VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
             ScreenshotHotkeyBox.Text = _host.Settings.ScreenshotHotkey;
+            LoadVoiceEngines();
             LoadVoiceLanguages();
             LaunchAtLoginBox.IsChecked = StartupManager.IsEnabled();
             RefreshProviderList(selectId: null);
@@ -226,6 +227,12 @@ public partial class SettingsWindow : Window
         _host.Settings.ChatSystemPrompt = ChatPromptBox.Text;
         _host.Settings.VoiceLanguage =
             (VoiceLanguageBox.SelectedItem as VoiceLanguageInfo)?.CultureName ?? "";
+        _host.Settings.VoiceRecognitionEngine =
+            (VoiceRecognitionEngineBox.SelectedItem as VoiceRecognitionEngineChoice)?.Value
+            ?? VoiceRecognitionEngine.BuiltinHyASR;
+        _host.Settings.TencentAsrAppId = TencentAsrAppIdBox.Text.Trim();
+        _host.Settings.TencentAsrSecretId = TencentAsrSecretIdBox.Text.Trim();
+        _host.Settings.TencentAsrSecretKey = TencentAsrSecretKeyBox.Text.Trim();
         TranslateHotkeyBox.Text = _host.Settings.TranslateHotkey;
         AskHotkeyBox.Text = _host.Settings.AskHotkey;
         VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
@@ -263,6 +270,52 @@ public partial class SettingsWindow : Window
         VoiceLanguageHint.Text = installed.Count == 0
             ? "Windows 没有安装可用的语音识别语言。请在 Windows 设置 → 语言中安装对应语言的语音识别。"
             : "使用 Windows 自带的桌面语音识别（System.Speech）。需要麦克风权限，语言包在 Windows 设置中管理。";
+    }
+
+    private void LoadVoiceEngines()
+    {
+        VoiceRecognitionEngineBox.ItemsSource = UiChoices.VoiceRecognitionEngines;
+        VoiceRecognitionEngineBox.SelectedItem = UiChoices.VoiceRecognitionEngines
+            .FirstOrDefault(choice => choice.Value == _host.Settings.VoiceRecognitionEngine)
+            ?? UiChoices.VoiceRecognitionEngines.First(choice =>
+                choice.Value == VoiceRecognitionEngine.BuiltinHyASR);
+        TencentAsrAppIdBox.Text = _host.Settings.TencentAsrAppId;
+        TencentAsrSecretIdBox.Text = _host.Settings.TencentAsrSecretId;
+        TencentAsrSecretKeyBox.Text = _host.Settings.TencentAsrSecretKey;
+        UpdateVoiceEngineVisibility();
+    }
+
+    private void VoiceRecognitionEngineBox_SelectionChanged(
+        object sender,
+        SelectionChangedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        UpdateVoiceEngineVisibility();
+    }
+
+    private void UpdateVoiceEngineVisibility()
+    {
+        var engine = (VoiceRecognitionEngineBox.SelectedItem as VoiceRecognitionEngineChoice)?.Value
+            ?? VoiceRecognitionEngine.BuiltinHyASR;
+        TencentAsrCredentialsPanel.Visibility = engine == VoiceRecognitionEngine.TencentHyASR
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        VoiceLanguagePanel.Visibility = engine.SendsAudioToCloud()
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        VoiceRecognitionEngineHint.Text = engine switch
+        {
+            VoiceRecognitionEngine.System =>
+                "使用 Windows 自带的桌面语音识别（System.Speech）。需要麦克风、Windows 语音识别语言包和系统麦克风权限。",
+            VoiceRecognitionEngine.BuiltinHyASR =>
+                "免配置：用安装 UUID 向 api.openvoice.top 换短时签名 URL，音频由本机直连腾讯云。内置技术词会作为热词。",
+            VoiceRecognitionEngine.TencentHyASR =>
+                "使用自己的腾讯云凭证；录音由本机直连腾讯云，不经过 api.openvoice.top。",
+            _ => ""
+        };
     }
 
     private void SetStatus(string text, bool error = false)

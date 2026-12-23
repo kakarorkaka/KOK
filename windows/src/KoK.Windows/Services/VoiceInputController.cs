@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using KoK.Windows.Core;
 using KoK.Windows.Platform;
 using KoK.Windows.Views;
 
@@ -20,7 +21,7 @@ public sealed class VoiceInputController : IDisposable
     }
 
     private readonly AppHost _host;
-    private VoiceRecognitionService? _service;
+    private IVoiceRecognitionSession? _service;
     private VoiceHudWindow? _hud;
     private DispatcherTimer? _maxDurationTimer;
     private VoiceMode _mode;
@@ -56,7 +57,11 @@ public sealed class VoiceInputController : IDisposable
 
     private void Start(VoiceMode mode)
     {
-        var service = new VoiceRecognitionService();
+        IVoiceRecognitionSession service = _host.Settings.VoiceRecognitionEngine switch
+        {
+            VoiceRecognitionEngine.System => new VoiceRecognitionService(),
+            _ => new TencentHyASRRecognitionService(_host.Settings)
+        };
         try
         {
             _targetWindow = mode == VoiceMode.Input
@@ -101,7 +106,10 @@ public sealed class VoiceInputController : IDisposable
             ? _host.Settings.VoiceInputHotkey
             : _host.Settings.VoiceAskHotkey;
         var action = mode == VoiceMode.Input ? "结束并插入" : "结束并发送";
-        return $"再次按 {shortcut} {action} · {(escapeAvailable ? "Esc 取消" : "点「取消」停止")} · 最长 60 秒";
+        var cloud = _host.Settings.VoiceRecognitionEngine.SendsAudioToCloud()
+            ? "录音会发到腾讯云 · "
+            : "";
+        return $"{cloud}再次按 {shortcut} {action} · {(escapeAvailable ? "Esc 取消" : "点「取消」停止")} · 最长 60 秒";
     }
 
     private void OnTranscriptChanged(string text)

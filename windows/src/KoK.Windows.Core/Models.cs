@@ -7,6 +7,19 @@ public enum EngineType
     Gemini
 }
 
+public enum VoiceRecognitionEngine
+{
+    System,
+    BuiltinHyASR,
+    TencentHyASR
+}
+
+public static class VoiceRecognitionEngineExtensions
+{
+    public static bool SendsAudioToCloud(this VoiceRecognitionEngine engine) =>
+        engine != VoiceRecognitionEngine.System;
+}
+
 public static class EngineTypeExtensions
 {
     public static bool SupportsChat(this EngineType type) => type != EngineType.DeepL;
@@ -91,6 +104,11 @@ public sealed class AppSettings
     public string VoiceInputHotkey { get; set; } = "Ctrl+Shift+2";
     public string VoiceAskHotkey { get; set; } = "Ctrl+Shift+3";
     public string VoiceLanguage { get; set; } = "";
+    public VoiceRecognitionEngine VoiceRecognitionEngine { get; set; } =
+        VoiceRecognitionEngine.BuiltinHyASR;
+    public string TencentAsrAppId { get; set; } = "";
+    public string TencentAsrSecretId { get; set; } = "";
+    public string TencentAsrSecretKey { get; set; } = "";
     public string ScreenshotHotkey { get; set; } = "Alt+C";
     public bool LaunchAtLogin { get; set; }
 

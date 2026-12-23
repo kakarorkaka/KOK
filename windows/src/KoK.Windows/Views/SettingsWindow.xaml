@@ -102,11 +102,30 @@
                     <TextBlock Text="截图 / 长截图 / 图片文字翻译"
                                Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
                     <TextBox x:Name="ScreenshotHotkeyBox" Width="220" HorizontalAlignment="Left"/>
-                    <TextBlock Text="语音识别语言" Style="{StaticResource KoKCaption}" Margin="0,16,0,4"/>
-                    <ComboBox x:Name="VoiceLanguageBox" Width="320" HorizontalAlignment="Left"
-                              DisplayMemberPath="DisplayName"/>
-                    <TextBlock x:Name="VoiceLanguageHint" Style="{StaticResource KoKHintText}"
-                               Margin="0,6,0,0"/>
+
+                    <TextBlock Text="语音识别引擎" Style="{StaticResource KoKCaption}" Margin="0,16,0,4"/>
+                    <ComboBox x:Name="VoiceRecognitionEngineBox" Width="320" HorizontalAlignment="Left"
+                              DisplayMemberPath="Display"
+                              SelectionChanged="VoiceRecognitionEngineBox_SelectionChanged"/>
+                    <TextBlock x:Name="VoiceRecognitionEngineHint" Style="{StaticResource KoKHintText}"
+                               Margin="0,6,0,0" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="TencentAsrCredentialsPanel" Margin="0,10,0,0">
+                        <TextBlock Style="{StaticResource KoKHintText}" TextWrapping="Wrap"
+                                   Text="使用自己的腾讯云凭证：需要开通 Hy-ASR 并给子账号授予 QcloudASRFullAccess；大模型 2.0 按量计费。凭证只保存在本机设置文件。"/>
+                        <TextBlock Text="腾讯云 AppID" Style="{StaticResource KoKCaption}" Margin="0,10,0,4"/>
+                        <TextBox x:Name="TencentAsrAppIdBox" Width="320" HorizontalAlignment="Left"/>
+                        <TextBlock Text="SecretID" Style="{StaticResource KoKCaption}" Margin="0,10,0,4"/>
+                        <TextBox x:Name="TencentAsrSecretIdBox" Width="320" HorizontalAlignment="Left"/>
+                        <TextBlock Text="SecretKey" Style="{StaticResource KoKCaption}" Margin="0,10,0,4"/>
+                        <TextBox x:Name="TencentAsrSecretKeyBox" Width="320" HorizontalAlignment="Left"/>
+                    </StackPanel>
+                    <StackPanel x:Name="VoiceLanguagePanel">
+                        <TextBlock Text="语音识别语言" Style="{StaticResource KoKCaption}" Margin="0,16,0,4"/>
+                        <ComboBox x:Name="VoiceLanguageBox" Width="320" HorizontalAlignment="Left"
+                                  DisplayMemberPath="DisplayName"/>
+                        <TextBlock x:Name="VoiceLanguageHint" Style="{StaticResource KoKHintText}"
+                                   Margin="0,6,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
                     <CheckBox x:Name="LaunchAtLoginBox" Content="开机时自动启动 KoK（当前用户）"
                               Margin="0,20,0,0"/>
                     <TextBlock Style="{StaticResource KoKHintText}" Margin="0,8,0,0"
@@ -121,9 +140,9 @@
                     <TextBlock Style="{StaticResource KoKHintText}" Margin="0,8,0,0"
                                Text="Windows Preview。与 macOS 客户端共享同一套内置服务、服务商协议、提示词变量和流式输出约定。"/>
                     <TextBlock Style="{StaticResource KoKHintText}" Margin="0,18,0,0"
-                               Text="当前 Windows 版包含：选中文字翻译（Ctrl+2）、提问（Ctrl+3，可带选中内容）、流式译文与复制 / 替换原处 / 重译、语音输入与语音提问、截图标注（矩形 / 椭圆 / 箭头 / 画笔 / 马赛克 / 文字）、长截图、图片文字 OCR 翻译、DeepL / OpenAI 兼容 / Gemini 服务商配置、最近 100 条翻译记录、托盘运行、开机自启和可配置全局快捷键。"/>
+                               Text="当前 Windows 版包含：选中文字翻译（Ctrl+2）、提问（Ctrl+3，可带选中内容）、流式译文与复制 / 替换原处 / 重译、语音输入与语音提问（混元 ASR 或系统识别）、截图标注（矩形 / 椭圆 / 箭头 / 画笔 / 马赛克 / 文字）、长截图、图片文字 OCR 翻译、DeepL / OpenAI 兼容 / Gemini 服务商配置、最近 100 条翻译记录、托盘运行、开机自启和可配置全局快捷键。"/>
                     <TextBlock Style="{StaticResource KoKHintText}" Margin="0,12,0,0"
-                               Text="语音识别与 OCR 使用 Windows 自带语言能力，麦克风和语音识别语言包、OCR 语言包在 Windows 设置中管理。长截图目前按向下滚动逐帧拼接；如果滚动过快或跨屏拖动，可能找不到重叠区域。"/>
+                               Text="混元 ASR 的录音会直接发到腾讯云；默认 KoK 内置模式由 api.openvoice.top 只签发短时 URL，音频不经过该中转。系统语音识别与 OCR 仍使用 Windows 自带语言能力。长截图目前按向下滚动逐帧拼接；如果滚动过快或跨屏拖动，可能找不到重叠区域。"/>
                 </StackPanel>
             </TabItem>
         </TabControl>

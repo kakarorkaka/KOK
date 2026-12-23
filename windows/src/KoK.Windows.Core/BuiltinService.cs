@@ -14,6 +14,7 @@ public static class KoKBuiltinService
     public const string ModelName = "kok-flash";
     public const string Endpoint = "https://api.openvoice.top/v1/chat/completions";
     public const string UsageEndpoint = "https://api.openvoice.top/v1/usage";
+    public const string AsrSignEndpoint = "https://api.openvoice.top/v1/asr/hy/sign";
 
     public static Provider MakeProvider(string installId) => new()
     {

@@ -11,6 +11,9 @@
 > （`System.Speech`）、截图标注、长截图（GDI 截屏 + 重叠匹配）和图片 OCR 翻译
 > （`Windows.Media.Ocr`），实现范围与限制仍以 `windows/README.md` 为准；
 > 没有引入 macOS 的 UI 或 Swift 代码。
+> **混元 ASR 更新**：Windows 版也已接入腾讯云混元 ASR 3.0 实时 WebSocket，
+> 新安装默认走 KoK 内置签名中转（音频直连腾讯云）；设置里可切回 `System.Speech`
+> 或填写自己的腾讯云凭证，和 macOS 客户端共用同一个 `/v1/asr/hy/sign` 接口。
 
 > **结论：现在不要为了 Windows 把 macOS 客户端改成跨平台 UI。**
 > macOS 继续用 SwiftUI + AppKit 做原生体验；Windows 未来做一个独立 shell，

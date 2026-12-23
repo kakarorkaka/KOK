@@ -7,10 +7,24 @@ namespace KoK.Windows.Services;
 public sealed record VoiceLanguageInfo(string CultureName, string DisplayName);
 
 /// <summary>
+/// Shared surface for the system speech wrapper and the cloud Hy-ASR session.
+/// </summary>
+public interface IVoiceRecognitionSession : IDisposable
+{
+    bool IsListening { get; }
+    string Transcript { get; }
+    event Action<string>? TranscriptChanged;
+    event Action<string>? ErrorOccurred;
+    void Start(string? preferredCulture);
+    Task<string> StopAsync();
+    void Cancel();
+}
+
+/// <summary>
 /// Thin wrapper around Windows desktop speech recognition (System.Speech).
 /// It intentionally keeps only the incremental dictation text; no audio is stored.
 /// </summary>
-public sealed class VoiceRecognitionService : IDisposable
+public sealed class VoiceRecognitionService : IVoiceRecognitionSession
 {
     private readonly object _gate = new();
     private readonly List<string> _finals = [];

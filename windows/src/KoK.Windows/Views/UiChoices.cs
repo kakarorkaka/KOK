@@ -27,6 +27,14 @@ public sealed class EngineTypeChoice
     public override string ToString() => Display;
 }
 
+public sealed class VoiceRecognitionEngineChoice
+{
+    public VoiceRecognitionEngine Value { get; init; }
+    public string Display { get; init; } = "";
+
+    public override string ToString() => Display;
+}
+
 public static class UiChoices
 {
     public static IReadOnlyList<DirectionChoice> Directions { get; } = Enum
@@ -46,6 +54,13 @@ public static class UiChoices
             Display = type.FriendlyName()
         })
         .ToList();
+
+    public static IReadOnlyList<VoiceRecognitionEngineChoice> VoiceRecognitionEngines { get; } =
+    [
+        new() { Value = VoiceRecognitionEngine.System, Display = "系统（本机）" },
+        new() { Value = VoiceRecognitionEngine.BuiltinHyASR, Display = "混元 ASR 3.0（KoK 内置）" },
+        new() { Value = VoiceRecognitionEngine.TencentHyASR, Display = "混元 ASR 3.0（腾讯云）" }
+    ];
 
     public static IReadOnlyList<EngineChoice> BuildEngines(SettingsStore store, bool chatOnly)
     {

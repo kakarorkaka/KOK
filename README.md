@@ -21,7 +21,7 @@
 
 **Windows Preview 5.21**：独立的 `.NET 8 + WPF` 客户端在 [`windows/`](windows/README.md)，
 用 `Ctrl+2` 翻译选中文字、`Ctrl+3` 提问（可带选中内容），并支持 Windows 原生语音输入 /
-语音提问（`Ctrl+Shift+2` / `Ctrl+Shift+3`）、截图标注、长截图、Windows OCR 图片文字翻译
+语音提问（`Ctrl+Shift+2` / `Ctrl+Shift+3`；默认混元 ASR 3.0 内置）、截图标注、长截图、Windows OCR 图片文字翻译
 （`Alt+C`）。还包含内置 / 自定义服务商、流式输出、复制 / 替换原处 / 重译、最近 100 条
 翻译历史、托盘和开机自启。Windows CI 会产出 `KoK-Windows-x64.zip`，也可以直接下载
 [KoK 5.21 Windows Preview](https://github.com/kakarorkaka/KOK/releases/tag/v5.21.0-windows-preview.1)。

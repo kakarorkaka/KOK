@@ -108,7 +108,10 @@ final class PronunciationTests: XCTestCase {
         XCTAssertEqual(PronunciationLanguage.sourceLanguage(for: "你好，世界"), "zh-CN")
         XCTAssertEqual(PronunciationLanguage.sourceLanguage(for: "こんにちは"), "ja-JP")
         XCTAssertEqual(PronunciationLanguage.sourceLanguage(for: "안녕하세요"), "ko-KR")
-        XCTAssertEqual(PronunciationLanguage.sourceLanguage(for: "Bonjour"), "fr-FR")
+        XCTAssertEqual(
+            PronunciationLanguage.sourceLanguage(for: "Bonjour, comment allez-vous ?"),
+            "fr-FR"
+        )
         XCTAssertEqual(
             PronunciationLanguage.sourceLanguage(for: "我在用 Xcode 写 Swift"),
             "zh-CN",
@@ -245,8 +248,9 @@ final class PronunciationTests: XCTestCase {
         XCTAssertNil(viewModel.speakingPronunciation)
 
         // 选中的内容换了：直接读新的，而不是当作同一次朗读的停止
-        XCTAssertEqual(viewModel.pronounceSelection("Bonjour"), .started(truncated: false))
-        XCTAssertEqual(speech.calls.last?.text, "Bonjour")
+        let french = "Bonjour, comment allez-vous ?"
+        XCTAssertEqual(viewModel.pronounceSelection(french), .started(truncated: false))
+        XCTAssertEqual(speech.calls.last?.text, french)
         XCTAssertEqual(speech.calls.last?.language, "fr-FR")
     }
 

@@ -157,6 +157,10 @@ struct GeneralSettingsTab: View {
     @State private var voiceAuthorized = false
     @State private var screenRecordingAuthorized = false
     @State private var axTrusted = false
+
+    private var voicePermissionTitle: String {
+        VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风"
+    }
     
     var body: some View {
         SettingsPage("通用", subtitle: "快捷键、权限与启动行为") {
@@ -172,10 +176,10 @@ struct GeneralSettingsTab: View {
                 }
             }
 
-            SettingsSectionHeader("权限", hint: "语音识别默认在本机")
+            SettingsSectionHeader("权限", hint: "按识别引擎需要")
             SettingsCard {
                 VStack(spacing: 0) {
-                    permissionRow("麦克风与语音识别", granted: voiceAuthorized) {
+                    permissionRow(voicePermissionTitle, granted: voiceAuthorized) {
                         Task {
                             await Permissions.grantVoice()
                             refreshPermissions()
@@ -279,7 +283,7 @@ struct GeneralSettingsTab: View {
     }
     
     private func refreshPermissions() {
-        voiceAuthorized = Permissions.voiceGranted
+        voiceAuthorized = Permissions.voicePermissionSatisfied
         screenRecordingAuthorized = Permissions.screenRecordingGranted
         axTrusted = Permissions.accessibilityTrusted
     }

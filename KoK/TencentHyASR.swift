@@ -20,6 +20,7 @@ import Foundation
 
 enum VoiceRecognitionBackend: String, CaseIterable, Identifiable {
     case system
+    case builtinHyASR = "builtin_hy_asr"
     case tencentHyASR = "hy_asr"
 
     var id: String { rawValue }
@@ -27,12 +28,13 @@ enum VoiceRecognitionBackend: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .system: return "系统（本机）"
+        case .builtinHyASR: return "混元 ASR 3.0（KoK 内置）"
         case .tencentHyASR: return "混元 ASR 3.0（腾讯云）"
         }
     }
 
     /// 选腾讯云时录音必须出网；设置页和 README 都要明确这件事。
-    var sendsAudioToCloud: Bool { self == .tencentHyASR }
+    var sendsAudioToCloud: Bool { self != .system }
 }
 
 struct TencentHyASRConfiguration: Equatable {
@@ -54,7 +56,7 @@ enum VoiceRecognitionSettings {
     static let tencentSecretKeyKey = "voice_tencent_secret_key"
 
     static var backend: VoiceRecognitionBackend {
-        VoiceRecognitionBackend(rawValue: UserDefaults.standard.string(forKey: backendKey) ?? "") ?? .system
+        VoiceRecognitionBackend(rawValue: UserDefaults.standard.string(forKey: backendKey) ?? "") ?? .builtinHyASR
     }
 
     /// nil = 还没填完整。选 Hy-ASR 但没有配置时，语音启动会给出明确错误。
@@ -75,6 +77,7 @@ enum TencentHyASRError: LocalizedError {
     case invalidConfiguration
     case connectionFailed(String)
     case handshake(code: Int, message: String)
+    case builtinSign(String)
     case timeout
     case noAudioFormat
     case noInputDevice
@@ -90,6 +93,8 @@ enum TencentHyASRError: LocalizedError {
             return "连不上腾讯云语音识别：\(detail)"
         case .handshake(let code, let message):
             return Self.handshakeMessage(code: code, message: message)
+        case .builtinSign(let message):
+            return message
         case .timeout:
             return "腾讯云语音识别没有响应，请稍后重试"
         case .noAudioFormat:
@@ -191,6 +196,63 @@ enum TencentHyASRSigner {
     }
 }
 
+// MARK: - KoK 内置签名
+
+/// 给朋友用的「开箱即用」路径：客户端不拿腾讯云密钥，只拿安装 UUID 向
+/// KoK 内置服务换一个短时有效的已签名 WebSocket URL。服务器只签名，不接触录音。
+enum TencentHyASRBuiltinSigner {
+    private struct Response: Decodable {
+        let url: String
+    }
+
+    private struct ErrorEnvelope: Decodable {
+        struct Detail: Decodable {
+            let message: String
+        }
+        let error: Detail
+    }
+
+    static func signedURL(voiceID: UUID, hotwordList: String) async throws -> URL {
+        guard let endpoint = URL(string: KOKBuiltinService.asrSignEndpoint) else {
+            throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 的签名地址无效")
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(KOKBuiltinService.installID())", forHTTPHeaderField: "Authorization")
+
+        var payload: [String: String] = ["voice_id": voiceID.uuidString]
+        if !hotwordList.isEmpty { payload["hotword_list"] = hotwordList }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 签名失败：没有收到响应")
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let detail = try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error.message
+                throw TencentHyASRError.builtinSign(
+                    detail ?? "KoK 内置混元 ASR 暂时不可用（\(http.statusCode)）"
+                )
+            }
+            guard let decoded = try? JSONDecoder().decode(Response.self, from: data),
+                  let url = URL(string: decoded.url),
+                  url.scheme == "wss",
+                  url.host == TencentHyASRSigner.host
+            else {
+                throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 返回的签名地址无效")
+            }
+            return url
+        } catch let error as TencentHyASRError {
+            throw error
+        } catch {
+            throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 连不上：\(error.localizedDescription)")
+        }
+    }
+}
+
 // MARK: - 热词
 
 enum TencentHyASRHotwords {
@@ -279,8 +341,7 @@ final class TencentHyASRLiveSession {
 
     /// 必须先 await 完握手（code=0）再开始采集；调用方此时已经拿到麦克风权限。
     func start(
-        configuration: TencentHyASRConfiguration,
-        contextualStrings: [String],
+        url: URL,
         onTranscript: @escaping (String) -> Void,
         onAudioLevel: @escaping (CGFloat) -> Void,
         onError: @escaping (String) -> Void
@@ -296,20 +357,6 @@ final class TencentHyASRLiveSession {
         handshakeTimedOut = false
         currentLevel = 0
         lastLevelPublish = .distantPast
-
-        let hotwords = TencentHyASRHotwords.make(
-            contextual: contextualStrings,
-            builtIn: VoiceInputService.builtInTerms
-        )
-        guard let url = TencentHyASRSigner.makeURL(
-            configuration: configuration,
-            voiceID: UUID(),
-            timestamp: Int(Date().timeIntervalSince1970),
-            nonce: Int.random(in: 100_000_000...999_999_999),
-            hotwordList: hotwords.isEmpty ? nil : hotwords
-        ) else {
-            throw TencentHyASRError.invalidConfiguration
-        }
 
         let socket = URLSession.shared.webSocketTask(with: url)
         self.socket = socket

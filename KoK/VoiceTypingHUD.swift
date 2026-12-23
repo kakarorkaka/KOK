@@ -85,7 +85,9 @@ struct VoiceTypingHUDView: View {
         case .idle:
             return ""
         case .requestingPermission:
-            return "请在系统弹窗中允许麦克风与语音识别"
+            return VoiceInputService.requiresSpeechPermission
+                ? "请在系统弹窗中允许麦克风与语音识别"
+                : "请在系统弹窗中允许麦克风"
         case .preparing:
             return "正在准备语音识别…"
         case .listening:

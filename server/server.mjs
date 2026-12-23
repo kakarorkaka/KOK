@@ -28,6 +28,19 @@ const DAILY_LIMIT_INSTALL = intEnv('DAILY_LIMIT_INSTALL', 50);
 const DAILY_LIMIT_IP = intEnv('DAILY_LIMIT_IP', 150);
 const DAILY_LIMIT_GLOBAL = intEnv('DAILY_LIMIT_GLOBAL', 2000);
 
+// 混元 ASR：服务器只负责给客户端签一个短时有效的 WebSocket URL，
+// 音频仍由客户端直连腾讯云，不经过这台服务器。
+const TENCENT_ASR_APPID = process.env.TENCENT_ASR_APPID || '';
+const TENCENT_ASR_SECRET_ID = process.env.TENCENT_ASR_SECRET_ID || '';
+const TENCENT_ASR_SECRET_KEY = process.env.TENCENT_ASR_SECRET_KEY || '';
+const ASR_ENGINE = 'Hy-ASR';
+const ASR_HOST = 'asr.cloud.tencent.com';
+const ASR_CONFIGURED = Boolean(TENCENT_ASR_APPID && TENCENT_ASR_SECRET_ID && TENCENT_ASR_SECRET_KEY);
+const ASR_DAILY_LIMIT_INSTALL = intEnv('ASR_DAILY_LIMIT_INSTALL', 30);
+const ASR_DAILY_LIMIT_IP = intEnv('ASR_DAILY_LIMIT_IP', 60);
+const ASR_DAILY_LIMIT_GLOBAL = intEnv('ASR_DAILY_LIMIT_GLOBAL', 500);
+const ASR_URL_TTL_SECONDS = Math.max(60, intEnv('ASR_URL_TTL_SECONDS', 300));
+
 const MAX_BODY_BYTES = intEnv('MAX_BODY_BYTES', 2 * 1024 * 1024);
 const MAX_OUTPUT_TOKENS = intEnv('MAX_OUTPUT_TOKENS', 2048);
 const UPSTREAM_TIMEOUT_MS = intEnv('UPSTREAM_TIMEOUT_MS', 300_000);
@@ -90,6 +103,9 @@ function emptyUsage(day = quotaDay()) {
     global: 0,
     installs: Object.create(null),
     ips: Object.create(null),
+    asrGlobal: 0,
+    asrInstalls: Object.create(null),
+    asrIps: Object.create(null),
   };
 }
 
@@ -103,6 +119,9 @@ function loadUsage() {
         global: sanitizeCount(parsed.global),
         installs: readCountMap(parsed.installs),
         ips: readCountMap(parsed.ips),
+        asrGlobal: sanitizeCount(parsed.asrGlobal),
+        asrInstalls: readCountMap(parsed.asrInstalls),
+        asrIps: readCountMap(parsed.asrIps),
       };
     }
   } catch (error) {
@@ -219,6 +238,49 @@ function reserveQuota(installId, ip) {
     ipRemaining: DAILY_LIMIT_IP > 0
       ? Math.max(0, DAILY_LIMIT_IP - today.ips[ipKey])
       : null,
+  };
+}
+
+function reserveASRQuota(installId, ip) {
+  const today = currentUsage();
+  const installKey = hashed(installId);
+  const ipKey = hashed(ip);
+  const installUsed = today.asrInstalls[installKey] || 0;
+  const ipUsed = today.asrIps[ipKey] || 0;
+
+  if (ASR_DAILY_LIMIT_INSTALL > 0 && installUsed >= ASR_DAILY_LIMIT_INSTALL) {
+    return {
+      ok: false,
+      reason: 'install',
+      message: '今日内置语音识别额度已用完，明天会自动恢复；也可以在「设置 ▸ 语音」里切回系统识别。',
+    };
+  }
+  if (ASR_DAILY_LIMIT_IP > 0 && ipUsed >= ASR_DAILY_LIMIT_IP) {
+    return {
+      ok: false,
+      reason: 'ip',
+      message: '当前网络的内置语音识别额度已用完，明天再试或切回系统识别。',
+    };
+  }
+  if (ASR_DAILY_LIMIT_GLOBAL > 0 && today.asrGlobal >= ASR_DAILY_LIMIT_GLOBAL) {
+    return {
+      ok: false,
+      reason: 'global',
+      message: '内置语音识别今日总用量已用完，明天会自动恢复。',
+    };
+  }
+
+  today.asrInstalls[installKey] = installUsed + 1;
+  today.asrIps[ipKey] = ipUsed + 1;
+  today.asrGlobal += 1;
+  scheduleUsageSave();
+
+  return {
+    ok: true,
+    installRemaining: ASR_DAILY_LIMIT_INSTALL > 0
+      ? Math.max(0, ASR_DAILY_LIMIT_INSTALL - today.asrInstalls[installKey])
+      : null,
+    installLimit: ASR_DAILY_LIMIT_INSTALL,
   };
 }
 
@@ -577,6 +639,104 @@ async function handleChat(req, res) {
   upstreamStream.pipe(res);
 }
 
+// MARK: - 混元 ASR 签名
+
+// 和客户端原来的本地签名算法保持一致：除 signature 外的参数按名字典序排序，
+// 用原始参数值拼出签名原文做 HMAC-SHA1；实际发出的 query 再做 URL 编码。
+function buildTencentASRSignedURL(voiceID, hotwordList, timestampSeconds) {
+  const timestamp = Number.isFinite(timestampSeconds)
+    ? Math.trunc(timestampSeconds)
+    : Math.floor(Date.now() / 1000);
+  const expired = timestamp + ASR_URL_TTL_SECONDS;
+  const nonce = String(crypto.randomInt(100_000_000, 1_000_000_000));
+  const params = [
+    ['engine_model_type', ASR_ENGINE],
+    ['expired', String(expired)],
+    ['needvad', '1'],
+    ['nonce', nonce],
+    ['secretid', TENCENT_ASR_SECRET_ID],
+    ['timestamp', String(timestamp)],
+    ['voice_format', '1'],
+    ['voice_id', voiceID],
+  ];
+  if (hotwordList) params.push(['hotword_list', hotwordList]);
+  params.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  const canonicalQuery = params.map(([key, value]) => `${key}=${value}`).join('&');
+  const signingText = `${ASR_HOST}/asr/v2/${TENCENT_ASR_APPID}?${canonicalQuery}`;
+  const signature = crypto
+    .createHmac('sha1', TENCENT_ASR_SECRET_KEY)
+    .update(signingText)
+    .digest('base64');
+  const query = params
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join('&');
+  return {
+    url: `wss://${ASR_HOST}/asr/v2/${TENCENT_ASR_APPID}?${query}&signature=${encodeURIComponent(signature)}`,
+    expiresAt: expired,
+  };
+}
+
+function normalizeASRHotwords(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' || value.length > 4096 || /[\r\n]/.test(value)) return null;
+  return value;
+}
+
+async function handleASRSign(req, res) {
+  if (req.method !== 'POST') {
+    return sendError(res, 405, 'kok_method_not_allowed', '只支持 POST 请求。');
+  }
+  const id = installId(req);
+  if (!id) {
+    return sendError(res, 401, 'kok_install_required', '缺少设备标识，请更新 KoK 后重试。');
+  }
+  if (!ASR_CONFIGURED) {
+    return sendError(res, 503, 'kok_asr_not_configured', '内置混元语音识别还没有配置，请先在设置里填写自己的腾讯云凭证。');
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (error) {
+    if (error.code === 'too_large') {
+      return sendError(res, 413, 'kok_request_too_large', '请求内容太大。');
+    }
+    return sendError(res, 400, 'kok_invalid_request', '请求格式不正确。');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return sendError(res, 400, 'kok_invalid_request', '请求格式不正确。');
+  }
+
+  let voiceID = body.voice_id;
+  if (voiceID === undefined) voiceID = crypto.randomUUID();
+  if (typeof voiceID !== 'string' || !INSTALL_ID_PATTERN.test(voiceID)) {
+    return sendError(res, 400, 'kok_invalid_request', 'voice_id 格式不正确。');
+  }
+  const hotwordList = normalizeASRHotwords(body.hotword_list);
+  if (hotwordList === null) {
+    return sendError(res, 400, 'kok_invalid_request', 'hotword_list 格式不正确。');
+  }
+
+  const quota = reserveASRQuota(id, clientIP(req));
+  if (!quota.ok) {
+    return sendError(res, 429, 'kok_quota_exceeded', quota.message);
+  }
+
+  const signed = buildTencentASRSignedURL(voiceID, hotwordList);
+  const headers = {};
+  if (quota.installLimit > 0) {
+    headers['X-KoK-ASR-Quota-Limit'] = String(quota.installLimit);
+    headers['X-KoK-ASR-Quota-Remaining'] = String(quota.installRemaining);
+  }
+  return sendJson(res, 200, {
+    url: signed.url,
+    voice_id: voiceID,
+    expires_at: signed.expiresAt,
+    engine_model_type: ASR_ENGINE,
+  }, headers);
+}
+
 async function handleRequest(req, res) {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
@@ -637,6 +797,10 @@ async function handleRequest(req, res) {
       return sendJson(res, 200, usageForRequest(id, clientIP(req)));
     }
 
+    if (pathname === '/v1/asr/hy/sign' || pathname === '/kok/v1/asr/hy/sign') {
+      return await handleASRSign(req, res);
+    }
+
     return sendError(res, 404, 'kok_not_found', '接口不存在。');
   } catch (error) {
     console.error(`[relay] 未处理错误：${error.stack || error.message}`);
@@ -655,6 +819,11 @@ server.listen(PORT, HOST, () => {
   console.log(`public model: ${PUBLIC_MODEL_ID} -> upstream: ${UPSTREAM_MODEL}`);
   console.log(
     `limits/day: install=${DAILY_LIMIT_INSTALL} ip=${DAILY_LIMIT_IP} global=${DAILY_LIMIT_GLOBAL}`
+  );
+  console.log(
+    ASR_CONFIGURED
+      ? `asr hy: configured, limits/day: install=${ASR_DAILY_LIMIT_INSTALL} ip=${ASR_DAILY_LIMIT_IP} global=${ASR_DAILY_LIMIT_GLOBAL}, url ttl=${ASR_URL_TTL_SECONDS}s`
+      : 'asr hy: not configured (TENCENT_ASR_* missing)'
   );
 });
 

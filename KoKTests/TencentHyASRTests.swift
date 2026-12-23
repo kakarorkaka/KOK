@@ -104,9 +104,31 @@ final class TencentHyASRTests: XCTestCase {
         XCTAssertTrue(VoiceInputService.permissionGranted(microphone: true, speech: false))
         XCTAssertFalse(VoiceInputService.permissionGranted(microphone: false, speech: true))
 
+        UserDefaults.standard.set(VoiceRecognitionBackend.builtinHyASR.rawValue, forKey: key)
+        XCTAssertFalse(VoiceInputService.requiresSpeechPermission)
+        XCTAssertTrue(VoiceInputService.permissionGranted(microphone: true, speech: false))
+
         UserDefaults.standard.set(VoiceRecognitionBackend.system.rawValue, forKey: key)
         XCTAssertTrue(VoiceInputService.requiresSpeechPermission)
         XCTAssertFalse(VoiceInputService.permissionGranted(microphone: true, speech: false))
+    }
+
+    func testNewInstallsDefaultToBuiltinHyASR() {
+        let key = VoiceRecognitionSettings.backendKey
+        let old = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let old { UserDefaults.standard.set(old, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertEqual(VoiceRecognitionSettings.backend, .builtinHyASR)
+        XCTAssertTrue(VoiceRecognitionBackend.builtinHyASR.sendsAudioToCloud)
+        XCTAssertFalse(VoiceRecognitionBackend.system.sendsAudioToCloud)
+    }
+
+    func testBuiltinSignEndpointFollowsChatEndpoint() {
+        XCTAssertTrue(KOKBuiltinService.asrSignEndpoint.hasSuffix("/v1/asr/hy/sign"))
+        XCTAssertTrue(KOKBuiltinService.usageEndpoint.hasSuffix("/v1/usage"))
     }
 
     func testConverterTurns48kFloatStereoInto16kMonoInt16() async throws {

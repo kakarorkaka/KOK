@@ -35,6 +35,11 @@ enum KOKBuiltinService {
         endpoint.replacingOccurrences(of: "/chat/completions", with: "/usage")
     }
 
+    /// 混元 ASR 的签名地址：服务器只签一次性的 WebSocket URL，音频仍由客户端直连腾讯云。
+    static var asrSignEndpoint: String {
+        endpoint.replacingOccurrences(of: "/chat/completions", with: "/asr/hy/sign")
+    }
+
     static func installID(defaults: UserDefaults = .standard) -> String {
         if let existing = defaults.string(forKey: installIDKey),
            !existing.isEmpty {

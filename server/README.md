@@ -9,6 +9,7 @@ OpenAI 兼容接口。
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `POST` | `/v1/chat/completions` | OpenAI 兼容对话/翻译，支持 SSE 流式 |
+| `POST` | `/v1/asr/hy/sign` | 签发混元 ASR 3.0 实时 WebSocket URL（不中转音频） |
 | `GET` | `/v1/usage` | 当前设备今日剩余额度（需 `Authorization: Bearer <安装 UUID>`） |
 | `GET` | `/v1/models` | 公开模型 id |
 | `GET` | `/healthz` | 健康检查 |
@@ -17,6 +18,17 @@ OpenAI 兼容接口。
 
 客户端用随机安装 UUID 作为 `Authorization: Bearer`。这个 UUID 不是密钥，
 只用于按设备限流；真正的限流兜底是按 IP 和全局每日上限。
+
+### 混元 ASR 签名
+
+在 `.env` 里填 `TENCENT_ASR_APPID`、`TENCENT_ASR_SECRET_ID`、`TENCENT_ASR_SECRET_KEY`
+后，`POST /v1/asr/hy/sign` 会读取 `{ "voice_id": "<UUID>", "hotword_list": "词|8,..." }`
+（两项都可省略），用腾讯云的 HMAC-SHA1 规则签一个最多 5 分钟有效的
+`wss://asr.cloud.tencent.com/asr/v2/...` URL。客户端拿着它直连腾讯云传音频；
+**这台服务器只签 URL，看不到录音，也不转发音频**。每日次数由
+`ASR_DAILY_LIMIT_INSTALL` / `ASR_DAILY_LIMIT_IP` / `ASR_DAILY_LIMIT_GLOBAL`
+单独限额（默认 30 / 60 / 500），和聊天额度互不占用。这个接口的凭证仍然只存在
+服务器环境变量里，不会写进 App。
 
 ## 本地运行
 

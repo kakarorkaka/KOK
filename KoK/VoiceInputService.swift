@@ -156,8 +156,8 @@ final class VoiceInputService: ObservableObject {
         
         guard Self.microphoneAuthorized else { throw VoiceError.microphoneDenied }
 
-        if VoiceRecognitionSettings.backend == .tencentHyASR {
-            try await startWithTencentHyASR(contextualStrings: contextualStrings)
+        if VoiceRecognitionSettings.backend.sendsAudioToCloud {
+            try await startWithCloudASR(contextualStrings: contextualStrings)
             return
         }
 
@@ -218,11 +218,8 @@ final class VoiceInputService: ObservableObject {
 
     /// 腾讯云混元 ASR 3.0 实时 WebSocket 路径。
     /// 只有用户把「识别引擎」切到混元 ASR 才会走到这里；录音会发给腾讯云。
-    private func startWithTencentHyASR(contextualStrings: [String]) async throws {
-        guard let configuration = VoiceRecognitionSettings.tencentConfiguration else {
-            throw TencentHyASRError.missingConfiguration
-        }
-
+    /// 「KoK 内置」向 api.openvoice.top 换短时签名 URL；「腾讯云」用本机填的凭证签名。
+    private func startWithCloudASR(contextualStrings: [String]) async throws {
         transcript = ""
         sfTranscriptAccumulator.reset()
         errorMessage = nil
@@ -233,11 +230,40 @@ final class VoiceInputService: ObservableObject {
         tencentSession?.cancel()
         tencentSession = nil
 
+        let hotwords = TencentHyASRHotwords.make(
+            contextual: contextualStrings,
+            builtIn: Self.builtInTerms
+        )
+        let url: URL
+        switch VoiceRecognitionSettings.backend {
+        case .tencentHyASR:
+            guard let configuration = VoiceRecognitionSettings.tencentConfiguration else {
+                throw TencentHyASRError.missingConfiguration
+            }
+            guard let signed = TencentHyASRSigner.makeURL(
+                configuration: configuration,
+                voiceID: UUID(),
+                timestamp: Int(Date().timeIntervalSince1970),
+                nonce: Int.random(in: 100_000_000...999_999_999),
+                hotwordList: hotwords.isEmpty ? nil : hotwords
+            ) else {
+                throw TencentHyASRError.invalidConfiguration
+            }
+            url = signed
+        case .builtinHyASR:
+            url = try await TencentHyASRBuiltinSigner.signedURL(
+                voiceID: UUID(),
+                hotwordList: hotwords
+            )
+        case .system:
+            throw TencentHyASRError.invalidConfiguration
+        }
+        if Task.isCancelled { throw CancellationError() }
+
         let session = TencentHyASRLiveSession()
         do {
             try await session.start(
-                configuration: configuration,
-                contextualStrings: contextualStrings,
+                url: url,
                 onTranscript: { [weak self] text in self?.transcript = text },
                 onAudioLevel: { [weak self] level in self?.audioLevel = level },
                 onError: { [weak self] message in

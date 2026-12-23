@@ -42,9 +42,18 @@ enum Permissions {
     
     static var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
     
-    /// 麦克风与语音识别都拿到了
+    /// 当前识别引擎需要的语音权限都拿到了。混元 ASR 只走麦克风。
     static var voiceGranted: Bool {
-        microphoneStatus == .authorized && speechStatus == .authorized
+        microphoneStatus == .authorized
+            && (!VoiceInputService.requiresSpeechPermission || speechStatus == .authorized)
+    }
+
+    /// 状态行只看当前识别引擎真正需要的权限（混元 ASR 不要求语音识别权限）。
+    static var voicePermissionSatisfied: Bool {
+        VoiceInputService.permissionGranted(
+            microphone: microphoneStatus == .authorized,
+            speech: speechStatus == .authorized
+        )
     }
     
     // MARK: - 申请（不跳系统设置）
@@ -118,6 +127,15 @@ enum Permissions {
     
     /// 麦克风与语音识别：还没问过才申请；已经拒绝就直接跳对应的面板
     static func grantVoice() async {
+        if !VoiceInputService.requiresSpeechPermission {
+            guard microphoneStatus != .authorized else { return }
+            if microphoneStatus == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+            } else {
+                open(.microphone)
+            }
+            return
+        }
         if let pane = voiceGrantTarget(microphone: microphoneStatus, speech: speechStatus) {
             open(pane)
             return

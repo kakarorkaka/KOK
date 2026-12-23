@@ -20,7 +20,7 @@ struct VoiceSettingsTab: View {
     @AppStorage("voice_typing_app_tone") private var voiceTypingAppTone = true
     @AppStorage("voice_typing_disable_thinking") private var disableThinking = true
     @AppStorage("voice_history_retention_days") private var historyRetentionDays = VoiceHistoryStore.defaultRetentionDays
-    @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.system.rawValue
+    @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
     @AppStorage(VoiceRecognitionSettings.tencentAppIDKey) private var tencentAppID = ""
     @AppStorage(VoiceRecognitionSettings.tencentSecretIDKey) private var tencentSecretID = ""
     @AppStorage(VoiceRecognitionSettings.tencentSecretKeyKey) private var tencentSecretKey = ""
@@ -34,8 +34,21 @@ struct VoiceSettingsTab: View {
     @State private var showingClearHistory = false
     @State private var metricsSummary: VoiceMetricsSummary?
 
-    private var usingTencentHyASR: Bool {
+    private var usingCloudHyASR: Bool {
+        recognitionBackend == VoiceRecognitionBackend.builtinHyASR.rawValue
+            || recognitionBackend == VoiceRecognitionBackend.tencentHyASR.rawValue
+    }
+
+    private var usingCustomTencentCredentials: Bool {
         recognitionBackend == VoiceRecognitionBackend.tencentHyASR.rawValue
+    }
+
+    private var recognitionEngineSubtitle: String {
+        switch VoiceRecognitionBackend(rawValue: recognitionBackend) ?? .builtinHyASR {
+        case .system: return VoiceInputService.preferredVoiceEngineDescription
+        case .builtinHyASR: return "KoK 内置 · WebSocket 实时流式"
+        case .tencentHyASR: return "腾讯云 · WebSocket 实时流式"
+        }
     }
 
     private var tencentHyASRConfigured: Bool {
@@ -60,7 +73,7 @@ struct VoiceSettingsTab: View {
 
             SettingsSectionHeader(
                 "听写",
-                hint: usingTencentHyASR ? "腾讯云实时识别，录音会上传" : "语音识别在本机完成"
+                hint: usingCloudHyASR ? "腾讯云实时识别，录音会上传" : "语音识别在本机完成"
             )
             SettingsCard {
                 VStack(spacing: 0) {
@@ -98,15 +111,13 @@ struct VoiceSettingsTab: View {
                             VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
                         }
                     }
-                    .disabled(usingTencentHyASR)
-                    .help(usingTencentHyASR ? "混元 ASR 自动识别中英混说和方言" : "")
+                    .disabled(usingCloudHyASR)
+                    .help(usingCloudHyASR ? "混元 ASR 自动识别中英混说和方言" : "")
 
                     SettingsRowDivider()
                     SettingsRow(
                         "识别引擎",
-                        subtitle: usingTencentHyASR
-                            ? "腾讯云 · WebSocket 实时流式"
-                            : VoiceInputService.preferredVoiceEngineDescription
+                        subtitle: recognitionEngineSubtitle
                     ) {
                         Picker("", selection: $recognitionBackend) {
                             ForEach(VoiceRecognitionBackend.allCases) { backend in
@@ -187,30 +198,38 @@ struct VoiceSettingsTab: View {
             SettingsNote("Fn 默认点按一次开始、再点一次结束，可在上面改成按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。macOS 26 上优先使用 SpeechAnalyzer，较旧系统或模型尚未就绪时回落到 SFSpeechRecognizer；切换语言后首次使用会先准备模型。语音整理模型可单独固定；关闭思考目前只对 DeepSeek 官方 API 生效。")
             SettingsNote("整理力度越高，改写越多；每次整理都会在本地校验数字、时间、术语和语言，发现遗漏或改写会尝试自动修复，修不回来就插入原始转写。")
 
-            if usingTencentHyASR {
-                SettingsSectionHeader("腾讯云混元 ASR 3.0", hint: "WebSocket 实时流式")
-                SettingsCard {
-                    VStack(spacing: 0) {
-                        SettingsFieldRow("AppID") {
-                            SettingsTextField(placeholder: "腾讯云账号 AppID", text: $tencentAppID)
-                                .accessibilityLabel("腾讯云 AppID")
-                        }
-                        SettingsRowDivider()
-                        SettingsFieldRow("SecretID") {
-                            SettingsTextField(placeholder: "访问管理里的 SecretId", text: $tencentSecretID)
-                                .accessibilityLabel("腾讯云 SecretID")
-                        }
-                        SettingsRowDivider()
-                        SettingsFieldRow("SecretKey") {
-                            SettingsTextField(placeholder: "访问管理里的 SecretKey", text: $tencentSecretKey, isSecure: true)
-                                .accessibilityLabel("腾讯云 SecretKey")
+            if usingCloudHyASR {
+                SettingsSectionHeader(
+                    usingCustomTencentCredentials ? "腾讯云混元 ASR 3.0" : "KoK 内置混元 ASR 3.0",
+                    hint: usingCustomTencentCredentials ? "WebSocket 实时流式" : "免配置 · 音频直连腾讯云"
+                )
+                if usingCustomTencentCredentials {
+                    SettingsCard {
+                        VStack(spacing: 0) {
+                            SettingsFieldRow("AppID") {
+                                SettingsTextField(placeholder: "腾讯云账号 AppID", text: $tencentAppID)
+                                    .accessibilityLabel("腾讯云 AppID")
+                            }
+                            SettingsRowDivider()
+                            SettingsFieldRow("SecretID") {
+                                SettingsTextField(placeholder: "访问管理里的 SecretId", text: $tencentSecretID)
+                                    .accessibilityLabel("腾讯云 SecretID")
+                            }
+                            SettingsRowDivider()
+                            SettingsFieldRow("SecretKey") {
+                                SettingsTextField(placeholder: "访问管理里的 SecretKey", text: $tencentSecretKey, isSecure: true)
+                                    .accessibilityLabel("腾讯云 SecretKey")
+                            }
                         }
                     }
+                    SettingsNote("使用自己的腾讯云凭证：需要在腾讯云语音识别控制台开通 Hy-ASR，并给当前子账号授予 QcloudASRFullAccess；大模型 2.0 按量计费，具体见腾讯云账单。")
+                    if !tencentHyASRConfigured {
+                        SettingsNote("还没有填完整的腾讯云凭证；开始语音输入时会失败并提示。")
+                    }
+                } else {
+                    SettingsNote("免配置：用安装 UUID 向 api.openvoice.top 换取一个短时有效的签名 URL，再由这台 Mac 直连腾讯云。音频不经过 api.openvoice.top；中转只负责签名和设备每日限额。")
                 }
-                SettingsNote("选混元 ASR 后，录音会直接发到腾讯云语音识别；不想上传时切回「系统（本机）」。需要在腾讯云语音识别控制台开通 Hy-ASR，并给当前子账号授予 QcloudASRFullAccess；大模型 2.0 按量计费，具体见腾讯云账单。个人词典和引擎名会作为临时热词一起传给腾讯云。")
-                if !tencentHyASRConfigured {
-                    SettingsNote("还没有填完整的腾讯云凭证；开始语音输入时会失败并提示。")
-                }
+                SettingsNote("选混元 ASR 后，录音会直接发到腾讯云语音识别；不想上传时切回「系统（本机）」。个人词典和引擎名会作为临时热词一起传给腾讯云。")
             }
 
             SettingsSectionHeader("个人词典", hint: "保存在本机")

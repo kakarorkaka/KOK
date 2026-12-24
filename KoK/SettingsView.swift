@@ -51,30 +51,41 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             SettingsSidebar(selection: $selection)
 
-            Group {
-                switch selection {
-                case .overview:
-                    OverviewSettingsTab()
-                case .general:
-                    GeneralSettingsTab()
-                case .voice:
-                    VoiceSettingsTab()
-                case .engine:
-                    EngineSettingsTab()
-                case .prompt:
-                    PromptSettingsTab()
+            ZStack {
+                Group {
+                    switch selection {
+                    case .overview:
+                        OverviewSettingsTab()
+                    case .general:
+                        GeneralSettingsTab()
+                    case .voice:
+                        VoiceSettingsTab()
+                    case .engine:
+                        EngineSettingsTab()
+                    case .prompt:
+                        PromptSettingsTab()
+                    }
                 }
+                .transition(.opacity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .kokAnimation(KOKMotion.surface, value: selection)
         }
         .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
         .background(KOKColor.windowFallback)
         .tint(KOKAccent.base)
-        .onAppear { selection = router.tab }
-        .onChange(of: router.tab) { _, newValue in selection = newValue }
+        .onAppear {
+            if selection != router.tab { selection = router.tab }
+        }
+        .onChange(of: router.tab) { _, newValue in
+            if selection != newValue { selection = newValue }
+        }
         // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
         // 面板里的「去设置」就切不到目标页签了
-        .onChange(of: selection) { _, newValue in router.tab = newValue }
+        .onChange(of: selection) { _, newValue in
+            // 避免与上面的反向同步互相赋值：同一个值不重复写。
+            if router.tab != newValue { router.tab = newValue }
+        }
     }
 }
 
@@ -157,6 +168,8 @@ struct GeneralSettingsTab: View {
     @State private var voiceAuthorized = false
     @State private var screenRecordingAuthorized = false
     @State private var axTrusted = false
+    @State private var screenRecordingNeedsRestart = false
+    @State private var confirmingDisableKeepConversation = false
 
     private var voicePermissionTitle: String {
         VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风"
@@ -186,10 +199,20 @@ struct GeneralSettingsTab: View {
                         }
                     }
                     SettingsRowDivider()
-                    permissionRow("屏幕录制（⌥C 截图）", granted: screenRecordingAuthorized) {
-                        Permissions.grantScreenRecording()
-                        refreshPermissions()
-                    }
+                    SettingsPermissionRow(
+                        title: "屏幕录制（⌥C 截图）",
+                        granted: screenRecordingAuthorized,
+                        actionTitle: screenRecordingNeedsRestart ? "重新打开" : "去授权",
+                        action: {
+                            if screenRecordingNeedsRestart {
+                                AppRelauncher.relaunch()
+                            } else {
+                                Permissions.grantScreenRecording()
+                                screenRecordingNeedsRestart = true
+                                refreshPermissions()
+                            }
+                        }
+                    )
                     SettingsRowDivider()
                     permissionRow("辅助功能（选区、插入、Esc）", granted: axTrusted) {
                         Permissions.grantAccessibility()
@@ -198,7 +221,7 @@ struct GeneralSettingsTab: View {
                     .help("读取选区、插入文字、Fn 监听、语音 Esc 取消")
                 }
             }
-            SettingsNote("选择混元 ASR 时，录音会发送到腾讯云。开启 AI 整理时，转写文字会发给当前对话引擎；授权后回到这里，状态会立刻更新。")
+            SettingsNote("选择混元 ASR 时，录音会发送到腾讯云。开启 AI 整理时，转写文字会发给当前对话引擎。语音与辅助功能授权后回到这里会自动更新；屏幕录制开启后需重新打开 KoK 才生效。")
 
             SettingsSectionHeader("启动与记录", hint: "全部只保存在本机")
             SettingsCard {
@@ -226,12 +249,33 @@ struct GeneralSettingsTab: View {
                     SettingsToggleRow(
                         "退出后保留当前对话",
                         subtitle: "打开后存到本机，下次启动恢复",
-                        isOn: $keepConversation
+                        isOn: Binding(
+                            get: { keepConversation },
+                            set: { newValue in
+                                guard !newValue else {
+                                    keepConversation = true
+                                    return
+                                }
+                                if FileManager.default.fileExists(atPath: ConversationStore.shared.storedURL.path) {
+                                    confirmingDisableKeepConversation = true
+                                } else {
+                                    keepConversation = false
+                                    ConversationStore.shared.delete()
+                                }
+                            }
+                        )
                     )
-                    .onChange(of: keepConversation) { _, newValue in
-                        if !newValue {
+                    .alert(
+                        "关闭并删除已保存的对话？",
+                        isPresented: $confirmingDisableKeepConversation
+                    ) {
+                        Button("关闭并删除", role: .destructive) {
+                            keepConversation = false
                             ConversationStore.shared.delete()
                         }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("关闭后不再保存或恢复对话；本机已经保存的这一段会一起删除。")
                     }
                 }
             }
@@ -285,6 +329,7 @@ struct GeneralSettingsTab: View {
     private func refreshPermissions() {
         voiceAuthorized = Permissions.voicePermissionSatisfied
         screenRecordingAuthorized = Permissions.screenRecordingGranted
+        if screenRecordingAuthorized { screenRecordingNeedsRestart = false }
         axTrusted = Permissions.accessibilityTrusted
     }
 }

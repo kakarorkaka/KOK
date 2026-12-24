@@ -146,6 +146,7 @@ struct ScreenshotToolbarView: View {
         )
         .help(tool.title)
         .accessibilityLabel(tool.title)
+        .accessibilityAddTraits(model.selectedTool == tool ? .isSelected : [])
     }
 
     private func inkButton(_ ink: ScreenshotInk) -> some View {
@@ -165,6 +166,7 @@ struct ScreenshotToolbarView: View {
         )
         .help("标注颜色")
         .accessibilityLabel("标注颜色")
+        .accessibilityAddTraits(model.selectedInk == ink ? .isSelected : [])
     }
 
     private func widthButton(_ width: CGFloat) -> some View {
@@ -180,6 +182,7 @@ struct ScreenshotToolbarView: View {
         )
         .help("线条粗细")
         .accessibilityLabel("线条粗细 \(Int(width))")
+        .accessibilityAddTraits(model.selectedLineWidth == width ? .isSelected : [])
     }
 
     private func iconButton(
@@ -247,17 +250,34 @@ private struct ScreenshotIconButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(selected ? tint : Color.black.opacity(0.78))
-            .frame(width: 30, height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        selected
-                            ? tint.opacity(0.13)
-                            : (configuration.isPressed ? Color.black.opacity(0.08) : Color.clear)
-                    )
-            )
+        StyledButton(configuration: configuration, tint: tint, selected: selected)
+    }
+
+    private struct StyledButton: View {
+        let configuration: Configuration
+        let tint: Color
+        let selected: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(selected ? tint : Color.black.opacity(0.78))
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            selected
+                                ? tint.opacity(0.13)
+                                : (configuration.isPressed
+                                    ? Color.black.opacity(0.08)
+                                    : (hovering ? Color.black.opacity(0.06) : Color.clear))
+                        )
+                )
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.state, value: selected)
+        }
     }
 }
 
@@ -265,19 +285,37 @@ private struct ScreenshotColorButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(width: 24, height: 24)
-            .background(
-                Circle()
-                    .fill(configuration.isPressed ? Color.black.opacity(0.08) : Color.clear)
-            )
-            .overlay(
-                Circle()
-                    .stroke(
-                        selected ? Color.black.opacity(0.68) : Color.clear,
-                        lineWidth: 1.5
-                    )
-            )
+        StyledButton(configuration: configuration, selected: selected)
+    }
+
+    private struct StyledButton: View {
+        let configuration: Configuration
+        let selected: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(
+                            configuration.isPressed
+                                ? Color.black.opacity(0.08)
+                                : (hovering ? Color.black.opacity(0.06) : Color.clear)
+                        )
+                )
+                .overlay(
+                    Circle()
+                        .stroke(
+                            selected ? Color.black.opacity(0.68) : Color.clear,
+                            lineWidth: 1.5
+                        )
+                )
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.state, value: selected)
+        }
     }
 }
 
@@ -285,16 +323,32 @@ private struct ScreenshotWidthButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(width: 24, height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        selected
-                            ? Color.black.opacity(0.10)
-                            : (configuration.isPressed ? Color.black.opacity(0.06) : Color.clear)
-                    )
-            )
+        StyledButton(configuration: configuration, selected: selected)
+    }
+
+    private struct StyledButton: View {
+        let configuration: Configuration
+        let selected: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            selected
+                                ? Color.black.opacity(0.10)
+                                : (configuration.isPressed
+                                    ? Color.black.opacity(0.08)
+                                    : (hovering ? Color.black.opacity(0.05) : Color.clear))
+                        )
+                )
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.state, value: selected)
+        }
     }
 }
 
@@ -302,14 +356,31 @@ private struct ScreenshotFeatureButtonStyle: ButtonStyle {
     let tint: Color
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(configuration.isPressed ? tint.opacity(0.10) : Color.clear)
-            )
+        StyledButton(configuration: configuration, tint: tint)
+    }
+
+    private struct StyledButton: View {
+        let configuration: Configuration
+        let tint: Color
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(tint)
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            configuration.isPressed
+                                ? tint.opacity(0.10)
+                                : (hovering ? tint.opacity(0.06) : Color.clear)
+                        )
+                )
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+        }
     }
 }
 

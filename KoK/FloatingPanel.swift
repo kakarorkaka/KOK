@@ -13,6 +13,8 @@ class FloatingPanel: NSPanel {
     private var resizeDirection: ResizeDirection = .none
     private var initialMouseLocation: NSPoint = .zero
     private var initialFrame: NSRect = .zero
+    /// 只有用户真的拖动边缘调整过大小才播报；程序化改高度不会触发。
+    var onUserResizeEnd: (() -> Void)?
     
     enum ResizeDirection {
         case none
@@ -140,6 +142,7 @@ class FloatingPanel: NSPanel {
         if resizeDirection != .none {
             resizeDirection = .none
             NSCursor.arrow.set()
+            onUserResizeEnd?()
         } else {
             super.mouseUp(with: event)
         }

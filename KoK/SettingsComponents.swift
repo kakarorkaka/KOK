@@ -44,19 +44,6 @@ struct SettingsPageHeader: View {
             }
 
             Spacer(minLength: 12)
-
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(KOKColor.success)
-                    .frame(width: 5, height: 5)
-                Text("自动保存")
-                    .font(KOKType.caption.weight(.semibold))
-                    .foregroundStyle(KOKColor.success)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(KOKColor.success.opacity(0.08), in: Capsule())
-            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -338,6 +325,7 @@ struct SettingsPermissionRow: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(granted ? KOKColor.success : KOKColor.warning)
                 .frame(width: 20)
+                .contentTransition(.symbolEffect(.replace))
 
             Text(title)
                 .font(KOKType.control)
@@ -349,6 +337,7 @@ struct SettingsPermissionRow: View {
                 Text(grantedText)
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.success)
+                    .contentTransition(.opacity)
             } else if let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(KOKSubtleButtonStyle())
@@ -357,6 +346,7 @@ struct SettingsPermissionRow: View {
         .padding(.horizontal, KOKSettings.rowPaddingH)
         .padding(.vertical, 6)
         .frame(minHeight: 38)
+        .kokAnimation(KOKMotion.state, value: granted)
     }
 }
 
@@ -422,13 +412,11 @@ struct SettingsTextField: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(
-                    focused ? KOKAccent.base.opacity(0.85) : KOKColor.hairline,
-                    lineWidth: focused ? 1.5 : 1
+                    focused ? KOKColor.borderStrong : KOKColor.hairline,
+                    lineWidth: 1
                 )
         )
-        .shadow(color: focused ? KOKAccent.base.opacity(0.12) : .clear, radius: 3)
-        .focusEffectDisabled()
-        .animation(KOKMotion.quick, value: focused)
+        .kokAnimation(KOKMotion.feedback, value: focused)
     }
 }
 
@@ -452,13 +440,12 @@ struct SettingsTextEditor: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        focused ? KOKAccent.base.opacity(0.85) : KOKColor.hairline,
-                        lineWidth: focused ? 1.5 : 1
+                        focused ? KOKColor.borderStrong : KOKColor.hairline,
+                        lineWidth: 1
                     )
             )
             .focused($focused)
-            .focusEffectDisabled()
-            .animation(KOKMotion.quick, value: focused)
+            .kokAnimation(KOKMotion.feedback, value: focused)
     }
 }
 
@@ -489,7 +476,8 @@ struct KOKLinkButtonStyle: ButtonStyle {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .onHover { hovering = isEnabled && $0 }
-                .animation(KOKMotion.quick, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
         }
     }
 }

@@ -141,7 +141,7 @@ final class ErrorActionTests: XCTestCase {
 
         viewModel.handleCaptureFailure(accessibilityTrusted: true)
 
-        XCTAssertEqual(viewModel.errorAction, .openGeneralSettings)
+        XCTAssertNil(viewModel.errorAction, "用户已经选中了文字时，不需要一个无关的「去设置」按钮")
         XCTAssertEqual(viewModel.messages.count, 3, "已完成的翻译卡片、原文和问答消息都保留")
         XCTAssertEqual(viewModel.messages.filter { $0.transformSource != nil }.count, 1)
         XCTAssertTrue(viewModel.displayedMessages.isEmpty, "翻译模式看不到旧历史")

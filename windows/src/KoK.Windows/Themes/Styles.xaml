@@ -10,8 +10,14 @@
     <SolidColorBrush x:Key="KoKInkSecondaryBrush" Color="#64686C"/>
     <SolidColorBrush x:Key="KoKInkMutedBrush" Color="#8A8E92"/>
     <SolidColorBrush x:Key="KoKAccentBrush" Color="#D95543"/>
+    <SolidColorBrush x:Key="KoKAccentHoverBrush" Color="#C94B3B"/>
+    <SolidColorBrush x:Key="KoKAccentPressedBrush" Color="#B84234"/>
     <SolidColorBrush x:Key="KoKAccentSoftBrush" Color="#FCEDE9"/>
     <SolidColorBrush x:Key="KoKOnAccentBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="KoKSecondaryHoverBrush" Color="#E9E8E3"/>
+    <SolidColorBrush x:Key="KoKSecondaryPressedBrush" Color="#DDDCD6"/>
+    <SolidColorBrush x:Key="KoKGhostHoverBrush" Color="#14000000"/>
+    <SolidColorBrush x:Key="KoKGhostPressedBrush" Color="#24000000"/>
     <SolidColorBrush x:Key="KoKDangerBrush" Color="#C33C2B"/>
     <SolidColorBrush x:Key="KoKSuccessBrush" Color="#2E7E55"/>
     <SolidColorBrush x:Key="KoKWarningBrush" Color="#A56A1A"/>
@@ -69,6 +75,17 @@
         <Setter Property="Foreground" Value="{StaticResource KoKInkSecondaryBrush}"/>
         <Setter Property="Padding" Value="7,4"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource KoKGhostHoverBrush}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="{StaticResource KoKGhostPressedBrush}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="KoKPrimaryButton" TargetType="Button">
@@ -78,6 +95,17 @@
         <Setter Property="Padding" Value="14,6"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource KoKAccentHoverBrush}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="{StaticResource KoKAccentPressedBrush}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="KoKSecondaryButton" TargetType="Button">
@@ -87,6 +115,17 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="11,5"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource KoKSecondaryHoverBrush}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="{StaticResource KoKSecondaryPressedBrush}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="KoKCard" TargetType="Border">

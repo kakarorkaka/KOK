@@ -17,9 +17,10 @@ import SwiftUI
 
 struct EngineSettingsTab: View {
     @ObservedObject var manager = EngineManager.shared
-    @State private var selectedProviderId: UUID?
+    @State private var selectedProviderId: UUID? = EngineManager.shared.providers.first?.id
     @State private var showingAdd = false
     @State private var providerToDelete: Provider?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
     private var selectedProvider: Provider? {
         guard let id = selectedProviderId else { return nil }
@@ -43,23 +44,32 @@ struct EngineSettingsTab: View {
                 .frame(width: 190)
                 .frame(maxHeight: .infinity, alignment: .top)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let provider = selectedProvider {
-                            if provider.isBuiltIn {
-                                BuiltinProviderDetailView(provider: provider)
-                                    .id(provider.id)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Color.clear.frame(height: 0).id("provider-detail-top")
+                            if let provider = selectedProvider {
+                                if provider.isBuiltIn {
+                                    BuiltinProviderDetailView(provider: provider)
+                                        .id(provider.id)
+                                        .transition(.opacity)
+                                } else {
+                                    ProviderDetailView(provider: provider)
+                                        .id(provider.id)
+                                        .transition(.opacity)
+                                }
                             } else {
-                                ProviderDetailView(provider: provider)
-                                    .id(provider.id)
+                                emptyDetail
                             }
-                        } else {
-                            emptyDetail
                         }
+                        .padding(.bottom, 22)
                     }
-                    .padding(.bottom, 22)
+                    .onChange(of: selectedProviderId) { _, _ in
+                        proxy.scrollTo("provider-detail-top", anchor: .top)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .kokAnimation(KOKMotion.surface, value: selectedProviderId)
             }
             .padding(.horizontal, KOKSettings.pagePadding)
             .padding(.bottom, 22)
@@ -69,15 +79,15 @@ struct EngineSettingsTab: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(KOKColor.windowFallback)
         .onAppear {
-            if selectedProviderId == nil { selectedProviderId = manager.providers.first?.id }
+            if selectedProviderId == nil { selectProvider(manager.providers.first?.id) }
         }
         .onChange(of: manager.providers.count) { _, _ in
-            if selectedProvider == nil { selectedProviderId = manager.providers.first?.id }
+            if selectedProvider == nil { selectProvider(manager.providers.first?.id) }
         }
         .sheet(isPresented: $showingAdd) {
             AddProviderSheet { provider in
                 manager.addProvider(provider)
-                selectedProviderId = provider.id
+                selectProvider(provider.id)
             }
         }
         .alert(
@@ -87,11 +97,11 @@ struct EngineSettingsTab: View {
         ) { provider in
             Button("删除", role: .destructive) {
                 manager.deleteProvider(id: provider.id)
-                selectedProviderId = manager.providers.first?.id
+                selectProvider(manager.providers.first?.id)
             }
             Button("取消", role: .cancel) {}
         } message: { provider in
-            Text("会连同 \(provider.models.count) 个模型一起移除，且不可撤销。")
+            Text("会连同 \(provider.models.count) 个模型一起移除，且不可撤销；正在使用它的用途会改用其它可用模型。")
         }
     }
     
@@ -114,7 +124,7 @@ struct EngineSettingsTab: View {
                                 provider: provider,
                                 isSelected: selectedProviderId == provider.id
                             ) {
-                                selectedProviderId = provider.id
+                                selectProvider(provider.id)
                             }
                         }
                     }
@@ -156,6 +166,18 @@ struct EngineSettingsTab: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .settingsCard()
+    }
+
+    private func selectProvider(_ id: UUID?) {
+        guard id != selectedProviderId else { return }
+        // 首次进入直接用目标状态填上，不从「未选择」的占位态开始做过渡。
+        if selectedProviderId == nil {
+            selectedProviderId = id
+            return
+        }
+        withAnimation(reduceMotion ? nil : KOKMotion.state) {
+            selectedProviderId = id
+        }
     }
     
     private var emptyDetail: some View {
@@ -228,7 +250,9 @@ private struct ProviderRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { if hovering != $0 { hovering = $0 } }
+        .kokAnimation(KOKMotion.feedback, value: hovering)
+        .kokAnimation(KOKMotion.state, value: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -247,10 +271,14 @@ private struct ProviderDetailView: View {
     @State private var showingAddModel = false
     @State private var showingFetchModels = false
     @State private var editingModel: ProviderModel?
+    @State private var modelToDelete: ProviderModel?
     @State private var testState: TestState = .idle
+    @State private var testToken = UUID()
+    @State private var testTask: Task<Void, Never>?
     @State private var isAdvancedExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
-    private enum TestState: Equatable {
+    private enum TestState: Hashable {
         case idle, running
         case ok(String)
         case failed(String)
@@ -283,7 +311,7 @@ private struct ProviderDetailView: View {
                                 .onChange(of: keyDraft) { _, value in
                                     guard value != provider.apiKey else { return }
                                     mutate { $0.apiKey = value }
-                                    testState = .idle
+                                    invalidateTest()
                                 }
 
                             Button("测试") { runTest() }
@@ -307,7 +335,10 @@ private struct ProviderDetailView: View {
                         SettingsRowDivider()
                         SettingsRawRow {
                             testResultRow
+                                .id(testState)
+                                .transition(.opacity)
                         }
+                        .kokAnimation(KOKMotion.state, value: testState)
                     }
                 }
             }
@@ -380,7 +411,7 @@ private struct ProviderDetailView: View {
                                     onUseForTranslation: { manager.selectEngine(id: model.id) },
                                     onUseForChat: { manager.selectChatEngine(id: model.id) },
                                     onEdit: { editingModel = model },
-                                    onDelete: { manager.deleteModel(id: model.id) }
+                                    onDelete: { modelToDelete = model }
                                 )
                             }
                         }
@@ -416,7 +447,7 @@ private struct ProviderDetailView: View {
             SettingsCard {
                 VStack(spacing: 0) {
                     Button {
-                        withAnimation(KOKMotion.state) {
+                        withAnimation(reduceMotion ? nil : KOKMotion.layout) {
                             isAdvancedExpanded.toggle()
                         }
                     } label: {
@@ -425,7 +456,7 @@ private struct ProviderDetailView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(KOKColor.inkSecondary)
                                 .rotationEffect(.degrees(isAdvancedExpanded ? 90 : 0))
-                                .animation(KOKMotion.quick, value: isAdvancedExpanded)
+                                .kokAnimation(KOKMotion.state, value: isAdvancedExpanded)
                             Text("高级")
                                 .font(KOKType.control)
                                 .foregroundStyle(KOKColor.ink)
@@ -450,7 +481,7 @@ private struct ProviderDetailView: View {
                                 .onChange(of: urlDraft) { _, value in
                                     guard value != provider.apiURL else { return }
                                     mutate { $0.apiURL = value }
-                                    testState = .idle
+                                    invalidateTest()
                                 }
                         }
 
@@ -500,7 +531,14 @@ private struct ProviderDetailView: View {
         .onAppear { syncDrafts() }
         .onChange(of: provider.id) { _, _ in
             syncDrafts()
-            testState = .idle
+            invalidateTest()
+        }
+        .onChange(of: provider.models) { _, _ in
+            invalidateTest()
+        }
+        .onDisappear {
+            testTask?.cancel()
+            testTask = nil
         }
         .sheet(isPresented: $showingAddModel) {
             ModelEditorSheet(model: nil) { model in
@@ -521,6 +559,22 @@ private struct ProviderDetailView: View {
             ModelEditorSheet(model: model) { updated in
                 manager.updateModel(updated, in: provider.id)
             }
+        }
+        .alert(
+            "删除模型「\(modelToDelete?.name ?? "")」？",
+            isPresented: Binding(
+                get: { modelToDelete != nil },
+                set: { if !$0 { modelToDelete = nil } }
+            ),
+            presenting: modelToDelete
+        ) { model in
+            Button("删除", role: .destructive) {
+                manager.deleteModel(id: model.id)
+                modelToDelete = nil
+            }
+            Button("取消", role: .cancel) { modelToDelete = nil }
+        } message: { _ in
+            Text("会从服务商里移除这个模型；正在使用它的用途会改用其它可用模型。")
         }
     }
     
@@ -601,9 +655,12 @@ private struct ProviderDetailView: View {
         let model = provider.enabledModels.first
         if provider.type != .deepL, model == nil { return }
         
+        testTask?.cancel()
+        let token = UUID()
+        testToken = token
         testState = .running
         
-        Task {
+        testTask = Task { @MainActor in
             let outcome = await EngineTester.test(
                 name: provider.name,
                 type: provider.type,
@@ -612,8 +669,17 @@ private struct ProviderDetailView: View {
                 modelName: model?.modelName ?? "",
                 modelDisplayName: model?.name ?? "默认模型"
             )
+            guard !Task.isCancelled, testToken == token else { return }
             testState = outcome.succeeded ? .ok(outcome.message) : .failed(outcome.message)
         }
+    }
+
+    /// 任何会改变「测试对象」的编辑都作废旧测试，防止旧结果漂到新配置上。
+    private func invalidateTest() {
+        testTask?.cancel()
+        testTask = nil
+        testToken = UUID()
+        if testState != .idle { testState = .idle }
     }
 }
 
@@ -782,6 +848,8 @@ struct AddProviderSheet: View {
     @State private var selectedModels: Set<String> = []
     @State private var fetchState: FetchState = .idle
     @State private var testState: TestState = .idle
+    @State private var fetchToken = UUID()
+    @State private var testToken = UUID()
     
     private enum FetchState: Equatable {
         case idle
@@ -859,8 +927,7 @@ struct AddProviderSheet: View {
                         )
                         .accessibilityLabel("API Key")
                         .onChange(of: apiKey) { _, _ in
-                            fetchState = .idle
-                            testState = .idle
+                            invalidateAsyncStatus()
                         }
                     }
 
@@ -870,8 +937,7 @@ struct AddProviderSheet: View {
                             SettingsTextField(placeholder: "https://.../chat/completions", text: $apiURL)
                                 .accessibilityLabel("接口地址")
                                 .onChange(of: apiURL) { _, _ in
-                                    fetchState = .idle
-                                    testState = .idle
+                                    invalidateAsyncStatus()
                                 }
                         }
                     } else if let template {
@@ -1035,13 +1101,14 @@ struct AddProviderSheet: View {
     }
     
     private func apply(template newTemplate: ProviderCatalog.Template?) {
+        invalidateAsyncStatus()
+        // 切模板必须丢掉上一个服务商的 Key，避免把 A 的凭据发给 B。
+        apiKey = ""
         guard let newTemplate else {
             name = ""
             apiURL = ""
             models = []
             selectedModels = []
-            fetchState = .idle
-            testState = .idle
             return
         }
         
@@ -1049,8 +1116,6 @@ struct AddProviderSheet: View {
         apiURL = newTemplate.apiURL
         models = newTemplate.models
         selectedModels = Set(newTemplate.models.map(\.id))
-        fetchState = .idle
-        testState = .idle
     }
     
     @ViewBuilder
@@ -1092,6 +1157,8 @@ struct AddProviderSheet: View {
         guard let template, canTestConnection else { return }
         let model = pickedModels.first
         
+        testToken = UUID()
+        let token = testToken
         testState = .running
         Task {
             let outcome = await EngineTester.test(
@@ -1102,6 +1169,7 @@ struct AddProviderSheet: View {
                 modelName: model?.id ?? "",
                 modelDisplayName: model?.name ?? "默认模型"
             )
+            guard testToken == token else { return }
             testState = outcome.succeeded ? .ok(outcome.message) : .failed(outcome.message)
         }
     }
@@ -1119,11 +1187,14 @@ struct AddProviderSheet: View {
             models: []
         )
         
+        fetchToken = UUID()
+        let token = fetchToken
         fetchState = .running
         
         Task {
             do {
                 let discovered = try await ModelDiscovery.fetchModels(for: draft)
+                guard fetchToken == token else { return }
                 let existing = Set(models.map(\.id))
                 let fresh = discovered.filter { !existing.contains($0.id) }
                 models = (models + fresh).sorted { $0.id < $1.id }
@@ -1132,9 +1203,17 @@ struct AddProviderSheet: View {
                     ? "获取到 \(discovered.count) 个模型，都已在列表中"
                     : "获取到 \(discovered.count) 个模型，新增 \(fresh.count) 个并已勾选")
             } catch {
+                guard fetchToken == token else { return }
                 fetchState = .failed(error.localizedDescription)
             }
         }
+    }
+
+    private func invalidateAsyncStatus() {
+        fetchToken = UUID()
+        testToken = UUID()
+        fetchState = .idle
+        testState = .idle
     }
     
     private var canAdd: Bool {

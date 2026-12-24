@@ -39,6 +39,8 @@ final class ChatPanelController: PanelController {
     private var translationAutoHeightTarget: CGFloat = 0
     /// 新翻译还在抓选区、旧卡片仍留在视图里时，先不要把旧内容的高度算到下一次面板上。
     private var isPreparingTransform = false
+    /// 用户手动拉高过的会话高度：语音 / 翻译往返后要能回到它，而不是被程序化尺寸覆盖。
+    private var conversationHeightFloor: CGFloat = 0
     private var cancellables = Set<AnyCancellable>()
     
     /// 点按与按住的分界。快速点按通常 50–150ms，刻意按住一般超过 250ms。
@@ -98,6 +100,14 @@ final class ChatPanelController: PanelController {
         }
         installContent(contentView)
         bindViewModel()
+        if let restored = Self.restoredSize(for: persistenceKey) {
+            conversationHeightFloor = max(Self.conversationHeight, restored.height)
+        }
+    }
+
+    override func userDidResizePanel() {
+        super.userDidResizePanel()
+        conversationHeightFloor = max(Self.conversationHeight, panel?.frame.height ?? 0)
     }
     
     /// 控制器对 viewModel 的接线：面板回调、快捷键、语音状态 → 全局 Esc 监听。
@@ -241,7 +251,10 @@ final class ChatPanelController: PanelController {
     
     private func resizeForConversation() {
         let current = panel?.frame.height ?? Self.conversationHeight
-        setPanelHeight(max(current, Self.conversationHeight), animated: panel?.isVisible == true)
+        setPanelHeight(
+            max(current, Self.conversationHeight, conversationHeightFloor),
+            animated: panel?.isVisible == true
+        )
     }
     
     // MARK: - 面板内快捷键

@@ -76,6 +76,7 @@ public partial class AskWindow : Window
         var preview = text.Replace("\r", "").Replace("\n", " ");
         ContextPreview.Text = preview.Length > 220 ? preview[..220] + "…" : preview;
         ContextPanel.Visibility = Visibility.Visible;
+        UiMotion.FadeIn(ContextPanel);
     }
 
     /// <summary>Put a transcript into the input box without sending it.</summary>
@@ -139,7 +140,7 @@ public partial class AskWindow : Window
         _messages.Add(new ChatMessage { Role = ChatRole.User, Content = apiText });
         AddBubble(question, isUser: true);
         _contextText = null;
-        ContextPanel.Visibility = Visibility.Collapsed;
+        HideContextPanel();
 
         var cts = new CancellationTokenSource();
         _cts = cts;
@@ -324,7 +325,7 @@ public partial class AskWindow : Window
         }
         _messages.Clear();
         _contextText = null;
-        ContextPanel.Visibility = Visibility.Collapsed;
+        HideContextPanel();
         MessagesPanel.Children.Clear();
         EmptyHint.Visibility = Visibility.Visible;
         MessagesPanel.Children.Add(EmptyHint);
@@ -368,7 +369,13 @@ public partial class AskWindow : Window
     private void RemoveContextButton_Click(object sender, RoutedEventArgs e)
     {
         _contextText = null;
-        ContextPanel.Visibility = Visibility.Collapsed;
+        HideContextPanel();
         InputBox.Focus();
+    }
+
+    private void HideContextPanel()
+    {
+        UiMotion.Reset(ContextPanel);
+        ContextPanel.Visibility = Visibility.Collapsed;
     }
 }

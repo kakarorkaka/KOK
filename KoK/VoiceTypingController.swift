@@ -51,6 +51,7 @@ final class VoiceTypingController {
 
     private var startTask: Task<Void, Never>?
     private var finalizeTask: Task<Void, Never>?
+    private var finalizeTaskId: UUID?
     private var resetTask: Task<Void, Never>?
     private var maxDurationTask: Task<Void, Never>?
     private var isPressed = false
@@ -184,6 +185,11 @@ final class VoiceTypingController {
     // Fn 是单独监听的，按键的按下/松开最终都会落到这里。
 
     func functionKeyDown() {
+        // 转写 / 整理期间再按一次 Fn = 收回这次听写，不插入、不写历史。
+        if model.phase == .transcribing || model.phase == .polishing {
+            cancel()
+            return
+        }
         switch fnMode {
         case .toggle:
             if model.phase == .idle, finalizeTask == nil {
@@ -220,18 +226,26 @@ final class VoiceTypingController {
     private func finish() {
         guard model.phase == .listening else { return }
         stopMaxDurationTimer()
-        escapeMonitor.stop()
 
         let target = targetApp
         let start = startTask
         let releaseAt = Date()
         let recordingStart = recordingStartedAt
         model.phase = .transcribing
+        model.finishHint = "再按 Fn 取消"
 
         finalizeTask?.cancel()
+        let taskId = UUID()
+        finalizeTaskId = taskId
         finalizeTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.finalizeTask = nil }
+            defer {
+                // 取消后用户可能立刻开始下一轮；旧任务不能清掉新任务的引用。
+                if self.finalizeTaskId == taskId {
+                    self.finalizeTask = nil
+                    self.finalizeTaskId = nil
+                }
+            }
 
             await start?.value
             self.startTask = nil
@@ -310,11 +324,13 @@ final class VoiceTypingController {
                 }
             }
 
+            guard !Task.isCancelled else { return }
             VoiceHistoryStore.shared.add(
                 text: finalText,
                 targetApp: target?.localizedName ?? ""
             )
 
+            self.escapeMonitor.stop()
             self.model.phase = .inserting
             let insertStart = Date()
             let result = await self.insert(finalText, into: target)
@@ -472,6 +488,7 @@ final class VoiceTypingController {
     private func fail(_ message: String) {
         model.phase = .failed
         model.message = message
+        model.finishHint = "再按 Fn 再试一次"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.8)
@@ -483,6 +500,7 @@ final class VoiceTypingController {
         model.message = VoiceInputService.requiresSpeechPermission
             ? "没有麦克风或语音识别权限"
             : "没有麦克风权限"
+        model.finishHint = "再按 Fn 再试一次"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.5)
@@ -513,16 +531,22 @@ final class VoiceTypingController {
         hud.hide()
     }
 
-    /// Esc 取消当前这轮语音：不落字、不写历史、不把半截转写塞进面板。
-    /// 只处理录音/等权限阶段；转写中或已经插入的阶段不在这里硬取消。
+    /// Esc / 再按 Fn 取消当前这轮语音：不落字、不写历史、不把半截转写塞进面板。
+    /// 开始向目标 App 插入之后不再取消，避免「文字已经出去但界面说没插入」。
     private func cancel() {
-        guard model.phase == .listening || model.phase == .requestingPermission || model.phase == .preparing else { return }
+        switch model.phase {
+        case .listening, .requestingPermission, .preparing, .transcribing, .polishing:
+            break
+        case .idle, .inserting, .done, .failed:
+            return
+        }
         Diagnostics.log("voice-typing: cancel")
 
         startTask?.cancel()
         startTask = nil
         finalizeTask?.cancel()
         finalizeTask = nil
+        finalizeTaskId = nil
         stopMaxDurationTimer()
         escapeMonitor.stop()
         voice.cancel()

@@ -655,9 +655,9 @@ final class VoiceFlowTests: XCTestCase {
             captured: SelectionProvider.Capture(text: "选中的原文"),
             reachedLimit: false
         )
-        XCTAssertEqual(viewModel.input, "语音转写一句")
+        XCTAssertEqual(viewModel.input, "我自己打的字\n语音转写一句", "语音要接在已有草稿后面，不能覆盖用户正在写的内容")
         XCTAssertEqual(viewModel.context?.text, "选中的原文")
-        XCTAssertEqual(viewModel.notice, "已识别，可修改后按 ↩ 发送")
+        XCTAssertEqual(viewModel.notice, "已接到草稿末尾，确认后按 ↩ 发送")
         XCTAssertEqual(spy.installCount, 0, "待确认状态没有语音进行中，不装全局监听")
 
         controller.onEscape?()

@@ -76,10 +76,21 @@ final class ChatViewModel: ObservableObject {
     /// 错误条上可点的下一步。nil = 只显示文字，不给按钮。
     @Published var errorAction: ErrorAction?
     @Published var copyFeedback: Bool = false
+    @Published private(set) var canUndoConversationClear = false
     /// 中性提示（自己会消失）：不是错误，只是告诉用户「这次没什么可做的」。
     /// 用在「按了快捷键但这次没有可用结果」上，避免按了之后屏幕上什么都没发生。
     @Published var notice: String?
     private var noticeTask: Task<Void, Never>?
+    private var copyFeedbackTask: Task<Void, Never>?
+    private var conversationClearUndoTask: Task<Void, Never>?
+    private struct ConversationClearSnapshot {
+        let messages: [ChatMessage]
+        let input: String
+        let context: SelectionProvider.Capture?
+        let currentTransformCardId: UUID?
+        let activeAction: ChatAction
+    }
+    private var conversationClearSnapshot: ConversationClearSnapshot?
     /// 结果历史里正在看详情的那一条（nil = 显示列表）。
     /// 点历史条目只打开它，不触发任何模型调用。
     @Published var historyDetail: ResultStore.Record?
@@ -130,6 +141,8 @@ final class ChatViewModel: ObservableObject {
         var previousInput: String
         var previousContext: SelectionProvider.Capture?
         var replacedContext: Bool
+        /// 这一轮语音放进输入框的原文；用户自己改过之后，取消时就不能再覆盖草稿。
+        var stagedInput: String
     }
     private var pendingVoiceRound: PendingVoiceRound?
     
@@ -206,11 +219,22 @@ final class ChatViewModel: ObservableObject {
         self.resultStore.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
+
+        // 主面板的引擎名与空态直接读 EngineManager；设置里新增 / 切换模型后，
+        // 这里必须跟着刷新，不能等下一次打开面板才恢复。
+        engineManager.objectWillChange
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         
         // 消息有变化就按需落盘（开关关着时是空操作）
         $messages
             .dropFirst()
-            .sink { [weak self] _ in self?.scheduleConversationSave() }
+            .sink { [weak self] newValue in
+                guard let self else { return }
+                // 「新对话」后只要开始了下一轮，就不再允许撤销回上一段内容。
+                if !newValue.isEmpty { self.finalizeConversationClearUndo() }
+                self.scheduleConversationSave()
+            }
             .store(in: &cancellables)
         
         if let saved = UserDefaults.standard.string(forKey: "image_gen_size"),
@@ -279,6 +303,27 @@ final class ChatViewModel: ObservableObject {
     private func markChatIncomplete(_ id: UUID) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[index].incomplete = true
+    }
+
+    /// 切去翻译 / 抓选区失败前，把仍在流式的问答安全收尾：
+    /// 已经流出的半截回答标成「不完整」，空占位直接撤掉，并作废仍在路上的旧任务。
+    /// 否则旧任务晚到时会因 activeStreamId 不再匹配而直接返回，半截回答会被当成完整内容。
+    private func settleRunningChat() {
+        guard streamTask != nil || runningChatMessageId != nil else { return }
+        streamTask?.cancel()
+        streamTask = nil
+        if let id = runningChatMessageId {
+            if content(of: id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                discardEmptyPlaceholder(id)
+            } else {
+                markChatIncomplete(id)
+            }
+            runningChatMessageId = nil
+        }
+        streamFinished = true
+        isStreaming = false
+        pendingGenerated = nil
+        pendingForId = nil
     }
     
     /// 正在流式输出、还没出结果的那张变换卡片。
@@ -463,6 +508,7 @@ final class ChatViewModel: ObservableObject {
     func handleCaptureFailure(accessibilityTrusted: Bool = AXIsProcessTrusted()) {
         // 这次没有生成新的翻译卡片：动作模式里不要再露出上一张旧卡片。
         currentTransformCardId = nil
+        settleRunningChat()
         discardIncompleteTransformCards()
         
         if !accessibilityTrusted {
@@ -471,7 +517,7 @@ final class ChatViewModel: ObservableObject {
                 action: .grantAccessibility
             )
         } else {
-            setError("未检测到选中的文本，请先选中要处理的文字", action: .openGeneralSettings)
+            setError("未检测到选中的文本，请先选中要处理的文字", action: nil)
         }
     }
     
@@ -571,9 +617,8 @@ final class ChatViewModel: ObservableObject {
         discardIncompleteTransformCards()
         // 上一轮失败留下的「重试」不再适用：这次是新的一段原文
         retryable = nil
-        // 正在流式输出的对话也让位：用户已经切去用动作处理了
-        streamTask?.cancel()
-        streamTask = nil
+        // 正在流式输出的对话也让位：先收尾并标不完整，再开始新动作。
+        settleRunningChat()
         
         clearError()
         voiceError = nil
@@ -991,7 +1036,7 @@ final class ChatViewModel: ObservableObject {
         conversationSaveTask?.cancel()
         conversationSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.keepsConversation else { return }
             // 落盘时把「还在跑的那张卡 / 那条回答」一起算进去：它们不能写成完整
             let runningCard = self.runningTransformCardId
             let runningChat = self.runningChatMessageId
@@ -1345,7 +1390,8 @@ final class ChatViewModel: ObservableObject {
         pendingVoiceRound = PendingVoiceRound(
             previousInput: previousInput,
             previousContext: previousContext,
-            replacedContext: replacedContext
+            replacedContext: replacedContext,
+            stagedInput: ""
         )
         
         // 抓取已完成，现在可以安全地把面板提到前台
@@ -1359,16 +1405,26 @@ final class ChatViewModel: ObservableObject {
             return
         }
         
-        input = text
+        // 语音不能静默覆盖用户正在写的草稿：已有内容时接在后面，由用户确认后发送。
+        let hadDraft = !previousInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let combined = hadDraft
+            ? previousInput + (previousInput.hasSuffix("\n") ? "" : "\n") + text
+            : text
+        pendingVoiceRound?.stagedInput = combined
+        input = combined
         requestFocus()
-        if voiceAutoSendEnabled {
-            if isStreaming || isGeneratingImage {
-                showNotice("已识别，等当前回答结束后按 ↩ 发送")
-                return
-            }
+        if hadDraft {
+            showNotice("已接到草稿末尾，确认后按 ↩ 发送")
+            return
+        }
+        if voiceAutoSendEnabled && !isStreaming && !isGeneratingImage {
             if send() {
                 return
             }
+        }
+        if isStreaming || isGeneratingImage {
+            showNotice("已识别，等当前回答结束后按 ↩ 发送")
+            return
         }
         showNotice(reachedLimit
                    ? "已到 \(Int(voiceMaxSeconds)) 秒上限，识别结果已放进输入框，按 ↩ 发送"
@@ -1444,7 +1500,10 @@ final class ChatViewModel: ObservableObject {
     private func discardPendingVoiceRound() {
         guard let round = pendingVoiceRound else { return }
         pendingVoiceRound = nil
-        input = round.previousInput
+        // 只在用户还没动过这轮转写时回滚；已经改过的草稿必须原样保留。
+        if input == round.stagedInput {
+            input = round.previousInput
+        }
         if round.replacedContext {
             context = round.previousContext
         }
@@ -1620,24 +1679,97 @@ final class ChatViewModel: ObservableObject {
     }
     
     func clear() {
+        // 「新对话」以前会无声删掉整段对话；现在保留一份短时快照，误触后可以直接收回。
+        // 开始下一轮时 $messages 的监听会立即作废这份快照，避免「撤销」吞掉新内容。
+        cancelVoiceSession()
         stop()
         stopPronunciation()
+
+        if !messages.isEmpty {
+            conversationClearSnapshot = ConversationClearSnapshot(
+                messages: messages,
+                input: input,
+                context: context,
+                currentTransformCardId: currentTransformCardId,
+                activeAction: activeAction
+            )
+            conversationClearUndoTask?.cancel()
+            canUndoConversationClear = true
+            conversationClearUndoTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finalizeConversationClearUndo()
+            }
+        }
+
         messages.removeAll()
+        input = ""
+        context = nil
         currentTransformCardId = nil
         clearError()
         retryable = nil
+        clearNotice()
         discardSavedConversation()
     }
-    
-    func copy(_ text: String) {
-        guard !text.isEmpty else { return }
-        
+
+    /// 收回刚才的「新对话」。只允许在还没有开始下一轮之前使用。
+    func undoConversationClear() {
+        guard let snapshot = conversationClearSnapshot, messages.isEmpty else {
+            finalizeConversationClearUndo()
+            return
+        }
+        conversationClearSnapshot = nil
+        conversationClearUndoTask?.cancel()
+        conversationClearUndoTask = nil
+        canUndoConversationClear = false
+        let currentDraft = input
+        messages = snapshot.messages
+        // 撤销后用户如果已经写下了新的草稿，不能为了恢复旧草稿把它覆盖掉。
+        input = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? snapshot.input
+            : currentDraft
+        context = snapshot.context
+        currentTransformCardId = snapshot.currentTransformCardId
+        activeAction = snapshot.activeAction
+        scheduleConversationSave()
+        KOKAccessibility.announce("已恢复刚才的对话")
+    }
+
+    private func finalizeConversationClearUndo() {
+        conversationClearUndoTask?.cancel()
+        conversationClearUndoTask = nil
+        conversationClearSnapshot = nil
+        if canUndoConversationClear {
+            canUndoConversationClear = false
+        }
+    }
+
+    /// 只写剪贴板，不触发全局提示。主面板里的行内按钮有自己的就地反馈。
+    @discardableResult
+    func copyToPasteboard(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
         let pasteboard = self.pasteboard
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        
+        return pasteboard.setString(text, forType: .string)
+    }
+
+    func copy(_ text: String) {
+        guard !text.isEmpty else { return }
+
+        let wrote = copyToPasteboard(text)
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = nil
+        guard wrote else {
+            copyFeedback = false
+            showNotice("复制失败：剪贴板暂时不可用")
+            return
+        }
+
         copyFeedback = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        KOKAccessibility.announce("已复制")
+        copyFeedbackTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
             self?.copyFeedback = false
         }
     }

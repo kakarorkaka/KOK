@@ -12,6 +12,12 @@ import SwiftUI
 
 struct PromptSettingsTab: View {
     @ObservedObject var manager = EngineManager.shared
+    @State private var promptToReset: PromptToReset?
+
+    private enum PromptToReset: String, Identifiable {
+        case translate, chat
+        var id: String { rawValue }
+    }
     
     var body: some View {
         SettingsPage("提示词", subtitle: "翻译与对话的系统提示词") {
@@ -21,7 +27,7 @@ struct PromptSettingsTab: View {
                 actionTitle: "恢复默认",
                 actionDisabled: manager.globalSystemPrompt == EngineConfig.defaultSystemPrompt
             ) {
-                manager.globalSystemPrompt = EngineConfig.defaultSystemPrompt
+                promptToReset = .translate
             }
             SettingsCard {
                 VStack(alignment: .leading, spacing: 10) {
@@ -41,7 +47,7 @@ struct PromptSettingsTab: View {
                 actionTitle: "恢复默认",
                 actionDisabled: manager.chatSystemPrompt == EngineConfig.defaultChatSystemPrompt
             ) {
-                manager.chatSystemPrompt = EngineConfig.defaultChatSystemPrompt
+                promptToReset = .chat
             }
             SettingsCard {
                 VStack(alignment: .leading, spacing: 10) {
@@ -52,6 +58,26 @@ struct PromptSettingsTab: View {
                 .padding(12)
             }
             SettingsNote("对话不做变量替换。")
+        }
+        .confirmationDialog(
+            promptToReset == .translate ? "恢复默认翻译提示词？" : "恢复默认对话提示词？",
+            isPresented: Binding(
+                get: { promptToReset != nil },
+                set: { if !$0 { promptToReset = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("恢复默认", role: .destructive) {
+                switch promptToReset {
+                case .translate: manager.globalSystemPrompt = EngineConfig.defaultSystemPrompt
+                case .chat: manager.chatSystemPrompt = EngineConfig.defaultChatSystemPrompt
+                case nil: break
+                }
+                promptToReset = nil
+            }
+            Button("取消", role: .cancel) { promptToReset = nil }
+        } message: {
+            Text("你当前的自定义内容会被替换；想保留的话先复制一份。")
         }
     }
     

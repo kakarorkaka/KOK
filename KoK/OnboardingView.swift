@@ -19,6 +19,8 @@ struct OnboardingView: View {
     let onDismiss: () -> Void
     
     @ObservedObject private var engineManager = EngineManager.shared
+    @AppStorage("voice_typing_fn_enabled") private var fnEnabled = true
+    @AppStorage("voice_typing_fn_mode") private var fnModeRaw = VoiceTypingController.FnMode.toggle.rawValue
     
     private func shortcut(for action: HotKeyAction) -> String {
         HotKeyManager.shared.shortcut(for: action)?.displayString ?? "未设置"
@@ -27,7 +29,7 @@ struct OnboardingView: View {
     /// 还没有任何可用模型：这是第一次使用真正卡住的地方
     private var needsEngine: Bool { engineManager.engines.isEmpty }
     
-    private var missingPermissions: [String] {
+    private var missingRequiredPermissions: [String] {
         var missing: [String] = []
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
         if !AXIsProcessTrustedWithOptions(options) {
@@ -36,11 +38,11 @@ struct OnboardingView: View {
         if VoiceInputService.needsPermission {
             missing.append("麦克风与语音")
         }
-        // 屏幕录制只有 ⌥C 截图用，漏了它会显示「权限齐全」但一按 ⌥C 就失败
-        if !Permissions.screenRecordingGranted {
-            missing.append("屏幕录制（截图用，可稍后）")
-        }
         return missing
+    }
+
+    private var fnMode: VoiceTypingController.FnMode {
+        VoiceTypingController.FnMode(rawValue: fnModeRaw) ?? .toggle
     }
     
     var body: some View {
@@ -117,13 +119,17 @@ struct OnboardingView: View {
                 subtitle: "点按提问，按住说话",
                 shortcut: shortcut(for: .chat)
             )
-            Divider()
-            commandRow(
-                index: 3,
-                title: "说话直接落字",
-                subtitle: "点按 Fn 开始，整理后落入当前光标",
-                shortcut: "Fn"
-            )
+            if fnEnabled {
+                Divider()
+                commandRow(
+                    index: 3,
+                    title: "语音输入",
+                    subtitle: fnMode == .hold
+                        ? "按住 Fn 说话，松开后落入当前光标"
+                        : "点按 Fn 开始，再按一次结束",
+                    shortcut: "Fn"
+                )
+            }
         }
         .background(
             KOKColor.surface,
@@ -168,16 +174,21 @@ struct OnboardingView: View {
 
     private var permissionSummary: some View {
         HStack(spacing: 8) {
-            if missingPermissions.isEmpty {
-                Label("权限齐全", systemImage: "checkmark.circle.fill")
+            if missingRequiredPermissions.isEmpty {
+                Label("所需权限齐全", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(KOKColor.success)
                 Spacer(minLength: 0)
+                if !Permissions.screenRecordingGranted {
+                    Text("屏幕录制可稍后开启")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkMuted)
+                }
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(KOKColor.warning)
-                Text("还差权限：\(missingPermissions.joined(separator: "、"))")
+                Text("还差权限：\(missingRequiredPermissions.joined(separator: "、"))")
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.warning)
                     .fixedSize(horizontal: false, vertical: true)

@@ -65,13 +65,18 @@ class PanelController: NSObject, NSWindowDelegate {
         panel.minSize = minimumSize
         panel.maxSize = maximumSize
         panel.delegate = self
+        panel.onUserResizeEnd = { [weak self] in self?.userDidResizePanel() }
         
         self.panel = panel
     }
     
     // MARK: - 大小记忆
     
-    private func saveSize() {
+    func userDidResizePanel() {
+        saveSize()
+    }
+
+    func saveSize() {
         guard wantsSizePersistence, let panel else { return }
         let size = panel.frame.size
         UserDefaults.standard.set(
@@ -80,7 +85,7 @@ class PanelController: NSObject, NSWindowDelegate {
         )
     }
     
-    private static func restoredSize(for key: String) -> NSSize? {
+    static func restoredSize(for key: String) -> NSSize? {
         guard let raw = UserDefaults.standard.string(forKey: "panel_size_\(key)") else { return nil }
         let parts = raw.split(separator: ",").compactMap { Int($0) }
         guard parts.count == 2, parts[0] > 100, parts[1] > 100 else { return nil }
@@ -141,7 +146,6 @@ class PanelController: NSObject, NSWindowDelegate {
     }
     
     func hideWindow() {
-        saveSize()
         panel?.orderOut(nil)
         stopMonitors()
         Diagnostics.log("panel: 隐藏（\(persistenceKey)）")
@@ -174,10 +178,7 @@ class PanelController: NSObject, NSWindowDelegate {
         }
         
         if animated, panel.isVisible {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                panel.animator().setFrame(frame, display: true)
-            }
+            KOKWindowMotion.setFrame(of: panel, to: frame)
         } else {
             panel.setFrame(frame, display: true)
         }
@@ -212,10 +213,6 @@ class PanelController: NSObject, NSWindowDelegate {
             
             return event
         }
-    }
-    
-    func windowDidResize(_ notification: Notification) {
-        saveSize()
     }
     
     func stopMonitors() {

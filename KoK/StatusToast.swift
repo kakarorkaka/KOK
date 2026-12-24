@@ -50,7 +50,7 @@ final class StatusToast {
         let popover = NSPopover()
         // 截图时 KoK 不在前台，.transient 会被系统立刻收掉，所以自己管关闭
         popover.behavior = .applicationDefined
-        popover.animates = true
+        popover.animates = !KOKWindowMotion.prefersReducedMotion
 
         let view = StatusToastView(
             message: message,
@@ -63,11 +63,13 @@ final class StatusToast {
         popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
         self.popover = popover
 
-        let seconds = duration ?? (actions.isEmpty ? 3.5 : 6)
-        dismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            self?.dismiss()
+        // 带下一步动作的提示不能自己消失：用户可能正在读，或刚把鼠标移过去。
+        if let seconds = duration ?? (actions.isEmpty ? 3.5 : nil) {
+            dismissTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.dismiss()
+            }
         }
     }
 

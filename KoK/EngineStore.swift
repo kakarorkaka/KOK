@@ -513,13 +513,36 @@ class EngineManager: ObservableObject {
     // MARK: - 选中项
     
     func selectEngine(id: UUID) {
+        guard enableModelForSelection(id: id, chatOnly: false) else { return }
         selectedEngineId = id
         UserDefaults.standard.set(id.uuidString, forKey: selectedKey)
     }
     
     func selectChatEngine(id: UUID) {
+        guard enableModelForSelection(id: id, chatOnly: true) else { return }
         chatEngineId = id
         UserDefaults.standard.set(id.uuidString, forKey: chatEngineKey)
+    }
+
+    /// 显式把某个模型设为默认时，替用户把模型（以及被关掉的服务商）一起启用；
+    /// 不存在 / 不支持该用途的 ID 不能成为「已选中但不可用」的悬空默认。
+    @discardableResult
+    private func enableModelForSelection(id: UUID, chatOnly: Bool) -> Bool {
+        guard let providerIndex = providers.firstIndex(where: { $0.models.contains { $0.id == id } }),
+              let modelIndex = providers[providerIndex].models.firstIndex(where: { $0.id == id })
+        else { return false }
+        if chatOnly, !providers[providerIndex].type.supportsChat { return false }
+        var changed = false
+        if !providers[providerIndex].isEnabled {
+            providers[providerIndex].isEnabled = true
+            changed = true
+        }
+        if !providers[providerIndex].models[modelIndex].isEnabled {
+            providers[providerIndex].models[modelIndex].isEnabled = true
+            changed = true
+        }
+        if changed { saveProviders() }
+        return true
     }
 
     func selectVoiceCleanupEngine(id: UUID?) {

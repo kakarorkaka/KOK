@@ -157,3 +157,27 @@ enum Permissions {
         NSWorkspace.shared.open(url)
     }
 }
+
+/// 屏幕录制授权要在新进程里才生效：给出一个明确的「重新打开」动作，
+/// 不要求用户自己猜怎么退出、再去启动台开一次。
+@MainActor
+enum AppRelauncher {
+    static func relaunch() {
+        let bundlePath = Bundle.main.bundlePath
+        guard FileManager.default.fileExists(atPath: bundlePath),
+              !bundlePath.contains("'") else {
+            Diagnostics.log("relaunch: bundle path unavailable or contains quote")
+            return
+        }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 0.5; /usr/bin/open -n '\(bundlePath)'"]
+        do {
+            try task.run()
+        } catch {
+            Diagnostics.log("relaunch: failed \(error.localizedDescription)")
+            return
+        }
+        NSApp.terminate(nil)
+    }
+}

@@ -11,6 +11,7 @@
 //
 
 import AppKit
+import QuartzCore
 import SwiftUI
 
 // MARK: - 间距、圆角、动效
@@ -33,9 +34,91 @@ enum KOKRadius {
 }
 
 enum KOKMotion {
-    static let quick = Animation.easeOut(duration: 0.12)
-    static let state = Animation.easeOut(duration: 0.16)
-    static let panel = Animation.easeOut(duration: 0.18)
+    // 四种语义节奏，SwiftUI 与 AppKit 共用同源数值。
+    // - feedback：悬停、按下等只改颜色的即时回应。
+    // - state：内容、图标、提示条的出现 / 消失 / 替换。
+    // - layout：展开、折叠、面板尺寸变化。
+    // - surface：整页 / 主状态切换，始终只用 opacity，不做横向滑动。
+    static let feedbackDuration: TimeInterval = 0.10
+    static let stateDuration: TimeInterval = 0.16
+    static let layoutDuration: TimeInterval = 0.22
+    static let surfaceDuration: TimeInterval = 0.26
+
+    static let feedback = Animation.easeOut(duration: feedbackDuration)
+    static let state = Animation.timingCurve(0.2, 0.75, 0.2, 1, duration: stateDuration)
+    static let layout = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: layoutDuration)
+    static let surface = Animation.timingCurve(0.22, 0.7, 0.25, 1, duration: surfaceDuration)
+    /// 「减少动态效果」下仍允许的短淡入；不提供位移、缩放或尺寸插值。
+    static let reducedFade = Animation.easeOut(duration: 0.08)
+
+    // 旧代码沿用的名字，保留为别名，避免出现第二套节奏。
+    static let quick = feedback
+    static let panel = layout
+
+    static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+}
+
+/// AppKit 控制器没有 SwiftUI environment；每次执行前直接读系统设置，
+/// 用户中途切换「减少动态效果」后，下一次变化立即生效。
+@MainActor
+enum KOKWindowMotion {
+    static var prefersReducedMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    static func setFrame(of window: NSWindow, to frame: NSRect, display: Bool = true) {
+        guard !prefersReducedMotion else {
+            window.setFrame(frame, display: display)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = KOKMotion.layoutDuration
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+            context.allowsImplicitAnimation = true
+            window.animator().setFrame(frame, display: display)
+        }
+    }
+}
+
+/// 用 `.kokAnimation(...)` 时由 modifier 自己读取减少动态效果设置，
+/// 调用点只描述「哪类变化」，不再各自发明时长或决定是否响应无障碍偏好。
+private struct KOKAnimationModifier<Value: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let animation: Animation
+    let value: Value
+    let reduced: Animation?
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? reduced : animation, value: value)
+    }
+}
+
+extension View {
+    func kokAnimation<Value: Equatable>(
+        _ animation: Animation = KOKMotion.state,
+        value: Value,
+        reduced: Animation? = nil
+    ) -> some View {
+        modifier(KOKAnimationModifier(animation: animation, value: value, reduced: reduced))
+    }
+}
+
+enum KOKAccessibility {
+    static func announce(_ message: String) {
+        AccessibilityNotification.Announcement(message).post()
+    }
+}
+
+enum KOKClipboard {
+    /// 写入成功才返回 true；失败时调用方不能展示「已复制」。
+    @discardableResult
+    static func copy(_ text: String, to pasteboard: NSPasteboard = .general) -> Bool {
+        guard !text.isEmpty else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
 }
 
 // MARK: - 字阶
@@ -336,7 +419,7 @@ struct KOKWaveform: View {
                 Capsule()
                     .fill(color ?? KOKAccent.strong)
                     .frame(width: barWidth, height: barHeight(index))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: level)
+                    .animation(reduceMotion ? nil : KOKMotion.feedback, value: level)
             }
         }
         .frame(height: maxHeight)
@@ -382,8 +465,9 @@ struct KOKTonalButtonStyle: ButtonStyle {
                         .stroke(KOKColor.hairline, lineWidth: 1)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
-                .onHover { hovering = $0 }
-                .animation(KOKMotion.quick, value: hovering)
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
         }
     }
 }
@@ -418,8 +502,11 @@ struct KOKPrimaryButtonStyle: ButtonStyle {
                 .shadow(color: KOKAccent.base.opacity(hovering ? 0.28 : 0.20), radius: 6, y: 2)
                 .brightness(hovering ? 0.025 : 0)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onHover { hovering = $0 }
+                .onHover { if hovering != $0 { hovering = $0 } }
                 .opacity(isEnabled ? 1 : 0.45)
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.feedback, value: isEnabled)
         }
     }
 }
@@ -441,7 +528,9 @@ struct KOKSubtleButtonStyle: ButtonStyle {
                 .padding(.horizontal, 13)
                 .frame(height: 31)
                 .background(
-                    configuration.isPressed ? KOKColor.surfaceSubtle : KOKColor.surface,
+                    configuration.isPressed
+                        ? KOKColor.surfaceSubtle
+                        : (hovering ? KOKColor.hoverFill : KOKColor.surface),
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                 )
                 .overlay(
@@ -449,8 +538,11 @@ struct KOKSubtleButtonStyle: ButtonStyle {
                         .strokeBorder(hovering ? KOKColor.borderStrong : KOKColor.hairline, lineWidth: 1)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onHover { hovering = $0 }
+                .onHover { if hovering != $0 { hovering = $0 } }
                 .opacity(isEnabled ? 1 : 0.45)
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.feedback, value: isEnabled)
         }
     }
 }
@@ -484,7 +576,10 @@ struct KOKSendButtonStyle: ButtonStyle {
                 .opacity(configuration.isPressed ? 0.84 : 1)
                 .brightness(isActive && hovering ? 0.03 : 0)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onHover { hovering = $0 }
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.state, value: isActive)
         }
     }
 }

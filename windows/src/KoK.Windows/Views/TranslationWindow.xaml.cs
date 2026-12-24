@@ -17,6 +17,7 @@ public partial class TranslationWindow : Window
     private IntPtr _sourceWindow;
     private bool _truncated;
     private bool _busy;
+    private bool _incomplete;
     private bool _syncing;
 
     public TranslationWindow()
@@ -91,6 +92,7 @@ public partial class TranslationWindow : Window
 
         var cts = new CancellationTokenSource();
         _cts = cts;
+        _incomplete = false;
         _stream.Clear();
         ResultText.Text = "";
         SetBusy(true);
@@ -124,6 +126,7 @@ public partial class TranslationWindow : Window
                 throw KoKServiceException.EmptyResponse(engine.Name);
             }
             ResultText.Text = result;
+            _incomplete = false;
             _host.RecordTranslation(_sourceText, result, engine.Name);
             SetStatus($"已完成 · {engine.Name}" + (_truncated ? " · 原文超过 2 万字，只取前 2 万字" : ""));
         }
@@ -135,17 +138,14 @@ public partial class TranslationWindow : Window
         {
             if (ReferenceEquals(_cts, cts))
             {
-                ResultText.Text = "";
-                SetStatus(error.Message, error: true);
-                AppLog.Error("translate: " + error.Message);
+                KeepPartialOrClear(error.Message);
             }
         }
         catch (Exception error)
         {
             if (ReferenceEquals(_cts, cts))
             {
-                ResultText.Text = "";
-                SetStatus($"翻译失败：{error.Message}", error: true);
+                KeepPartialOrClear($"翻译失败：{error.Message}");
                 AppLog.Error("translate: unexpected", error);
             }
         }
@@ -173,7 +173,25 @@ public partial class TranslationWindow : Window
     {
         var canAct = !_busy && !string.IsNullOrWhiteSpace(ResultText.Text);
         CopyButton.IsEnabled = canAct;
-        ReplaceButton.IsEnabled = canAct;
+        // 已流出的半截译文可以复制，但绝不能当作完整译文替换回原文。
+        ReplaceButton.IsEnabled = canAct && !_incomplete;
+    }
+
+    /// 流式中途失败时，已经显示过的内容不能突然蒸发；标成未完成，保住可复制部分。
+    private void KeepPartialOrClear(string message)
+    {
+        if (_stream.Length > 0)
+        {
+            ResultText.Text = _stream.ToString();
+            _incomplete = true;
+            SetStatus($"{message} · 未完成，可复制已生成部分，或点重试。", error: true);
+        }
+        else
+        {
+            ResultText.Text = "";
+            _incomplete = false;
+            SetStatus(message, error: true);
+        }
     }
 
     private void SetStatus(string text, bool error = false)

@@ -32,6 +32,8 @@ struct VoiceSettingsTab: View {
     @State private var newTerm = ""
     @State private var axTrusted = false
     @State private var showingClearHistory = false
+    @State private var dictionaryTermToDelete: String?
+    @State private var historyEntryToDelete: VoiceHistoryEntry?
     @State private var metricsSummary: VoiceMetricsSummary?
 
     private var usingCloudHyASR: Bool {
@@ -82,37 +84,38 @@ struct VoiceSettingsTab: View {
                         FunctionKeyMonitor.shared.setEnabled(newValue)
                     }
 
-                    SettingsRowDivider()
-                    SettingsRow("Fn 触发方式") {
-                        Picker("", selection: $voiceTypingFnMode) {
-                            ForEach(VoiceTypingController.FnMode.allCases) { mode in
-                                Text(mode.title).tag(mode.rawValue)
+                    if voiceTypingFnEnabled {
+                        SettingsRowDivider()
+                        SettingsRow("Fn 触发方式") {
+                            Picker("", selection: $voiceTypingFnMode) {
+                                ForEach(VoiceTypingController.FnMode.allCases) { mode in
+                                    Text(mode.title).tag(mode.rawValue)
+                                }
                             }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 210)
+                            .accessibilityLabel("Fn 触发方式")
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
-                        .accessibilityLabel("Fn 触发方式")
                     }
-                    .disabled(!voiceTypingFnEnabled)
 
-                    SettingsRowDivider()
-                    SettingsRow("识别语言") {
-                        Picker("", selection: $voiceLocale) {
-                            ForEach(VoiceLocale.allCases) { locale in
-                                Text(locale.title).tag(locale.rawValue)
+                    if !usingCloudHyASR {
+                        SettingsRowDivider()
+                        SettingsRow("识别语言") {
+                            Picker("", selection: $voiceLocale) {
+                                ForEach(VoiceLocale.allCases) { locale in
+                                    Text(locale.title).tag(locale.rawValue)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                            .accessibilityLabel("识别语言")
+                            .onChange(of: voiceLocale) { _, newValue in
+                                VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
                             }
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .accessibilityLabel("识别语言")
-                        .onChange(of: voiceLocale) { _, newValue in
-                            VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
-                        }
                     }
-                    .disabled(usingCloudHyASR)
-                    .help(usingCloudHyASR ? "混元 ASR 自动识别中英混说和方言" : "")
 
                     SettingsRowDivider()
                     SettingsRow(
@@ -133,57 +136,55 @@ struct VoiceSettingsTab: View {
                     SettingsRowDivider()
                     SettingsToggleRow("语音输入后 AI 整理", isOn: $voiceTypingPolish)
 
-                    SettingsRowDivider()
-                    SettingsRow("整理力度", subtitle: VoicePolishLevel(rawValue: polishLevelRaw)?.detail ?? VoicePolishLevel.standard.detail) {
-                        Picker("", selection: $polishLevelRaw) {
-                            ForEach(VoicePolishLevel.allCases) { level in
-                                Text(level.title).tag(level.rawValue)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .accessibilityLabel("整理力度")
-                    }
-                    .disabled(!voiceTypingPolish)
-
-                    SettingsRowDivider()
-                    SettingsToggleRow("按目标 App 调整语气", isOn: $voiceTypingAppTone)
-                        .disabled(!voiceTypingPolish)
-
-                    SettingsRowDivider()
-                    SettingsRow("语音整理模型") {
-                        if engineManager.chatEngines.isEmpty {
-                            Text("先添加对话引擎")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(KOKColor.inkSecondary)
-                        } else {
-                            Picker("", selection: Binding<UUID?>(
-                                get: { engineManager.voiceCleanupEngineId },
-                                set: { id in engineManager.selectVoiceCleanupEngine(id: id) }
-                            )) {
-                                Section {
-                                    Text("跟随当前对话引擎").tag(UUID?.none)
-                                }
-                                ForEach(engineManager.engineGroups(chatOnly: true)) { group in
-                                    Section(group.providerName) {
-                                        ForEach(group.engines) { engine in
-                                            Text(engine.name).tag(Optional(engine.id))
-                                        }
-                                    }
+                    if voiceTypingPolish {
+                        SettingsRowDivider()
+                        SettingsRow("整理力度", subtitle: VoicePolishLevel(rawValue: polishLevelRaw)?.detail ?? VoicePolishLevel.standard.detail) {
+                            Picker("", selection: $polishLevelRaw) {
+                                ForEach(VoicePolishLevel.allCases) { level in
+                                    Text(level.title).tag(level.rawValue)
                                 }
                             }
                             .labelsHidden()
                             .pickerStyle(.menu)
                             .fixedSize()
-                            .accessibilityLabel("语音整理模型")
+                            .accessibilityLabel("整理力度")
                         }
-                    }
-                    .disabled(!voiceTypingPolish)
 
-                    SettingsRowDivider()
-                    SettingsToggleRow("语音整理关闭思考模式（更快/更省）", isOn: $disableThinking)
-                        .disabled(!voiceTypingPolish)
+                        SettingsRowDivider()
+                        SettingsToggleRow("按目标 App 调整语气", isOn: $voiceTypingAppTone)
+
+                        SettingsRowDivider()
+                        SettingsRow("语音整理模型") {
+                            if engineManager.chatEngines.isEmpty {
+                                Text("先添加对话引擎")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(KOKColor.inkSecondary)
+                            } else {
+                                Picker("", selection: Binding<UUID?>(
+                                    get: { engineManager.voiceCleanupEngineId },
+                                    set: { id in engineManager.selectVoiceCleanupEngine(id: id) }
+                                )) {
+                                    Section {
+                                        Text("跟随当前对话引擎").tag(UUID?.none)
+                                    }
+                                    ForEach(engineManager.engineGroups(chatOnly: true)) { group in
+                                        Section(group.providerName) {
+                                            ForEach(group.engines) { engine in
+                                                Text(engine.name).tag(Optional(engine.id))
+                                            }
+                                        }
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                                .accessibilityLabel("语音整理模型")
+                            }
+                        }
+
+                        SettingsRowDivider()
+                        SettingsToggleRow("语音整理关闭思考模式（更快/更省）", isOn: $disableThinking)
+                    }
 
                     SettingsRowDivider()
                     SettingsPermissionRow(
@@ -195,6 +196,9 @@ struct VoiceSettingsTab: View {
                     }
                 }
             }
+            .kokAnimation(KOKMotion.layout, value: voiceTypingPolish)
+            .kokAnimation(KOKMotion.layout, value: voiceTypingFnEnabled)
+            .kokAnimation(KOKMotion.layout, value: usingCloudHyASR)
             SettingsNote("Fn 默认点按一次开始、再点一次结束，可在上面改成按住说话。使用 Fn 时，系统「按下 Fn 键时」应设为「不执行任何操作」，否则可能同时弹出 emoji 或切换输入法。macOS 26 上优先使用 SpeechAnalyzer，较旧系统或模型尚未就绪时回落到 SFSpeechRecognizer；切换语言后首次使用会先准备模型。语音整理模型可单独固定；关闭思考目前只对 DeepSeek 官方 API 生效。")
             SettingsNote("整理力度越高，改写越多；每次整理都会在本地校验数字、时间、术语和语言，发现遗漏或改写会尝试自动修复，修不回来就插入原始转写。")
 
@@ -270,7 +274,7 @@ struct VoiceSettingsTab: View {
                                         .foregroundStyle(KOKColor.ink)
                                     Spacer(minLength: 8)
                                     Button {
-                                        dictionary.remove(term)
+                                        dictionaryTermToDelete = term
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 12))
@@ -325,7 +329,7 @@ struct VoiceSettingsTab: View {
                         ForEach(history.entries) { entry in
                             SettingsRowDivider()
                             VoiceHistoryRow(entry: entry) {
-                                history.remove(entry)
+                                historyEntryToDelete = entry
                             }
                         }
                     }
@@ -383,6 +387,38 @@ struct VoiceSettingsTab: View {
         } message: {
             Text("只删除本机记录，不可恢复。")
         }
+        .alert(
+            "删除词条「\(dictionaryTermToDelete ?? "")」？",
+            isPresented: Binding(
+                get: { dictionaryTermToDelete != nil },
+                set: { if !$0 { dictionaryTermToDelete = nil } }
+            ),
+            presenting: dictionaryTermToDelete
+        ) { term in
+            Button("删除", role: .destructive) {
+                dictionary.remove(term)
+                dictionaryTermToDelete = nil
+            }
+            Button("取消", role: .cancel) { dictionaryTermToDelete = nil }
+        } message: { _ in
+            Text("之后识别和 AI 整理不再使用这个词，需要时可以重新添加。")
+        }
+        .alert(
+            "删除这条语音记录？",
+            isPresented: Binding(
+                get: { historyEntryToDelete != nil },
+                set: { if !$0 { historyEntryToDelete = nil } }
+            ),
+            presenting: historyEntryToDelete
+        ) { entry in
+            Button("删除", role: .destructive) {
+                history.remove(entry)
+                historyEntryToDelete = nil
+            }
+            Button("取消", role: .cancel) { historyEntryToDelete = nil }
+        } message: { _ in
+            Text("只从本机历史移除这一条，录音从未保存。")
+        }
     }
 
     private func metricRow(_ title: String, _ value: String) -> some View {
@@ -424,6 +460,7 @@ private struct VoiceHistoryRow: View {
     let entry: VoiceHistoryEntry
     let onDelete: () -> Void
     @State private var copied = false
+    @State private var copiedToken = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -441,12 +478,10 @@ private struct VoiceHistoryRow: View {
             Spacer(minLength: 8)
 
             Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(entry.text, forType: .string)
+                guard KOKClipboard.copy(entry.text) else { return }
                 copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    copied = false
-                }
+                copiedToken += 1
+                KOKAccessibility.announce("已复制")
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 12))
@@ -456,6 +491,7 @@ private struct VoiceHistoryRow: View {
             .buttonStyle(IconButtonStyle())
             .help("复制")
             .accessibilityLabel(copied ? "已复制" : "复制")
+            .kokAnimation(KOKMotion.state, value: copied)
 
             Button(action: onDelete) {
                 Image(systemName: "trash")
@@ -470,5 +506,11 @@ private struct VoiceHistoryRow: View {
         .padding(.horizontal, KOKSettings.rowPaddingH)
         .padding(.vertical, KOKSettings.rowPaddingV)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: copiedToken) {
+            guard copied else { return }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 }

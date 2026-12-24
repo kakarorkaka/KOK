@@ -93,7 +93,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Fn 是单独监听的（Carbon 不能注册纯 Fn 键）。默认开启，可在设置里关。
         // 这个监听只负责按下/松开；录音启停与 ⌘3 语音提问的互斥在 VoiceTypingController 里。
-        FunctionKeyMonitor.shared.startIfEnabled()
+        VoiceShortcutManager.shared.start()
         
         // 2.5 主线程心跳：每秒一次，冻住时文件停更，便于事后定位
         Diagnostics.heartbeat()
@@ -206,7 +206,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.menu = nil
         } else {
             // 左键 → 打开设置概览；打开提问仍在右键菜单和全局快捷键里
-            showSettings(tab: .overview)
+            showSettings(tab: .general)
         }
     }
     
@@ -257,7 +257,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc func openSettings() {
-        showSettings(tab: .overview)
+        showSettings(tab: .general)
     }
 
     @objc func openVoiceSettings() {

@@ -15,7 +15,7 @@ struct OverviewSettingsTab: View {
     @ObservedObject private var hotkeys = HotKeyManager.shared
     @ObservedObject private var history = VoiceHistoryStore.shared
     @ObservedObject private var results = ResultStore.shared
-    @AppStorage("voice_typing_fn_enabled") private var voiceTypingFnEnabled = true
+    @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
 
     @State private var stats = OverviewStats.empty()
 
@@ -221,9 +221,9 @@ struct OverviewSettingsTab: View {
         }
 
         append(.translate, id: "translate", title: "翻译")
-        append(.chat, id: "chat", title: "提问 / 语音")
-        if voiceTypingFnEnabled {
-            items.append(ShortcutItem(id: "fn", title: "语音输入", shortcut: "Fn"))
+        append(.chat, id: "chat", title: "语音提问")
+        if voiceShortcuts.shortcut.isEnabled {
+            items.append(ShortcutItem(id: "voice", title: "语音输入", shortcut: voiceShortcuts.shortcut.displayString))
         }
         append(.screenshot, id: "screenshot", title: "截图")
         append(.speak, id: "speak", title: "朗读")

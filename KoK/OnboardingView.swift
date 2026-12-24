@@ -19,7 +19,7 @@ struct OnboardingView: View {
     let onDismiss: () -> Void
     
     @ObservedObject private var engineManager = EngineManager.shared
-    @AppStorage("voice_typing_fn_enabled") private var fnEnabled = true
+    @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
     @AppStorage("voice_typing_fn_mode") private var fnModeRaw = VoiceTypingController.FnMode.toggle.rawValue
     
     private func shortcut(for action: HotKeyAction) -> String {
@@ -119,15 +119,15 @@ struct OnboardingView: View {
                 subtitle: "点按提问，按住说话",
                 shortcut: shortcut(for: .chat)
             )
-            if fnEnabled {
+            if voiceShortcuts.shortcut.isEnabled {
                 Divider()
                 commandRow(
                     index: 3,
                     title: "语音输入",
                     subtitle: fnMode == .hold
-                        ? "按住 Fn 说话，松开后落入当前光标"
-                        : "点按 Fn 开始，再按一次结束",
-                    shortcut: "Fn"
+                        ? "按住说话，松开后落入当前光标"
+                        : "点按开始，再按一次结束",
+                    shortcut: voiceShortcuts.shortcut.displayString
                 )
             }
         }

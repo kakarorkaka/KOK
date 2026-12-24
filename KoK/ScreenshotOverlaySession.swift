@@ -41,11 +41,10 @@ final class ScreenshotOverlaySession {
 
         previousApp = NSWorkspace.shared.frontmostApplication
         if !HotKeyManager.shared.isRecording {
-            HotKeyManager.shared.pause()
+            // 选区期间所有全局快捷键（含可自定义的语音输入）都停下来。
+            VoiceShortcutManager.shared.suspendTrigger()
             pausedHotkeys = true
         }
-        // 截图时不要被 Fn 听写抢走麦克风/焦点；结束后按用户设置恢复。
-        FunctionKeyMonitor.shared.setEnabled(false)
 
         for (index, capture) in screens.enumerated() {
             let window = ScreenshotOverlayWindow(
@@ -134,10 +133,9 @@ final class ScreenshotOverlaySession {
         NSCursor.arrow.set()
 
         if pausedHotkeys {
-            HotKeyManager.shared.resume()
+            VoiceShortcutManager.shared.resumeTrigger()
             pausedHotkeys = false
         }
-        FunctionKeyMonitor.shared.ensureRunningIfEnabled()
 
         if let previousApp,
            previousApp.bundleIdentifier != Bundle.main.bundleIdentifier,

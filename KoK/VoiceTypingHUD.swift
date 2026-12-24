@@ -121,7 +121,7 @@ struct VoiceTypingHUDView: View {
         case .done:
             return "⌘Z 可在原 App 里撤销"
         case .failed:
-            return model.finishHint.isEmpty ? "再按 Fn 再试一次" : model.finishHint
+            return model.finishHint.isEmpty ? "再按快捷键再试一次" : model.finishHint
         case .idle:
             return ""
         }

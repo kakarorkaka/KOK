@@ -110,7 +110,7 @@ final class ScreenshotPageTranslationTests: XCTestCase {
         model.start(output: image)
 
         if case .failed(let message) = model.phase {
-            XCTAssertTrue(message.contains("翻译引擎"))
+            XCTAssertTrue(message.contains("翻译服务"))
         } else {
             XCTFail("expected failed phase, got \(model.phase)")
         }

@@ -47,9 +47,8 @@ final class LongScreenshotController {
         isFinishing = false
         saveAfterFinish = false
 
-        HotKeyManager.shared.pause()
+        VoiceShortcutManager.shared.suspendTrigger()
         pausedHotKeys = true
-        FunctionKeyMonitor.shared.setEnabled(false)
 
         let model = LongScreenshotCaptureModel()
         self.model = model
@@ -203,9 +202,8 @@ final class LongScreenshotController {
         saveAfterFinish = false
 
         if pausedHotKeys {
-            HotKeyManager.shared.resume()
+            VoiceShortcutManager.shared.resumeTrigger()
             pausedHotKeys = false
         }
-        FunctionKeyMonitor.shared.ensureRunningIfEnabled()
     }
 }

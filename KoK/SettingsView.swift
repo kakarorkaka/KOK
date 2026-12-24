@@ -12,27 +12,25 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置窗口的页签：概览 + 四个设置子页
+/// 设置窗口只把每天会改的东西放在前面；其余全部收进「高级」。
 enum SettingsTab: String, Hashable, CaseIterable {
-    case overview, general, voice, engine, prompt
+    case general, voice, engine, advanced
 
     var title: String {
         switch self {
-        case .overview: return "概览"
         case .general: return "通用"
         case .voice: return "语音"
-        case .engine: return "引擎"
-        case .prompt: return "提示词"
+        case .engine: return "服务"
+        case .advanced: return "高级"
         }
     }
 
     var iconName: String {
         switch self {
-        case .overview: return "square.grid.2x2"
         case .general: return "slider.horizontal.3"
         case .voice: return "waveform"
         case .engine: return "server.rack"
-        case .prompt: return "text.bubble"
+        case .advanced: return "ellipsis.circle"
         }
     }
 }
@@ -40,7 +38,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
 /// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
-    @Published var tab: SettingsTab = .overview
+    @Published var tab: SettingsTab = .general
 }
 
 struct SettingsView: View {
@@ -54,16 +52,14 @@ struct SettingsView: View {
             ZStack {
                 Group {
                     switch selection {
-                    case .overview:
-                        OverviewSettingsTab()
                     case .general:
                         GeneralSettingsTab()
                     case .voice:
                         VoiceSettingsTab()
                     case .engine:
                         EngineSettingsTab()
-                    case .prompt:
-                        PromptSettingsTab()
+                    case .advanced:
+                        AdvancedSettingsTab()
                     }
                 }
                 .transition(.opacity)
@@ -156,7 +152,7 @@ private struct SettingsSidebar: View {
 // MARK: - Tab 1: 通用设置
 
 struct GeneralSettingsTab: View {
-    @AppStorage("keep_conversation") private var keepConversation = false
+    @ObservedObject private var hotKeys = HotKeyManager.shared
     
     @State private var launchAtLogin: Bool = {
         if #available(macOS 13.0, *) {
@@ -169,7 +165,6 @@ struct GeneralSettingsTab: View {
     @State private var screenRecordingAuthorized = false
     @State private var axTrusted = false
     @State private var screenRecordingNeedsRestart = false
-    @State private var confirmingDisableKeepConversation = false
 
     private var voicePermissionTitle: String {
         VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风"
@@ -180,50 +175,66 @@ struct GeneralSettingsTab: View {
             SettingsSectionHeader("快捷键", hint: "修改后立即生效")
             SettingsCard {
                 VStack(spacing: 0) {
-                    ForEach(Array(HotKeyAction.allCases.enumerated()), id: \.element.id) { index, action in
-                        if index > 0 {
-                            SettingsRowDivider()
-                        }
-                        shortcutRow(action)
-                    }
+                    shortcutRow(.translate)
+                    SettingsRowDivider()
+                    shortcutRow(.chat)
+                    SettingsRowDivider()
+                    voiceShortcutRow
+                    SettingsRowDivider()
+                    shortcutRow(.screenshot)
+                    SettingsRowDivider()
+                    shortcutRow(.speak)
                 }
             }
 
-            SettingsSectionHeader("权限", hint: "按识别引擎需要")
+            SettingsSectionHeader("权限", hint: allPermissionsGranted ? "已就绪" : "还差 \(missingPermissionCount) 项")
             SettingsCard {
                 VStack(spacing: 0) {
-                    permissionRow(voicePermissionTitle, granted: voiceAuthorized) {
-                        Task {
-                            await Permissions.grantVoice()
-                            refreshPermissions()
+                    if allPermissionsGranted {
+                        permissionSummaryRow
+                    } else {
+                        if !voiceAuthorized {
+                            permissionRow(voicePermissionTitle, granted: false) {
+                                Task {
+                                    await Permissions.grantVoice()
+                                    refreshPermissions()
+                                }
+                            }
                         }
-                    }
-                    SettingsRowDivider()
-                    SettingsPermissionRow(
-                        title: "屏幕录制（⌥C 截图）",
-                        granted: screenRecordingAuthorized,
-                        actionTitle: screenRecordingNeedsRestart ? "重新打开" : "去授权",
-                        action: {
-                            if screenRecordingNeedsRestart {
-                                AppRelauncher.relaunch()
-                            } else {
-                                Permissions.grantScreenRecording()
-                                screenRecordingNeedsRestart = true
+                        if !voiceAuthorized && (!screenRecordingAuthorized || !axTrusted) {
+                            SettingsRowDivider()
+                        }
+                        if !screenRecordingAuthorized {
+                            SettingsPermissionRow(
+                                title: screenshotPermissionTitle,
+                                granted: false,
+                                actionTitle: screenRecordingNeedsRestart ? "重新打开" : "去授权",
+                                action: {
+                                    if screenRecordingNeedsRestart {
+                                        AppRelauncher.relaunch()
+                                    } else {
+                                        Permissions.grantScreenRecording()
+                                        screenRecordingNeedsRestart = true
+                                        refreshPermissions()
+                                    }
+                                }
+                            )
+                        }
+                        if !screenRecordingAuthorized && !axTrusted {
+                            SettingsRowDivider()
+                        }
+                        if !axTrusted {
+                            permissionRow("读选区和自动填入", granted: false) {
+                                Permissions.grantAccessibility()
                                 refreshPermissions()
                             }
                         }
-                    )
-                    SettingsRowDivider()
-                    permissionRow("辅助功能（选区、插入、Esc）", granted: axTrusted) {
-                        Permissions.grantAccessibility()
-                        refreshPermissions()
                     }
-                    .help("读取选区、插入文字、Fn 监听、语音 Esc 取消")
                 }
             }
-            SettingsNote("选择混元 ASR 时，录音会发送到腾讯云。开启 AI 整理时，转写文字会发给当前对话引擎。语音与辅助功能授权后回到这里会自动更新；屏幕录制开启后需重新打开 KoK 才生效。")
+            SettingsNote("录音在混元 ASR 下会发送到腾讯云；开启 AI 整理时，转写会发给当前对话服务。屏幕录制授权后需要重新打开 KoK。")
 
-            SettingsSectionHeader("启动与记录", hint: "全部只保存在本机")
+            SettingsSectionHeader("启动")
             SettingsCard {
                 VStack(spacing: 0) {
                     SettingsToggleRow(
@@ -245,50 +256,17 @@ struct GeneralSettingsTab: View {
                             }
                         }
                     }
-                    SettingsRowDivider()
-                    SettingsToggleRow(
-                        "退出后保留当前对话",
-                        subtitle: "打开后存到本机，下次启动恢复",
-                        isOn: Binding(
-                            get: { keepConversation },
-                            set: { newValue in
-                                guard !newValue else {
-                                    keepConversation = true
-                                    return
-                                }
-                                if FileManager.default.fileExists(atPath: ConversationStore.shared.storedURL.path) {
-                                    confirmingDisableKeepConversation = true
-                                } else {
-                                    keepConversation = false
-                                    ConversationStore.shared.delete()
-                                }
-                            }
-                        )
-                    )
-                    .alert(
-                        "关闭并删除已保存的对话？",
-                        isPresented: $confirmingDisableKeepConversation
-                    ) {
-                        Button("关闭并删除", role: .destructive) {
-                            keepConversation = false
-                            ConversationStore.shared.delete()
-                        }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("关闭后不再保存或恢复对话；本机已经保存的这一段会一起删除。")
-                    }
                 }
             }
-            SettingsNote("点「新对话」或关掉开关即删除；截图 / 参考图不会被保存。")
         }
         .onAppear {
             refreshPermissions()
-            FunctionKeyMonitor.shared.ensureRunningIfEnabled()
+            VoiceShortcutManager.shared.ensureRunning()
         }
         // 去系统设置勾完权限回来，状态要立刻变绿：不能只在 onAppear 刷一次
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissions()
-            FunctionKeyMonitor.shared.ensureRunningIfEnabled()
+            VoiceShortcutManager.shared.ensureRunning()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             refreshPermissions()
@@ -306,7 +284,7 @@ struct GeneralSettingsTab: View {
     private func shortcutTitle(_ action: HotKeyAction) -> String {
         switch action {
         case .translate: return "翻译选中内容"
-        case .chat: return "提问 / 语音"
+        case .chat: return "语音提问"
         case .screenshot: return "截图"
         case .speak: return "朗读选中内容"
         }
@@ -315,9 +293,55 @@ struct GeneralSettingsTab: View {
     private func shortcutHint(_ action: HotKeyAction) -> String {
         switch action {
         case .translate: return "选中任意文字后按下快捷键"
-        case .chat: return "点按打开面板，按住说话"
+        case .chat: return "点按打开面板，按住说话提问"
         case .screenshot: return "框选屏幕区域，标注后可复制或保存"
         case .speak: return "听选中单词 / 文字的发音，再按一次停止"
+        }
+    }
+
+    private var allPermissionsGranted: Bool {
+        voiceAuthorized && screenRecordingAuthorized && axTrusted
+    }
+
+    private var missingPermissionCount: Int {
+        (!voiceAuthorized ? 1 : 0) + (!screenRecordingAuthorized ? 1 : 0) + (!axTrusted ? 1 : 0)
+    }
+
+    private var screenshotPermissionTitle: String {
+        guard let shortcut = hotKeys.shortcut(for: .screenshot)?.displayString else { return "截图" }
+        return "截图（\(shortcut)）"
+    }
+
+    private var permissionSummaryRow: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(KOKColor.success)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("权限已就绪")
+                    .font(KOKType.control)
+                    .foregroundStyle(KOKColor.ink)
+                Text("语音、截图和文字读写都已授权")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, KOKSettings.rowPaddingH)
+        .padding(.vertical, KOKSettings.rowPaddingV)
+        .frame(minHeight: 42)
+    }
+
+    private var voiceShortcutRow: some View {
+        let mode = VoiceTypingController.FnMode(rawValue: VoiceTypingController.storedModeRawValue) ?? .toggle
+        return SettingsRow(
+            "语音输入",
+            subtitle: mode == .hold
+                ? "按住说话，松开后直接落入当前光标"
+                : "点按开始，再按一次结束；文字直接落入当前光标"
+        ) {
+            VoiceShortcutRecorder()
         }
     }
 
@@ -342,6 +366,7 @@ struct ShortcutRecorder: View {
     @ObservedObject var manager = HotKeyManager.shared
     @State private var isRecording = false
     @State private var testState: TestState = .idle
+    @State private var notice: String?
     
     private enum TestState: Equatable {
         case idle
@@ -371,7 +396,19 @@ struct ShortcutRecorder: View {
                 }
             }
             .buttonStyle(KOKSubtleButtonStyle())
-            .background(KeyMonitor(isRecording: $isRecording, action: action))
+            .background(
+                KeyMonitor(isRecording: $isRecording, action: action) { key, modifiers in
+                    let result = manager.assignShortcut(action, key: key, modifiers: modifiers)
+                    switch result {
+                    case .applied:
+                        notice = nil
+                    case .swapped(let other):
+                        notice = "已与「\(other.title)」交换"
+                    case .swappedWithVoiceInput:
+                        notice = "已与「语音输入」交换"
+                    }
+                }
+            )
             .help("点击重新录制")
             .accessibilityLabel(isRecording ? "请输入新的快捷键" : "当前快捷键 \(keyString)，点击重新录制")
             
@@ -386,19 +423,25 @@ struct ShortcutRecorder: View {
             }
             
             Group {
-                switch testState {
-                case .idle:
-                    EmptyView()
-                case .waiting:
-                    Text("请按下快捷键…")
+                if let notice {
+                    Text(notice)
                         .foregroundStyle(KOKColor.inkSecondary)
-                case .passed:
-                    Label("生效", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(KOKColor.success)
-                case .failed:
-                    Label("未收到", systemImage: "xmark.circle.fill")
-                        .foregroundStyle(KOKColor.danger)
-                        .help("这个组合可能被其它 App 占用了，换一个再试")
+                        .lineLimit(2)
+                } else {
+                    switch testState {
+                    case .idle:
+                        EmptyView()
+                    case .waiting:
+                        Text("请按下快捷键…")
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    case .passed:
+                        Label("生效", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(KOKColor.success)
+                    case .failed:
+                        Label("未收到", systemImage: "xmark.circle.fill")
+                            .foregroundStyle(KOKColor.danger)
+                            .help("这个组合可能被其它 App 占用了，换一个再试")
+                    }
                 }
             }
             .font(KOKType.caption)
@@ -422,6 +465,7 @@ struct ShortcutRecorder: View {
     /// macOS 不提供「快捷键是否被别的 App 占用」的查询接口，
     /// 注册冲突时也不会报错，所以只能让用户按一次来实测。
     private func startTest() {
+        notice = nil
         testState = .waiting
         
         HotKeyManager.shared.testObserver = { triggered in
@@ -440,6 +484,7 @@ struct ShortcutRecorder: View {
     
     func startRecording() {
         guard !isRecording else { return }
+        notice = nil
         testState = .idle
         isRecording = true
         // 超时放弃的计时放在 HotKeyManager 里（单元测试能覆盖这条链），
@@ -464,6 +509,7 @@ struct ShortcutRecorder: View {
 struct KeyMonitor: NSViewRepresentable {
     @Binding var isRecording: Bool
     var action: HotKeyAction = .translate
+    var onRegister: ((Key, NSEvent.ModifierFlags) -> Void)? = nil
     
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -499,7 +545,11 @@ struct KeyMonitor: NSViewRepresentable {
                 let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 
                 if let key = Key(carbonKeyCode: UInt32(keyCode)) {
-                    HotKeyManager.shared.register(action, key: key, modifiers: modifiers)
+                    if let onRegister {
+                        onRegister(key, modifiers)
+                    } else {
+                        HotKeyManager.shared.register(action, key: key, modifiers: modifiers)
+                    }
                 }
                 
                 DispatchQueue.main.async {

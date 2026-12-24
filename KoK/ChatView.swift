@@ -433,21 +433,23 @@ struct ChatView: View {
     }
 
     // MARK: - 消息区
-
+    
     private var transcript: some View {
-        ScrollViewReader { proxy in
+        // 一次求值后复用：以前 ForEach 的每一行都重新读取 visibleMessages，长对话是 O(n²)。
+        let messages = viewModel.displayedMessages
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { index, message in
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                         MessageRow(
                             message: message,
                             // 只有「正在流式的那一条」才算流式：否则一有请求在跑，
                             // 历史消息上的复制 / 替换按钮会全部消失
-                            isStreaming: viewModel.isStreaming && index == visibleMessages.count - 1,
+                            isStreaming: viewModel.isStreaming && index == messages.count - 1,
                             isGeneratingImage: viewModel.isGeneratingImage,
                             // 只有最后一条才显示「正在生成图片」：文字已经流完了，
                             // 不提示的话用户会以为这句话就到此为止
-                            isImagePending: viewModel.isGeneratingImage && index == visibleMessages.count - 1,
+                            isImagePending: viewModel.isGeneratingImage && index == messages.count - 1,
                             isCurrentTransform: message.id == viewModel.currentTransformCardId,
                             isSpeakingSource: viewModel.speakingPronunciation == .source(message.id),
                             isSpeakingResult: viewModel.speakingPronunciation == .result(message.id),

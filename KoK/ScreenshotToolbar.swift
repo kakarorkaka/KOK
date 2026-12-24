@@ -59,7 +59,7 @@ struct ScreenshotToolbarView: View {
     @ObservedObject var model: ScreenshotToolbarModel
 
     private let inkColor = Color(red: 0.12, green: 0.13, blue: 0.16)
-    private let accent = Color(red: 1, green: 0.27, blue: 0.22)
+    private let accent = Color(red: 0.12, green: 0.13, blue: 0.16)
     private let green = Color(red: 0.15, green: 0.74, blue: 0.36)
     private let red = Color(red: 0.93, green: 0.19, blue: 0.18)
 

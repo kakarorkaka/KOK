@@ -44,7 +44,7 @@ struct EngineSettingsTab: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(KOKColor.windowFallback)
+        .background(Color.clear)
         .kokAnimation(KOKMotion.state, value: showingProviderManager)
         .onAppear {
             if selectedProviderId == nil { selectProvider(manager.providers.first?.id) }
@@ -86,14 +86,16 @@ struct EngineSettingsTab: View {
                         serviceRow("对话", engine: manager.selectedChatEngine, chatOnly: true)
                     }
                 }
-                SettingsNote("KoK 内置服务已经可用，不需要填写 API Key。只有要换用自己的服务商时，才需要继续管理。")
+                SettingsNote("KoK 内置服务已经可用，不需要额外配置。只有要换用自己的服务时，才需要继续管理。")
 
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Button("管理其他服务…") { showingProviderManager = true }
-                        .buttonStyle(KOKSubtleButtonStyle())
+                SettingsSectionHeader("其他服务", hint: "可选")
+                SettingsCard {
+                    SettingsRow("管理其他服务", subtitle: "添加或管理自定义服务") {
+                        Button("管理…") { showingProviderManager = true }
+                            .buttonStyle(KOKSubtleButtonStyle())
+                            .accessibilityLabel("管理其他服务")
+                    }
                 }
-                .padding(.top, 12)
             }
             .padding(.horizontal, KOKSettings.pagePadding)
             .padding(.top, 8)
@@ -141,6 +143,7 @@ struct EngineSettingsTab: View {
                 }
             }
             .menuStyle(.borderlessButton)
+            .tint(KOKAccent.strong)
             .fixedSize()
             .help("选择用于\(title)的服务")
             .accessibilityLabel("更换\(title)服务")

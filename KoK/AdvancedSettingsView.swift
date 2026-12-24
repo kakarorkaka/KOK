@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-private enum AdvancedSettingsSection: String, CaseIterable, Identifiable {
+enum AdvancedSettingsSection: String, CaseIterable, Identifiable {
     case voice, prompts, usage, privacy
 
     var id: String { rawValue }
@@ -23,24 +23,28 @@ private enum AdvancedSettingsSection: String, CaseIterable, Identifiable {
 }
 
 struct AdvancedSettingsTab: View {
-    @State private var section: AdvancedSettingsSection = .voice
+    @ObservedObject private var router = SettingsRouter.shared
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $section) {
-                ForEach(AdvancedSettingsSection.allCases) { item in
-                    Text(item.title).tag(item)
+            HStack(spacing: 0) {
+                Picker("", selection: $router.advancedSection) {
+                    ForEach(AdvancedSettingsSection.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityLabel("高级设置分类")
+                Spacer(minLength: 0)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 420)
             .padding(.horizontal, KOKSettings.pagePadding)
             .padding(.top, 14)
             .padding(.bottom, 2)
-            .accessibilityLabel("高级设置分类")
+            .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
 
-            switch section {
+            switch router.advancedSection {
             case .voice:
                 VoiceAdvancedSettings()
             case .prompts:
@@ -54,8 +58,8 @@ struct AdvancedSettingsTab: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(KOKColor.windowFallback)
-        .kokAnimation(KOKMotion.surface, value: section)
+        .background(Color.clear)
+        .kokAnimation(KOKMotion.surface, value: router.advancedSection)
     }
 }
 

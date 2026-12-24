@@ -54,10 +54,18 @@ struct SettingsPage<Content: View>: View {
     let title: String
     let subtitle: String
     private let content: Content
+    private let scrollTarget: Binding<String?>?
+    @State private var isConsumingScroll = false
 
-    init(_ title: String, subtitle: String, @ViewBuilder content: () -> Content) {
+    init(
+        _ title: String,
+        subtitle: String,
+        scrollTarget: Binding<String?>? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.scrollTarget = scrollTarget
         self.content = content()
     }
 
@@ -70,18 +78,41 @@ struct SettingsPage<Content: View>: View {
                 .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    content
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        content
+                    }
+                    .padding(.horizontal, KOKSettings.pagePadding)
+                    .padding(.bottom, 22)
+                    .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .padding(.horizontal, KOKSettings.pagePadding)
-                .padding(.bottom, 22)
-                .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .onAppear { consumeScrollTarget(proxy) }
+                .onChange(of: scrollTarget?.wrappedValue) { _, _ in
+                    consumeScrollTarget(proxy)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(KOKColor.windowFallback)
+        .background(Color.clear)
+    }
+
+    /// 深链接只在页面出现后滚一次。等切页淡入与内容布局完成再滚，
+    /// 消费后清空，避免下次进入还停在旧位置。
+    private func consumeScrollTarget(_ proxy: ScrollViewProxy) {
+        guard !isConsumingScroll,
+              let binding = scrollTarget,
+              let id = binding.wrappedValue,
+              !id.isEmpty else { return }
+        isConsumingScroll = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            proxy.scrollTo(id, anchor: .top)
+            if binding.wrappedValue == id {
+                binding.wrappedValue = nil
+            }
+            isConsumingScroll = false
+        }
     }
 }
 

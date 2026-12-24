@@ -23,6 +23,7 @@ struct VoiceAdvancedSettings: View {
     @ObservedObject private var dictionary = VoiceDictionaryStore.shared
     @ObservedObject private var history = VoiceHistoryStore.shared
     @ObservedObject private var engineManager = EngineManager.shared
+    @ObservedObject private var router = SettingsRouter.shared
 
     @State private var newTerm = ""
     @State private var showingClearHistory = false
@@ -54,7 +55,11 @@ struct VoiceAdvancedSettings: View {
     }
 
     var body: some View {
-        SettingsPage("识别与整理", subtitle: "通常保持自动即可；下面的选项供需要时调整") {
+        SettingsPage(
+            "识别与整理",
+            subtitle: "通常保持自动即可；下面的选项供需要时调整",
+            scrollTarget: $router.pendingScrollID
+        ) {
             SettingsSectionHeader("语音识别", hint: usingCloudHyASR ? "录音会上传" : "在本机完成")
             SettingsCard {
                 VStack(spacing: 0) {
@@ -235,6 +240,7 @@ struct VoiceAdvancedSettings: View {
             ) {
                 showingClearHistory = true
             }
+            .id("voice-history")
             SettingsCard {
                 VStack(spacing: 0) {
                     SettingsRow("保留历史") {

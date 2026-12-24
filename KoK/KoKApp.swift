@@ -286,6 +286,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         window.title = "KoK 设置"
+        // 设置窗口的内容是系统材质：侧栏与内容区各自透出桌面。
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.contentMinSize = NSSize(
             width: KOKSettingsWindow.minWidth,
             height: KOKSettingsWindow.minHeight

@@ -4,10 +4,10 @@
 //
 //  「静电流 Quiet Current」视觉系统：颜色、字号、圆角、间距与可复用零部件。
 //
-//  强调色策略：
-//  - 默认主题色是固定的录音红（#FF3B30 / #FF453A），来自语音 HUD 的原始红；
-//  - K 标识、按钮、焦点环、选中态和监听波形共用同一红色体系；
-//  - 成功 / 警告 / 危险仍保留独立语义色，避免错误态只靠“另一种红”区分。
+//  强调色策略（2026-12-24，方案 A）：
+//  - 交互强调色是固定的原生石墨（#1F1F21 / #E6E6EA）：主按钮、开关、选中态、链接与焦点环；
+//  - 录音红（#FF3B30 / #FF453A）只用于语音、录音和音频信号；
+//  - 品牌 K 与 App 图标改为原生石墨 + 白色 K；错误 / 危险仍用独立红色语义色；成功 / 警告也各有独立语义色。
 //
 
 import AppKit
@@ -143,9 +143,11 @@ enum KOKType {
 // MARK: - 固定品牌与语义色
 
 enum KOKColor {
-    static let brandStart = Color(nsColor: .kok(hex: 0xFF453A))
-    static let brandEnd = Color(nsColor: .kok(hex: 0xC91F16))
-    static let brandShadow = Color(nsColor: .kok(hex: 0x7A0E08, alpha: 0.28))
+    /// 品牌石墨：与方案 A 的交互石墨同族，但给图标留出更亮的高光。
+    static let brandStart = Color(nsColor: .kok(hex: 0x5A5D64))
+    static let brandMid = Color(nsColor: .kok(hex: 0x2A2C31))
+    static let brandEnd = Color(nsColor: .kok(hex: 0x0D0E10))
+    static let brandShadow = Color(nsColor: .kok(hex: 0x000000, alpha: 0.32))
 
     static let ink = Color.primary
     static let inkSecondary = Color(nsColor: .kokSecondaryText)
@@ -182,14 +184,14 @@ enum KOKColor {
 // MARK: - 强调色
 
 enum KOKAccent {
-    /// 交互色本体：按钮底色、焦点环、选中底色、波形。
+    /// 交互色本体：主按钮底色、焦点环、选中底色、原地强调。
     static var base: Color { Color(nsColor: .kokThemeAccent) }
 
     /// 可读性有保证的强调文字：链接、活动导航文字、tonal 按钮文字。
     static var strong: Color { Color(nsColor: .kokThemeAccentStrong) }
 
-    /// 实心强调色上的前景色。
-    static var onAccent: Color { .white }
+    /// 实心强调色上的前景色：浅色石墨配白字，深色石墨配深字。
+    static var onAccent: Color { Color(nsColor: .kokThemeOnAccent) }
 }
 
 // MARK: - NSColor 外观与对比度辅助
@@ -293,7 +295,15 @@ private extension NSColor {
     static let kokWarning = kok(lightHex: 0x9A5B00, darkHex: 0xFFB84D)
     static let kokDanger = kok(lightHex: 0xD92D20, darkHex: 0xFF6B6B)
     static let kokRecording = kok(lightHex: 0xFF3B30, darkHex: 0xFF453A)
-    static let kokThemeAccent = kok(lightHex: 0xFF3B30, darkHex: 0xFF453A)
+
+    /// 交互强调色：原生石墨。录音红只保留在 kokRecording / danger 里；品牌 K 已改用石墨。
+    static let kokThemeAccent = kok(lightHex: 0x1F1F21, darkHex: 0xE6E6EA)
+
+    /// 石墨强调色上的前景色，保证深色模式下浅底仍可读。
+    static let kokThemeOnAccent = kok(
+        light: kok(hex: 0xFFFFFF),
+        dark: kok(hex: 0x141416)
+    )
 
     static let kokThemeAccentStrong: NSColor = NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -320,14 +330,18 @@ struct KOKBrandMark: View {
             RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [KOKColor.brandStart, KOKColor.brandEnd],
+                        gradient: Gradient(stops: [
+                            .init(color: KOKColor.brandStart, location: 0),
+                            .init(color: KOKColor.brandMid, location: 0.45),
+                            .init(color: KOKColor.brandEnd, location: 1),
+                        ]),
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
-                        .stroke(Color.white.opacity(0.28), lineWidth: max(0.5, size * 0.025))
+                        .stroke(Color.white.opacity(0.18), lineWidth: max(0.5, size * 0.025))
                 )
             Image("KOKMark")
                 .renderingMode(.original)
@@ -499,7 +513,6 @@ struct KOKPrimaryButtonStyle: ButtonStyle {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .strokeBorder(KOKAccent.onAccent.opacity(0.16), lineWidth: 1)
                 )
-                .shadow(color: KOKAccent.base.opacity(hovering ? 0.28 : 0.20), radius: 6, y: 2)
                 .brightness(hovering ? 0.025 : 0)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .onHover { if hovering != $0 { hovering = $0 } }
@@ -572,7 +585,6 @@ struct KOKSendButtonStyle: ButtonStyle {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .strokeBorder(isActive ? KOKAccent.onAccent.opacity(0.12) : .clear, lineWidth: 1)
                 )
-                .shadow(color: isActive ? KOKAccent.base.opacity(0.22) : .clear, radius: 5, y: 2)
                 .opacity(configuration.isPressed ? 0.84 : 1)
                 .brightness(isActive && hovering ? 0.03 : 0)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))

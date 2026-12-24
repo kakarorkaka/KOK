@@ -41,6 +41,46 @@ enum DebugPreviewRenderer {
             to: "/tmp/kok-preview-settings-advanced-usage.png"
         )
 
+        // 「高级」四个分段连同上方的分段选择器一起看，单独页面看不出导航是否对齐。
+        for section in AdvancedSettingsSection.allCases {
+            SettingsRouter.shared.advancedSection = section
+            SettingsRouter.shared.tab = .advanced
+            renderInWindow(
+                SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
+                size: settingsSize,
+                to: "/tmp/kok-preview-settings-advanced-\(section.rawValue)-nav.png"
+            )
+        }
+        SettingsRouter.shared.advancedSection = .usage
+        let narrowSize = NSSize(
+            width: KOKSettingsWindow.minWidth,
+            height: KOKSettingsWindow.minHeight
+        )
+        renderInWindow(
+            SettingsView().frame(width: narrowSize.width, height: narrowSize.height),
+            size: narrowSize,
+            to: "/tmp/kok-preview-settings-advanced-usage-narrow.png"
+        )
+        SettingsRouter.shared.advancedSection = .voice
+        SettingsRouter.shared.tab = .general
+
+        // 截图标注工具条：独立浮层，强制浅色。
+        let toolbar = ScreenshotToolbarView(model: ScreenshotToolbarModel())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        let toolbarHost = NSHostingView(rootView: toolbar)
+        toolbarHost.layoutSubtreeIfNeeded()
+        let toolbarFitted = toolbarHost.fittingSize
+        render(
+            toolbar,
+            size: NSSize(
+                width: max(320, toolbarFitted.width),
+                height: max(40, toolbarFitted.height)
+            ),
+            to: "/tmp/kok-preview-screenshot-toolbar.png"
+        )
+
         let addSheet = AddProviderSheet(
             initialTemplate: ProviderCatalog.all.first { $0.name == "DeepSeek" },
             onAdd: { _ in }

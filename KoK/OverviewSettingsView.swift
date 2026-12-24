@@ -2,9 +2,8 @@
 //  OverviewSettingsView.swift
 //  KoK
 //
-//  设置 ▸ 概览：本机用量仪表盘。
-//  参考 TypeLess 首页的「大标题 + 数据卡片 + 活跃热力图 + 右栏快捷键」结构，
-//  但只使用 KoK 已有的数据，不引入营销、升级或推荐模块。
+//  设置 ▸ 高级 ▸ 用量：本机用量仪表盘。
+//  使用与设置其他页相同的固定页头、分组节奏和卡片，不引入营销、升级或推荐模块。
 //
 
 import AppKit
@@ -20,31 +19,23 @@ struct OverviewSettingsTab: View {
     @State private var stats = OverviewStats.empty()
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                hero
+        SettingsPage("用量", subtitle: "近 30 天的本机统计，只保存在这台 Mac") {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 16) {
+                    insightsColumn
+                        .frame(minWidth: 560, maxWidth: .infinity, alignment: .leading)
+                    rightRail
+                        .frame(width: 224, alignment: .top)
+                        // 与左栏第一个分组标题对齐，避免右栏卡片高出一截。
+                        .padding(.top, 16)
+                }
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 16) {
-                        insightsColumn
-                            .frame(minWidth: 560, maxWidth: .infinity, alignment: .leading)
-                        rightRail
-                            .frame(width: 224, alignment: .top)
-                    }
-
-                    VStack(alignment: .leading, spacing: 16) {
-                        insightsColumn
-                        rightRail
-                    }
+                VStack(alignment: .leading, spacing: 16) {
+                    insightsColumn
+                    rightRail
                 }
             }
-            .padding(.horizontal, KOKSettings.pagePadding)
-            .padding(.top, 24)
-            .padding(.bottom, 26)
-            .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
         }
-        .background(OverviewBackdrop().ignoresSafeArea())
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
@@ -57,57 +48,11 @@ struct OverviewSettingsTab: View {
         }
     }
 
-    // MARK: - 顶部
-
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("选中就译，按住就说。")
-                .font(KOKType.hero)
-                .foregroundStyle(KOKColor.ink)
-                .tracking(-0.4)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("翻译一句，少打一句；开口说话，直接落到光标。")
-                .font(KOKType.body)
-                .foregroundStyle(KOKColor.inkSecondary)
-
-            HStack(spacing: 12) {
-                Button {
-                    ChatPanelController.shared.openChat()
-                } label: {
-                    Label("开始提问", systemImage: "bubble.left.and.bubble.right.fill")
-                }
-                .buttonStyle(KOKPrimaryButtonStyle(height: 32))
-
-                if let shortcut = hotkeys.shortcut(for: .chat)?.displayString {
-                    HStack(spacing: 6) {
-                        KOKShortcutKeys(shortcut: shortcut)
-                        Text("也能随时唤起")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkMuted)
-                    }
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - 左栏：洞察
+    // MARK: - 左栏：近 30 天
 
     private var insightsColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("洞察")
-                    .font(KOKType.section)
-                    .foregroundStyle(KOKColor.ink)
-                Spacer(minLength: 8)
-                Text("最近 30 天 · 翻译 \(stats.translationCount30d) 条")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkMuted)
-            }
+            SettingsSectionHeader("近 30 天", hint: "翻译 \(stats.translationCount30d) 条")
 
             LazyVGrid(
                 columns: [
@@ -198,7 +143,7 @@ struct OverviewSettingsTab: View {
             }
         }
         .padding(16)
-        .overviewCard()
+        .settingsCard()
     }
 
     private struct ShortcutItem: Identifiable {
@@ -246,7 +191,7 @@ struct OverviewSettingsTab: View {
             statusRow("可用引擎", "\(engines.engines.count) 个")
         }
         .padding(16)
-        .overviewCard()
+        .settingsCard()
     }
 
     private func statusRow(_ title: String, _ value: String) -> some View {
@@ -271,7 +216,7 @@ struct OverviewSettingsTab: View {
                     .font(KOKType.control)
                     .foregroundStyle(KOKColor.ink)
                 Spacer()
-                Button("查看全部") { open(.voice) }
+                Button("查看全部") { openVoiceHistory() }
                     .buttonStyle(KOKLinkButtonStyle())
             }
 
@@ -287,7 +232,7 @@ struct OverviewSettingsTab: View {
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(KOKColor.ink)
                                 .lineLimit(2)
-                            Text("\(entry.targetApp.isEmpty ? "未知 App" : entry.targetApp) · \(entry.createdAt.formatted(date: .numeric, time: .shortened))")
+                            Text("\(entry.targetApp.isEmpty ? "未知 App" : entry.targetApp) · \(OverviewDateFormat.short(entry.createdAt))")
                                 .font(.system(size: 10))
                                 .foregroundStyle(KOKColor.inkMuted)
                                 .lineLimit(1)
@@ -297,13 +242,20 @@ struct OverviewSettingsTab: View {
             }
         }
         .padding(16)
-        .overviewCard()
+        .settingsCard()
     }
 
     // MARK: - 数据
 
     private func open(_ tab: SettingsTab) {
         SettingsRouter.shared.tab = tab
+    }
+
+    private func openVoiceHistory() {
+        let router = SettingsRouter.shared
+        router.advancedSection = .voice
+        router.pendingScrollID = "voice-history"
+        router.tab = .advanced
     }
 
     private func refresh() {
@@ -350,7 +302,7 @@ private struct OverviewMetricCard: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
-        .overviewCard()
+        .settingsCard()
         .help(help)
         .accessibilityElement(children: .combine)
     }
@@ -415,7 +367,7 @@ private struct OverviewActivityCard: View {
             }
         }
         .padding(18)
-        .overviewCard()
+        .settingsCard()
     }
 
     private var grid: some View {
@@ -535,58 +487,16 @@ private enum OverviewFormat {
     }
 }
 
-// MARK: - 背景
+/// 应用界面是中文，日期也保持中文的短格式，避免跟随系统语言出现英文日期。
+private enum OverviewDateFormat {
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter
+    }()
 
-private struct OverviewBackdrop: View {
-    var body: some View {
-        ZStack {
-            KOKColor.windowFallback
-
-            LinearGradient(
-                colors: [KOKAccent.base.opacity(0.065), .clear],
-                startPoint: .topTrailing,
-                endPoint: .center
-            )
-
-            Canvas { context, size in
-                let spacing: CGFloat = 22
-                for y in stride(from: 14, through: size.height, by: spacing) {
-                    for x in stride(from: 14, through: size.width, by: spacing) {
-                        let dot = Path(
-                            ellipseIn: CGRect(x: x, y: y, width: 1.4, height: 1.4)
-                        )
-                        context.fill(dot, with: .color(KOKColor.hairline))
-                    }
-                }
-            }
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.9), location: 0),
-                        .init(color: .black.opacity(0.4), location: 0.45),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-        }
-    }
-}
-
-// MARK: - 卡片
-
-private extension View {
-    func overviewCard() -> some View {
-        self
-            .background(
-                KOKColor.surface,
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(KOKColor.hairline, lineWidth: 1)
-            )
-            .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
+    static func short(_ date: Date) -> String {
+        formatter.string(from: date)
     }
 }

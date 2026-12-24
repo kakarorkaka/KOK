@@ -39,6 +39,10 @@ enum SettingsTab: String, Hashable, CaseIterable {
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
     @Published var tab: SettingsTab = .general
+    /// 「高级」里的分段选择。用量页的「查看全部」等入口可以直接落到指定分段。
+    @Published var advancedSection: AdvancedSettingsSection = .voice
+    /// 一次性滚动目标：深链接到某个分段后再滚到具体分组，消费后清空。
+    @Published var pendingScrollID: String?
 }
 
 struct SettingsView: View {
@@ -65,10 +69,11 @@ struct SettingsView: View {
                 .transition(.opacity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.regularMaterial)
             .kokAnimation(KOKMotion.surface, value: selection)
         }
         .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
-        .background(KOKColor.windowFallback)
+        .background(Color.clear)
         .tint(KOKAccent.base)
         .onAppear {
             if selection != router.tab { selection = router.tab }
@@ -131,7 +136,7 @@ private struct SettingsSidebar: View {
         }
         .frame(width: 184, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(KOKColor.sidebarBackground)
+        .background(.ultraThinMaterial)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(KOKColor.hairline)

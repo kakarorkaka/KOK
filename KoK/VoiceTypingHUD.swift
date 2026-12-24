@@ -62,6 +62,7 @@ struct VoiceTypingHUDView: View {
     /// 转写变长时把内容高度报给面板，窗口跟着长高，避免只显示三行。
     var onHeightChange: ((CGFloat) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lastAnnouncedPhase: VoiceTypingPhase = .idle
 
     private var iconName: String {
         switch model.phase {
@@ -145,6 +146,26 @@ struct VoiceTypingHUDView: View {
         return "\(title) · \(hint)"
     }
 
+    private var accessibilitySummary: String {
+        let target = model.targetAppName.isEmpty ? "" : "，目标 \(model.targetAppName)"
+        return "\(subtitleText)\(target)"
+    }
+
+    private func announceIfNeeded(_ phase: VoiceTypingPhase) {
+        guard phase != lastAnnouncedPhase else { return }
+        lastAnnouncedPhase = phase
+        switch phase {
+        case .idle:
+            break
+        case .requestingPermission, .preparing, .inserting, .done, .failed:
+            KOKAccessibility.announce(primaryText)
+        case .listening:
+            KOKAccessibility.announce(accessibilitySummary)
+        case .transcribing, .polishing:
+            KOKAccessibility.announce(statusTitle)
+        }
+    }
+
     /// 只为 HUD 预览限长，保留最新的一段；实际插入的仍是完整转写。
     private var visibleTranscript: String {
         let text = voice.transcript
@@ -224,8 +245,13 @@ struct VoiceTypingHUDView: View {
             KOKWarmGlassBackground(cornerRadius: 32)
         }
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(primaryText)
+        .accessibilityValue(accessibilitySummary)
+        .accessibilityAddTraits(.updatesFrequently)
         .kokAnimation(KOKMotion.state, value: model.phase)
+        .onAppear { announceIfNeeded(model.phase) }
+        .onChange(of: model.phase) { _, newPhase in announceIfNeeded(newPhase) }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { _, height in

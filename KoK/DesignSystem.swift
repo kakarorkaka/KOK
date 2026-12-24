@@ -165,8 +165,12 @@ enum KOKColor {
     /// 固定深色 chrome 上的文字/线条；浅色外观下仍维持石墨玻璃。
     static let chromeText = Color.white.opacity(0.94)
     static let chromeTextSecondary = Color.white.opacity(0.62)
-    static let chromeTextMuted = Color.white.opacity(0.38)
+    static let chromeTextMuted = Color.white.opacity(0.50)
     static let chromeHairline = Color.white.opacity(0.12)
+    static let chromeFill = Color.white.opacity(0.10)
+    static let chromeFillStrong = Color.white.opacity(0.16)
+    /// 深色玻璃内容底部的渐隐遮罩；不能再用浅色外观的 windowFallback。
+    static let chromeScrim = Color.black.opacity(0.55)
     static let sidebarBackground = Color(nsColor: .kokSidebarBackground)
     static let keycapFill = Color(nsColor: .kokKeycapFill)
     static let keycapBorder = Color(nsColor: .kokKeycapBorder)
@@ -351,11 +355,26 @@ extension EnvironmentValues {
 /// 深色石墨玻璃：侧栏与主面板共用。
 struct KOKChromeGlassBackground: View {
     var cornerRadius: CGFloat = 0
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let increased = contrast == .increased
         ZStack {
-            if #available(macOS 26.0, *) {
+            if reduceTransparency {
+                // 降低透明度开启时不再用系统材质，直接给不透明石墨底，保证白字始终有足够对比。
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            Color(nsColor: .kok(hex: 0x25282E)),
+                            Color(nsColor: .kok(hex: 0x111317)),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            } else if #available(macOS 26.0, *) {
                 shape
                     .fill(Color.black.opacity(0.001))
                     .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: shape)
@@ -369,7 +388,10 @@ struct KOKChromeGlassBackground: View {
                     endPoint: .bottomTrailing
                 )
             )
-            shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+            shape.strokeBorder(
+                Color.white.opacity(increased ? 0.48 : 0.16),
+                lineWidth: increased ? 1.5 : 1
+            )
         }
         .environment(\.colorScheme, .dark)
     }
@@ -379,12 +401,25 @@ struct KOKChromeGlassBackground: View {
 struct KOKWarmGlassBackground: View {
     var cornerRadius: CGFloat = 24
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let isDark = colorScheme == .dark
+        let increased = contrast == .increased
         ZStack {
-            if #available(macOS 26.0, *) {
+            if reduceTransparency {
+                shape.fill(
+                    LinearGradient(
+                        colors: isDark
+                            ? [KOKColor.surface, KOKColor.paperBottom]
+                            : [KOKColor.paperTop, KOKColor.paperBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            } else if #available(macOS 26.0, *) {
                 shape
                     .fill(Color.black.opacity(0.001))
                     .glassEffect(
@@ -404,8 +439,10 @@ struct KOKWarmGlassBackground: View {
                 )
             )
             shape.strokeBorder(
-                isDark ? Color.white.opacity(0.16) : Color.white.opacity(0.75),
-                lineWidth: 1
+                isDark
+                    ? Color.white.opacity(increased ? 0.35 : 0.16)
+                    : Color.white.opacity(increased ? 1.0 : 0.75),
+                lineWidth: increased ? 1.5 : 1
             )
         }
     }

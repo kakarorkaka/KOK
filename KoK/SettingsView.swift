@@ -91,15 +91,17 @@ struct SettingsView: View {
         }
         // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
         // 面板里的「去设置」就切不到目标页签了
-        .onChange(of: selection) { _, newValue in
+        .onChange(of: selection) { oldValue, newValue in
             // 避免与上面的反向同步互相赋值：同一个值不重复写。
             if router.tab != newValue { router.tab = newValue }
+            if oldValue != newValue { KOKAccessibility.announce(newValue.title) }
         }
     }
 }
 
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsTab
+    @FocusState private var focusedTab: SettingsTab?
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.10"
@@ -122,10 +124,9 @@ private struct SettingsSidebar: View {
                 ForEach(SettingsTab.allCases, id: \.self) { tab in
                     SettingsSidebarItem(
                         tab: tab,
-                        isSelected: selection == tab
-                    ) {
-                        selection = tab
-                    }
+                        selection: $selection,
+                        focusedTab: $focusedTab
+                    )
                 }
             }
             .padding(.horizontal, 12)
@@ -152,13 +153,16 @@ private struct SettingsSidebar: View {
 
 private struct SettingsSidebarItem: View {
     let tab: SettingsTab
-    let isSelected: Bool
-    let action: () -> Void
+    @Binding var selection: SettingsTab
+    @FocusState.Binding var focusedTab: SettingsTab?
 
     @State private var hovering = false
 
+    private var isSelected: Bool { selection == tab }
+    private var isFocused: Bool { focusedTab == tab }
+
     var body: some View {
-        Button(action: action) {
+        Button { selection = tab } label: {
             HStack(spacing: 10) {
                 Image(systemName: tab.iconName)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -178,7 +182,7 @@ private struct SettingsSidebarItem: View {
                     .fill(
                         isSelected
                             ? AnyShapeStyle(LinearGradient(
-                                colors: [Color.white.opacity(0.17), Color.white.opacity(0.07)],
+                                colors: [Color.white.opacity(0.20), Color.white.opacity(0.09)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ))
@@ -188,17 +192,38 @@ private struct SettingsSidebarItem: View {
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                        .stroke(Color.white.opacity(0.20), lineWidth: 1)
+                }
+            }
+            .overlay {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Color.white.opacity(0.72), lineWidth: 2)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .focused($focusedTab, equals: tab)
+        .onKeyPress(.upArrow) { moveSelection(by: -1); return .handled }
+        .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
         .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
         .onHover { hovering = $0 }
         .kokAnimation(KOKMotion.feedback, value: hovering)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// 原生 List 的上下键选择是键盘用户的主要路径；换成自定义按钮后把它补回来。
+    private func moveSelection(by offset: Int) {
+        let tabs = SettingsTab.allCases
+        guard let current = tabs.firstIndex(of: tab) else { return }
+        let nextIndex = current + offset
+        guard tabs.indices.contains(nextIndex) else { return }
+        let next = tabs[nextIndex]
+        selection = next
+        focusedTab = next
     }
 }
 

@@ -19,6 +19,8 @@ enum KOKSettings {
     static let sidebarWidth: CGFloat = 184
     static let rowPaddingH: CGFloat = 14
     static let rowPaddingV: CGFloat = 11
+    static let sectionHeaderTopPadding: CGFloat = 28
+    static let sheetSectionHeaderTopPadding: CGFloat = 16
     static let fieldLabelWidth: CGFloat = 104
 }
 
@@ -43,6 +45,7 @@ struct SettingsPageHeader: View {
                 Text(title)
                     .font(KOKType.pageTitle)
                     .foregroundStyle(KOKColor.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Text(subtitle)
                     .font(KOKType.pageSubtitle)
                     .foregroundStyle(KOKColor.inkSecondary)
@@ -175,8 +178,8 @@ struct SettingsSectionHeader: View {
             }
         }
         .padding(.horizontal, flat ? KOKSettings.rowPaddingH : 2)
-        .padding(.top, 28)
-        .padding(.bottom, 8)
+        .padding(.top, flat ? KOKSettings.sectionHeaderTopPadding : KOKSettings.sheetSectionHeaderTopPadding)
+        .padding(.bottom, flat ? 8 : 7)
     }
 }
 

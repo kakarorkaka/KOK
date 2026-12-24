@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 
 struct ChatView: View {
@@ -76,7 +77,6 @@ struct ChatView: View {
             } else {
                 VStack(spacing: 0) {
                     toolbar
-                        .environment(\.colorScheme, .dark)
                     if visibleMessages.isEmpty {
                         emptyState
                             .environment(\.colorScheme, .dark)
@@ -133,31 +133,36 @@ struct ChatView: View {
         .overlay {
             if let image = viewModel.previewImage {
                 ImagePreviewOverlay(image: image) { viewModel.closePreview() }
+                    .environment(\.colorScheme, .dark)
             }
         }
         .overlay(alignment: .top) {
-            if viewModel.canUndoConversationClear, visibleMessages.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("已开始新对话")
-                        .font(KOKType.label)
-                    Button("撤销") { viewModel.undoConversationClear() }
-                        .buttonStyle(KOKLinkButtonStyle())
-                        .help("恢复刚才的对话和草稿")
+            Group {
+                if viewModel.canUndoConversationClear, visibleMessages.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("已开始新对话")
+                            .font(KOKType.label)
+                        Button("撤销") { viewModel.undoConversationClear() }
+                            .buttonStyle(KOKLinkButtonStyle())
+                            .help("恢复刚才的对话和草稿")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
+                    .padding(.top, 52)
+                    .transition(toastTransition)
+                } else if let notice = viewModel.notice {
+                    toastPill(notice)
+                } else if viewModel.copyFeedback {
+                    toastPill("已复制")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
-                .padding(.top, 52)
-                .transition(toastTransition)
-            } else if let notice = viewModel.notice {
-                toastPill(notice)
-            } else if viewModel.copyFeedback {
-                toastPill("已复制")
             }
+            .environment(\.colorScheme, .dark)
         }
+        .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .kokAnimation(KOKMotion.layout, value: isVoiceSurfaceActive)
         .kokAnimation(KOKMotion.state, value: viewModel.messages.count)
         .kokAnimation(KOKMotion.state, value: visibleMessages.isEmpty)
@@ -299,8 +304,8 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(IconButtonStyle())
-                .foregroundStyle(KOKColor.inkSecondary)
+                .buttonStyle(IconButtonStyle(chrome: true))
+                .foregroundStyle(KOKColor.chromeTextSecondary)
                 .help("结果历史")
                 .accessibilityLabel("结果历史")
                 .popover(isPresented: $showingHistory) {
@@ -316,8 +321,8 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(IconButtonStyle())
-                .foregroundStyle(KOKColor.inkSecondary)
+                .buttonStyle(IconButtonStyle(chrome: true))
+                .foregroundStyle(KOKColor.chromeTextSecondary)
                 .help("新对话（可撤销）")
                 .accessibilityLabel("新对话")
                 .transition(.opacity)
@@ -328,8 +333,8 @@ struct ChatView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
-            .buttonStyle(IconButtonStyle())
-            .foregroundStyle(KOKColor.inkSecondary)
+            .buttonStyle(IconButtonStyle(chrome: true))
+            .foregroundStyle(KOKColor.chromeTextSecondary)
             .help("关闭 (Esc)")
             .accessibilityLabel("关闭")
         }
@@ -379,7 +384,7 @@ struct ChatView: View {
         } label: {
             Text(viewModel.selectedEngineName)
                 .font(KOKType.control)
-                .foregroundStyle(KOKColor.ink)
+                .foregroundStyle(KOKColor.chromeText)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
@@ -391,8 +396,9 @@ struct ChatView: View {
         // 菜单按钮会吃掉 HStack 剩下的全部宽度，导致标题栏几乎无处可拖；
         // 让它只占当前引擎名需要的宽度，其余区域交还给 HStack 的拖动手势。
         .fixedSize(horizontal: true, vertical: false)
-        .tint(KOKColor.inkSecondary)
+        .tint(KOKColor.chromeTextSecondary)
         .help("切换服务")
+        .accessibilityLabel("切换服务，当前 \(viewModel.selectedEngineName)")
     }
 
     /// 翻译方向单独一个菜单：当前方向一眼看得见，不用点开引擎菜单去找。
@@ -414,27 +420,28 @@ struct ChatView: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(KOKColor.inkMuted)
+                    .foregroundStyle(KOKColor.chromeTextSecondary.opacity(0.85))
                 Text(viewModel.direction.title)
                     .font(KOKType.label)
-                    .foregroundStyle(KOKColor.inkSecondary)
+                    .foregroundStyle(KOKColor.chromeTextSecondary)
                     .contentTransition(.opacity)
             }
         }
         .menuStyle(.borderlessButton)
-        .tint(KOKColor.inkSecondary)
+        .tint(KOKColor.chromeTextSecondary)
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
         .background(
-            KOKColor.surface.opacity(0.6),
+            KOKColor.chromeFill,
             in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
-                .stroke(KOKColor.hairline, lineWidth: 1)
+                .stroke(KOKColor.chromeHairline, lineWidth: 1)
         )
         .fixedSize()
         .help("翻译方向：\(viewModel.direction.title)")
+        .accessibilityLabel("翻译方向，当前 \(viewModel.direction.title)")
     }
 
     // MARK: - 消息区
@@ -476,6 +483,11 @@ struct ChatView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    KOKLightScrollKnobSetter()
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
             }
             .scrollIndicators(.visible, axes: .vertical)
             .onScrollPhaseChange { _, phase in
@@ -510,7 +522,7 @@ struct ChatView: View {
             .overlay(alignment: .bottom) {
                 if showsBottomFade {
                     LinearGradient(
-                        colors: [.clear, KOKColor.windowFallback.opacity(0.96)],
+                        colors: [.clear, KOKColor.chromeScrim],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -941,24 +953,59 @@ struct ChatView: View {
 /// macOS 用户靠 hover 判断「这里能不能点」，而 `.plain` 在毛玻璃背景上
 /// 完全没有反馈，看起来像静态文本。
 struct IconButtonStyle: ButtonStyle {
+    /// 深色 chrome 上的按钮需要固定的白色 hover，而不是随系统外观解析的 Color.primary。
+    var chrome = false
+
     func makeBody(configuration: Configuration) -> some View {
-        Highlight(configuration: configuration)
+        Highlight(configuration: configuration, chrome: chrome)
     }
 
     private struct Highlight: View {
         let configuration: Configuration
+        let chrome: Bool
         @State private var hovering = false
 
         var body: some View {
             configuration.label
                 .background(
                     RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
-                        .fill(configuration.isPressed ? KOKColor.pressedFill : (hovering ? KOKColor.hoverFill : .clear))
+                        .fill(
+                            configuration.isPressed
+                                ? (chrome ? KOKColor.chromeFillStrong : KOKColor.pressedFill)
+                                : (hovering ? (chrome ? KOKColor.chromeFill : KOKColor.hoverFill) : .clear)
+                        )
                 )
                 .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
                 .onHover { if hovering != $0 { hovering = $0 } }
                 .kokAnimation(KOKMotion.feedback, value: hovering)
                 .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+        }
+    }
+}
+
+/// 主面板固定是深色玻璃，但系统外观可能是浅色。
+/// SwiftUI 的 ScrollView 会按系统外观选深色滚动指示器；这里把它改回浅色 knob。
+private struct KOKLightScrollKnobSetter: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { apply(from: view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { apply(from: nsView) }
+    }
+
+    private func apply(from view: NSView) {
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let scrollView = current as? NSScrollView {
+                if scrollView.scrollerKnobStyle != .light {
+                    scrollView.scrollerKnobStyle = .light
+                }
+                return
+            }
+            ancestor = current.superview
         }
     }
 }

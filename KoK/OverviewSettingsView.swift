@@ -27,7 +27,7 @@ struct OverviewSettingsTab: View {
                     rightRail
                         .frame(width: 224, alignment: .top)
                         // 与左栏第一个分组标题对齐，避免右栏卡片高出一截。
-                        .padding(.top, 16)
+                        .padding(.top, KOKSettings.sectionHeaderTopPadding)
                 }
 
                 VStack(alignment: .leading, spacing: 16) {

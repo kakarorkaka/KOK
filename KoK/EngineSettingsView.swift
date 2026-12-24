@@ -167,7 +167,7 @@ struct EngineSettingsTab: View {
                 .buttonStyle(KOKLinkButtonStyle())
                 Spacer()
             }
-            .padding(.horizontal, KOKSettings.pagePadding)
+            .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
             .padding(.top, 10)
 
             HStack(alignment: .top, spacing: 16) {
@@ -211,6 +211,7 @@ struct EngineSettingsTab: View {
             .frame(maxWidth: KOKSettings.managerContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .environment(\.kokSettingsFlat, true)
         .transition(.opacity)
     }
     
@@ -653,6 +654,7 @@ private struct ProviderDetailView: View {
             ModelEditorSheet(model: nil) { model in
                 manager.addModels([model], to: provider.id)
             }
+            .environment(\.kokSettingsFlat, false)
         }
         .sheet(isPresented: $showingFetchModels) {
             FetchModelsSheet(provider: provider) { discovered in
@@ -663,11 +665,13 @@ private struct ProviderDetailView: View {
                     to: provider.id
                 )
             }
+            .environment(\.kokSettingsFlat, false)
         }
         .sheet(item: $editingModel) { model in
             ModelEditorSheet(model: model) { updated in
                 manager.updateModel(updated, in: provider.id)
             }
+            .environment(\.kokSettingsFlat, false)
         }
         .alert(
             "删除模型「\(modelToDelete?.name ?? "")」？",

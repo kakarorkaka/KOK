@@ -146,7 +146,7 @@ enum VoicePolishGuard {
         matches(latinTokenPattern, in: text).filter(looksTechnical)
     }
 
-    private static func looksTechnical(_ token: String) -> Bool {
+    nonisolated private static func looksTechnical(_ token: String) -> Bool {
         if token.contains(where: \.isNumber) { return true }
         if token.contains(where: { "._/@:+-".contains($0) }) { return true }
 

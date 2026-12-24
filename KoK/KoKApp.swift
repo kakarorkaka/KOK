@@ -28,7 +28,7 @@ struct KoKApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("设置…") {
-                    appDelegate.showSettings(tab: .general)
+                    appDelegate.showSettings(tab: nil)
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }

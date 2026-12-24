@@ -125,6 +125,8 @@ enum KOKClipboard {
 
 enum KOKType {
     static let display = Font.system(size: 18.5, weight: .semibold)
+    static let pageTitle = Font.system(size: 30, weight: .semibold)
+    static let pageSubtitle = Font.system(size: 13, weight: .regular)
     static let hero = Font.system(size: 34, weight: .bold)
     static let section = Font.system(size: 20, weight: .semibold)
     static let metric = Font.system(size: 30, weight: .semibold)
@@ -137,7 +139,7 @@ enum KOKType {
     static let micro = Font.system(size: 10, weight: .semibold)
     static let mono = Font.system(size: 10, weight: .semibold, design: .monospaced)
     static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
-    static let hud = Font.system(size: 14.5, weight: .medium)
+    static let hud = Font.system(size: 15.5, weight: .medium)
 }
 
 // MARK: - 固定品牌与语义色
@@ -149,13 +151,22 @@ enum KOKColor {
     static let brandEnd = Color(nsColor: .kok(hex: 0x0D0E10))
     static let brandShadow = Color(nsColor: .kok(hex: 0x000000, alpha: 0.32))
 
-    static let ink = Color.primary
+    static let ink = Color(nsColor: .kokInk)
     static let inkSecondary = Color(nsColor: .kokSecondaryText)
     static let inkMuted = Color(nsColor: .kokMutedText)
 
     static let windowFallback = Color(nsColor: .kokWindowFallback)
     static let surface = Color(nsColor: .kokSurface)
     static let surfaceSubtle = Color(nsColor: .kokSurfaceSubtle)
+    /// 设置内容区的暖白纸面：上亮下略暖，和石墨玻璃 chrome 形成对照。
+    static let paperTop = Color(nsColor: .kokPaperTop)
+    static let paperBottom = Color(nsColor: .kokPaperBottom)
+
+    /// 固定深色 chrome 上的文字/线条；浅色外观下仍维持石墨玻璃。
+    static let chromeText = Color.white.opacity(0.94)
+    static let chromeTextSecondary = Color.white.opacity(0.62)
+    static let chromeTextMuted = Color.white.opacity(0.38)
+    static let chromeHairline = Color.white.opacity(0.12)
     static let sidebarBackground = Color(nsColor: .kokSidebarBackground)
     static let keycapFill = Color(nsColor: .kokKeycapFill)
     static let keycapBorder = Color(nsColor: .kokKeycapBorder)
@@ -257,29 +268,32 @@ private extension NSColor {
         return target.kokSRGB
     }
 
-    static let kokSecondaryText = kok(lightHex: 0x5F6673, darkHex: 0xA8AEBB)
-    static let kokMutedText = kok(lightHex: 0x6B7280, darkHex: 0x8B93A1)
-    static let kokWindowFallback = kok(lightHex: 0xF9FAFC, darkHex: 0x1B1F27)
-    static let kokSurface = kok(lightHex: 0xFFFFFF, darkHex: 0x232833)
-    static let kokSurfaceSubtle = kok(lightHex: 0xF4F6F9, darkHex: 0x1F242D)
-    static let kokSidebarBackground = kok(lightHex: 0xF0F3F8, darkHex: 0x171C25)
-    static let kokKeycapFill = kok(lightHex: 0xFFFFFF, darkHex: 0x2B313D)
-    static let kokKeycapBorder = kok(lightHex: 0x0F172A, darkHex: 0xFFFFFF, alpha: 0.14)
-    static let kokCodeBackground = kok(lightHex: 0xF4F6F9, darkHex: 0x1B2029)
-    static let kokCodeHeader = kok(lightHex: 0xEDF0F4, darkHex: 0x202631)
-    static let kokInlineCodeBackground = kok(lightHex: 0xF4F6F9, darkHex: 0x2C3340)
-    static let kokInlineCodeBorder = kok(lightHex: 0x0F172A, darkHex: 0xFFFFFF, alpha: 0.08)
-    static let kokDisabledFill = kok(lightHex: 0xDFE3EA, darkHex: 0x363D4A)
+    static let kokInk = kok(lightHex: 0x1C1A18, darkHex: 0xF2EFEA)
+    static let kokSecondaryText = kok(lightHex: 0x625D57, darkHex: 0xB3ACA4)
+    static let kokMutedText = kok(lightHex: 0x6D6760, darkHex: 0x948D85)
+    static let kokWindowFallback = kok(lightHex: 0xFAF8F5, darkHex: 0x1B1917)
+    static let kokSurface = kok(lightHex: 0xFCFBF9, darkHex: 0x24221F)
+    static let kokSurfaceSubtle = kok(lightHex: 0xF3F0EB, darkHex: 0x1F1D1A)
+    static let kokPaperTop = kok(lightHex: 0xFBFAF8, darkHex: 0x1D1B19)
+    static let kokPaperBottom = kok(lightHex: 0xF4F1EC, darkHex: 0x191715)
+    static let kokSidebarBackground = kok(lightHex: 0x15171A, darkHex: 0x111316)
+    static let kokKeycapFill = kok(lightHex: 0xFFFFFF, darkHex: 0x2B2825)
+    static let kokKeycapBorder = kok(lightHex: 0x1C1A18, darkHex: 0xF6F0E8, alpha: 0.14)
+    static let kokCodeBackground = kok(lightHex: 0xF3F0EB, darkHex: 0x1B1917)
+    static let kokCodeHeader = kok(lightHex: 0xEDE9E3, darkHex: 0x211F1C)
+    static let kokInlineCodeBackground = kok(lightHex: 0xF1EDE7, darkHex: 0x2C2824)
+    static let kokInlineCodeBorder = kok(lightHex: 0x1C1A18, darkHex: 0xF6F0E8, alpha: 0.08)
+    static let kokDisabledFill = kok(lightHex: 0xE4E0DA, darkHex: 0x35312C)
 
     static let kokHairline = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor.kok(hex: 0xFFFFFF, alpha: 0.10)
-            : NSColor.kok(hex: 0x0F172A, alpha: 0.09)
+            ? NSColor.kok(hex: 0xF6F0E8, alpha: 0.10)
+            : NSColor.kok(hex: 0x1C1A18, alpha: 0.085)
     }
     static let kokBorderStrong = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor.kok(hex: 0xFFFFFF, alpha: 0.18)
-            : NSColor.kok(hex: 0x0F172A, alpha: 0.16)
+            ? NSColor.kok(hex: 0xF6F0E8, alpha: 0.18)
+            : NSColor.kok(hex: 0x1C1A18, alpha: 0.16)
     }
     static let kokWindowShadow = NSColor(name: nil) { appearance in
         NSColor.kok(hex: 0x000000, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.38 : 0.16)
@@ -311,12 +325,89 @@ private extension NSColor {
         appearance.performAsCurrentDrawingAppearance {
             accent = NSColor.kokThemeAccent.usingColorSpace(.sRGB) ?? NSColor.kokThemeAccent
         }
-        let background = isDark ? NSColor.kok(hex: 0x232833) : NSColor.white
+        let background = isDark ? NSColor.kok(hex: 0x24221F) : NSColor.kok(hex: 0xFCFBF9)
         return accent.kokReadable(
             against: background,
             toward: isDark ? .white : .black,
             minimum: 5.5
         )
+    }
+}
+
+// MARK: - 环境与玻璃材质
+
+private struct KOKSettingsFlatKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// 设置窗口内的分组卡片走「纸面平铺」而不是悬浮卡片；弹窗默认仍用卡片。
+    var kokSettingsFlat: Bool {
+        get { self[KOKSettingsFlatKey.self] }
+        set { self[KOKSettingsFlatKey.self] = newValue }
+    }
+}
+
+/// 深色石墨玻璃：侧栏与主面板共用。
+struct KOKChromeGlassBackground: View {
+    var cornerRadius: CGFloat = 0
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            if #available(macOS 26.0, *) {
+                shape
+                    .fill(Color.black.opacity(0.001))
+                    .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: shape)
+            } else {
+                shape.fill(.ultraThinMaterial)
+            }
+            shape.fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.10), Color.black.opacity(0.18)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// 暖白玻璃：语音 HUD 用，避免深色 chrome 上再叠一块灰玻璃。
+struct KOKWarmGlassBackground: View {
+    var cornerRadius: CGFloat = 24
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
+        ZStack {
+            if #available(macOS 26.0, *) {
+                shape
+                    .fill(Color.black.opacity(0.001))
+                    .glassEffect(
+                        .regular.tint(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.72)),
+                        in: shape
+                    )
+            } else {
+                shape.fill(.ultraThinMaterial)
+            }
+            shape.fill(
+                LinearGradient(
+                    colors: isDark
+                        ? [Color.white.opacity(0.08), Color.black.opacity(0.22)]
+                        : [KOKColor.paperTop.opacity(0.92), KOKColor.paperBottom.opacity(0.86)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            shape.strokeBorder(
+                isDark ? Color.white.opacity(0.16) : Color.white.opacity(0.75),
+                lineWidth: 1
+            )
+        }
     }
 }
 
@@ -599,14 +690,14 @@ struct KOKSendButtonStyle: ButtonStyle {
 // MARK: - 共用表面
 
 extension View {
-    func kokCard(padding: CGFloat = 12) -> some View {
+    func kokCard(padding: CGFloat = 16) -> some View {
         self
             .padding(padding)
-            .background(KOKColor.surface, in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous))
+            .background(KOKColor.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(KOKColor.hairline, lineWidth: 1)
             )
-            .shadow(color: KOKColor.cardShadow, radius: 8, y: 2)
+            .shadow(color: KOKColor.cardShadow, radius: 10, y: 3)
     }
 }

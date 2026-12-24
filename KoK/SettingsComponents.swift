@@ -13,17 +13,22 @@ import SwiftUI
 
 enum KOKSettings {
     static let pagePadding: CGFloat = 28
-    static let contentMaxWidth: CGFloat = 900
+    static let contentMaxWidth: CGFloat = 780
+    /// 低频的服务商管理页需要两列；它比普通设置列宽，避免列表和详情互相挤。
+    static let managerContentMaxWidth: CGFloat = 900
+    static let sidebarWidth: CGFloat = 184
     static let rowPaddingH: CGFloat = 14
-    static let rowPaddingV: CGFloat = 9
+    static let rowPaddingV: CGFloat = 11
     static let fieldLabelWidth: CGFloat = 104
 }
 
 enum KOKSettingsWindow {
     static let defaultWidth: CGFloat = 1080
     static let defaultHeight: CGFloat = 720
-    static let minWidth: CGFloat = 900
+    static let minWidth: CGFloat = 960
     static let minHeight: CGFloat = 590
+    /// 全尺寸内容窗口上给红绿灯和标题栏预留的高度。
+    static let chromeTopInset: CGFloat = 32
 }
 
 // MARK: - 页头
@@ -34,12 +39,12 @@ struct SettingsPageHeader: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(KOKType.pageTitle)
                     .foregroundStyle(KOKColor.ink)
                 Text(subtitle)
-                    .font(KOKType.caption)
+                    .font(KOKType.pageSubtitle)
                     .foregroundStyle(KOKColor.inkSecondary)
             }
 
@@ -72,9 +77,9 @@ struct SettingsPage<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsPageHeader(title: title, subtitle: subtitle)
-                .padding(.horizontal, KOKSettings.pagePadding)
-                .padding(.top, 22)
-                .padding(.bottom, 2)
+                .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
+                .padding(.top, 38)
+                .padding(.bottom, 4)
                 .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
 
@@ -84,7 +89,7 @@ struct SettingsPage<Content: View>: View {
                         content
                     }
                     .padding(.horizontal, KOKSettings.pagePadding)
-                    .padding(.bottom, 22)
+                    .padding(.bottom, 30)
                     .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
@@ -96,6 +101,7 @@ struct SettingsPage<Content: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.clear)
+        .environment(\.kokSettingsFlat, true)
     }
 
     /// 深链接只在页面出现后滚一次。等切页淡入与内容布局完成再滚，
@@ -125,6 +131,7 @@ struct SettingsSectionHeader: View {
     var actionIsDestructive = false
     var actionDisabled = false
     var action: (() -> Void)? = nil
+    @Environment(\.kokSettingsFlat) private var flat
 
     init(
         _ title: String,
@@ -167,14 +174,15 @@ struct SettingsSectionHeader: View {
                     .opacity(actionDisabled ? 0.45 : 1)
             }
         }
-        .padding(.horizontal, 2)
-        .padding(.top, 16)
-        .padding(.bottom, 7)
+        .padding(.horizontal, flat ? KOKSettings.rowPaddingH : 2)
+        .padding(.top, 28)
+        .padding(.bottom, 8)
     }
 }
 
 struct SettingsCard<Content: View>: View {
     private let content: Content
+    @Environment(\.kokSettingsFlat) private var flat
 
     init(@ViewBuilder content: () -> Content) {
         self.content = content()
@@ -186,44 +194,56 @@ struct SettingsCard<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            KOKColor.surface,
+            flat ? Color.clear : KOKColor.surface,
             in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
-                .stroke(KOKColor.hairline, lineWidth: 1)
+                .stroke(flat ? Color.clear : KOKColor.hairline, lineWidth: 1)
         )
-        .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
+        .shadow(color: flat ? Color.clear : KOKColor.cardShadow, radius: 2, y: 1)
+    }
+}
+
+private struct KOKSettingsCardModifier: ViewModifier {
+    @Environment(\.kokSettingsFlat) private var flat
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                flat ? Color.clear : KOKColor.surface,
+                in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                    .stroke(flat ? Color.clear : KOKColor.hairline, lineWidth: 1)
+            )
+            .shadow(color: flat ? Color.clear : KOKColor.cardShadow, radius: 2, y: 1)
     }
 }
 
 extension View {
     func settingsCard() -> some View {
-        self
-            .background(
-                KOKColor.surface,
-                in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
-                    .stroke(KOKColor.hairline, lineWidth: 1)
-            )
-            .shadow(color: KOKColor.cardShadow, radius: 2, y: 1)
+        modifier(KOKSettingsCardModifier())
     }
 }
 
 struct SettingsRowDivider: View {
+    @Environment(\.kokSettingsFlat) private var flat
+
     var body: some View {
         Rectangle()
             .fill(KOKColor.hairline)
             .frame(height: 1)
             .padding(.leading, KOKSettings.rowPaddingH)
+            .padding(.trailing, flat ? KOKSettings.rowPaddingH : 0)
     }
 }
 
 /// 分组说明，四页统一用同一种字重、颜色与行距。
 struct SettingsNote: View {
     let text: String
+    @Environment(\.kokSettingsFlat) private var flat
 
     init(_ text: String) {
         self.text = text
@@ -236,7 +256,7 @@ struct SettingsNote: View {
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 2)
+            .padding(.horizontal, flat ? KOKSettings.rowPaddingH : 2)
             .padding(.top, 7)
     }
 }

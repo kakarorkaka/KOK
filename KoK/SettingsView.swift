@@ -48,12 +48,19 @@ final class SettingsRouter: ObservableObject {
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
     @State private var selection: SettingsTab = SettingsRouter.shared.tab
-    
+
     var body: some View {
         HStack(spacing: 0) {
             SettingsSidebar(selection: $selection)
 
             ZStack {
+                LinearGradient(
+                    colors: [KOKColor.paperTop, KOKColor.paperBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+
                 Group {
                     switch selection {
                     case .general:
@@ -67,13 +74,14 @@ struct SettingsView: View {
                     }
                 }
                 .transition(.opacity)
+                .padding(.top, KOKSettingsWindow.chromeTopInset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.regularMaterial)
             .kokAnimation(KOKMotion.surface, value: selection)
         }
         .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
         .background(Color.clear)
+        .ignoresSafeArea()
         .tint(KOKAccent.base)
         .onAppear {
             if selection != router.tab { selection = router.tab }
@@ -99,58 +107,98 @@ private struct SettingsSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                KOKBrandMark(size: 30)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("KoK")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(KOKColor.ink)
-                    Text("翻译与语音输入")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("KoK")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(KOKColor.chromeText)
+                Text("翻译与语音输入")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(KOKColor.chromeTextSecondary)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 20)
+            .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
-            List(selection: sidebarSelection) {
+            VStack(spacing: 4) {
                 ForEach(SettingsTab.allCases, id: \.self) { tab in
-                    Label(tab.title, systemImage: tab.iconName)
-                        .tag(tab)
+                    SettingsSidebarItem(
+                        tab: tab,
+                        isSelected: selection == tab
+                    ) {
+                        selection = tab
+                    }
                 }
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .padding(.top, 2)
+            .padding(.horizontal, 12)
+            .padding(.top, 28)
 
             Spacer(minLength: 12)
 
             Text("v\(version)")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(KOKColor.inkMuted)
-                .padding(.horizontal, 18)
+                .foregroundStyle(KOKColor.chromeTextMuted)
+                .padding(.horizontal, 22)
                 .padding(.bottom, 16)
         }
-        .frame(width: 184, alignment: .topLeading)
+        .frame(width: KOKSettings.sidebarWidth, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.ultraThinMaterial)
+        .background(KOKChromeGlassBackground(cornerRadius: 0))
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(KOKColor.hairline)
+                .fill(KOKColor.chromeHairline)
                 .frame(width: 1)
         }
     }
+}
 
-    private var sidebarSelection: Binding<SettingsTab?> {
-        Binding(
-            get: { selection },
-            set: { newValue in
-                if let newValue { selection = newValue }
+private struct SettingsSidebarItem: View {
+    let tab: SettingsTab
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: tab.iconName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .frame(width: 18, alignment: .center)
+                    .opacity(isSelected ? 0.96 : 0.70)
+
+                Text(tab.title)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
+
+                Spacer(minLength: 0)
             }
-        )
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? AnyShapeStyle(LinearGradient(
+                                colors: [Color.white.opacity(0.17), Color.white.opacity(0.07)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ))
+                            : AnyShapeStyle(hovering ? Color.white.opacity(0.065) : Color.clear)
+                    )
+            }
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
+        .onHover { hovering = $0 }
+        .kokAnimation(KOKMotion.feedback, value: hovering)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -3,7 +3,7 @@
 //  KoKTests
 //
 //  语音输入 HUD 的实时预览不能停在固定的三行；
-//  短内容保持 140pt 的最小高度，长内容按行数长高。
+//  短内容保持紧凑胶囊的最小高度，长内容按行数长高。
 //
 
 import XCTest
@@ -14,7 +14,7 @@ import SwiftUI
 final class VoiceHUDLayoutTests: XCTestCase {
     func testShortTranscriptKeepsMinimumHeight() {
         let host = makeHUDHost(transcript: "短句")
-        XCTAssertEqual(host.fittingSize.height, 140, accuracy: 1)
+        XCTAssertEqual(host.fittingSize.height, VoiceTypingHUDMetrics.minHeight, accuracy: 1)
     }
 
     func testLongTranscriptGrowsInsteadOfStoppingAtThreeLines() {

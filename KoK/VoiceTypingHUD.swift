@@ -41,6 +41,11 @@ enum VoiceTypingPhase: Equatable {
     }
 }
 
+enum VoiceTypingHUDMetrics {
+    static let width: CGFloat = 380
+    static let minHeight: CGFloat = 96
+}
+
 @MainActor
 final class VoiceTypingHUDModel: ObservableObject {
     @Published var phase: VoiceTypingPhase = .idle
@@ -127,6 +132,19 @@ struct VoiceTypingHUDView: View {
         }
     }
 
+    private var statusTitle: String {
+        model.phase == .listening ? "正在听写" : model.phase.title
+    }
+
+    /// 概念里的字幕行：「正在听写 · 松开 Fn 后落入当前光标」。
+    private var subtitleText: String {
+        let title = statusTitle
+        let hint = hintText
+        if title.isEmpty { return hint }
+        if hint.isEmpty { return title }
+        return "\(title) · \(hint)"
+    }
+
     /// 只为 HUD 预览限长，保留最新的一段；实际插入的仍是完整转写。
     private var visibleTranscript: String {
         let text = voice.transcript
@@ -152,12 +170,36 @@ struct VoiceTypingHUDView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 11) {
+                if model.phase == .listening {
+                    KOKWaveform(
+                        level: voice.audioLevel,
+                        bars: 7,
+                        barWidth: 3.5,
+                        maxHeight: 34,
+                        spacing: 3,
+                        color: KOKColor.recording
+                    )
+                }
+
+                Text(primaryText)
+                    .font(KOKType.hud)
+                    .lineSpacing(2)
+                    .foregroundStyle(model.phase == .listening && voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(14)
+                    .contentTransition(.opacity)
+            }
+
             HStack(spacing: 6) {
                 statusIndicator
-                Text(model.phase.title)
-                    .font(KOKType.label.weight(.semibold))
+                Text(subtitleText)
+                    .font(KOKType.label)
                     .foregroundStyle(KOKColor.inkSecondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
                     .contentTransition(.opacity)
 
                 Spacer(minLength: 8)
@@ -168,66 +210,20 @@ struct VoiceTypingHUDView: View {
                         .foregroundStyle(KOKColor.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            KOKColor.surfaceSubtle.opacity(0.85),
-                            in: RoundedRectangle(cornerRadius: KOKRadius.keycap, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: KOKRadius.keycap, style: .continuous)
-                                .stroke(KOKColor.hairline, lineWidth: 1)
-                        )
                         .contentTransition(.opacity)
                 }
             }
-
-            HStack(alignment: .top, spacing: 9) {
-                if model.phase == .listening {
-                    KOKWaveform(
-                        level: voice.audioLevel,
-                        bars: 5,
-                        barWidth: 3,
-                        maxHeight: 26,
-                        spacing: 2,
-                        color: KOKColor.recording
-                    )
-                }
-
-                Text(primaryText)
-                    .font(KOKType.hud)
-                    .lineSpacing(3)
-                    .foregroundStyle(model.phase == .listening && voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(14)
-                    .contentTransition(.opacity)
-            }
-
-            Spacer(minLength: 0)
-
-            Text(hintText)
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-                .lineLimit(1)
-                .contentTransition(.opacity)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 11)
-        .frame(width: 380)
-        .frame(minHeight: 140, alignment: .topLeading)
+        .padding(.horizontal, 18)
+        .padding(.top, 13)
+        .padding(.bottom, 12)
+        .frame(width: VoiceTypingHUDMetrics.width)
+        .frame(minHeight: VoiceTypingHUDMetrics.minHeight, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         .background {
-            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
-                .fill(.ultraThinMaterial)
+            KOKWarmGlassBackground(cornerRadius: 32)
         }
-        .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
-                .stroke(KOKColor.hairline, lineWidth: 1)
-        )
-        .shadow(color: KOKColor.windowShadow, radius: 18, y: 8)
+        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
         .accessibilityElement(children: .combine)
         .kokAnimation(KOKMotion.state, value: model.phase)
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -248,7 +244,12 @@ final class VoiceTypingHUDController {
 
     init(model: VoiceTypingHUDModel, voice: VoiceInputService) {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 140),
+            contentRect: NSRect(
+                x: 0,
+                y: 0,
+                width: VoiceTypingHUDMetrics.width,
+                height: VoiceTypingHUDMetrics.minHeight
+            ),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
@@ -305,8 +306,9 @@ final class VoiceTypingHUDController {
     /// HUD 高度随转写内容变化：
     /// 通常保持上沿不动向下长；撞到屏幕底部就整体上移，极端长文本时优先保住底部最新内容。
     private func applyContentHeight(_ height: CGFloat) {
-        let limit = screenVisibleFrame.map { max(140, $0.height - 8) } ?? .greatestFiniteMagnitude
-        let newHeight = min(max(140, height), limit)
+        let limit = screenVisibleFrame.map { max(VoiceTypingHUDMetrics.minHeight, $0.height - 8) }
+            ?? .greatestFiniteMagnitude
+        let newHeight = min(max(VoiceTypingHUDMetrics.minHeight, height), limit)
         guard abs(panel.frame.height - newHeight) > 0.5 else { return }
 
         var frame = panel.frame

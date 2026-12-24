@@ -6,7 +6,7 @@
 //
 //  与旧版的区别：
 //  - 两层结构：服务商（凭据）→ 模型（勾选），API Key 只填一次
-//  - 采用与其余设置页一致的卡片分组外观，写透式自动保存，没有「保存」按钮
+//  - 主视图沿用设置页的纸面分组；写透式自动保存，没有「保存」按钮
 //  - 「译 / 聊」两个小标签直接标明该模型用于哪个用途，取代原先混乱的多种状态
 //  - 接口地址、协议等实现细节收进「高级」
 //
@@ -31,9 +31,9 @@ struct EngineSettingsTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsPageHeader(title: "服务", subtitle: "翻译和对话用哪个服务")
-                .padding(.horizontal, KOKSettings.pagePadding)
-                .padding(.top, 22)
-                .padding(.bottom, 2)
+                .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
+                .padding(.top, 38)
+                .padding(.bottom, 4)
                 .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
 
@@ -99,9 +99,10 @@ struct EngineSettingsTab: View {
             }
             .padding(.horizontal, KOKSettings.pagePadding)
             .padding(.top, 8)
-            .padding(.bottom, 22)
+            .padding(.bottom, 30)
             .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
+            .environment(\.kokSettingsFlat, true)
         }
         .transition(.opacity)
     }
@@ -207,7 +208,7 @@ struct EngineSettingsTab: View {
             .padding(.horizontal, KOKSettings.pagePadding)
             .padding(.top, 4)
             .padding(.bottom, 22)
-            .frame(maxWidth: KOKSettings.contentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: KOKSettings.managerContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .transition(.opacity)

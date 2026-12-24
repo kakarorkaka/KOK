@@ -71,12 +71,15 @@ struct ChatView: View {
         Group {
             if isVoiceSurfaceActive {
                 listeningView
+                    .environment(\.colorScheme, .dark)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
             } else {
                 VStack(spacing: 0) {
                     toolbar
+                        .environment(\.colorScheme, .dark)
                     if visibleMessages.isEmpty {
                         emptyState
+                            .environment(\.colorScheme, .dark)
                             .id(viewModel.activeAction)
                             .transition(reduceMotion ? .opacity : .opacity)
                     } else {
@@ -86,31 +89,33 @@ struct ChatView: View {
                     if let error = viewModel.errorMessage {
                         errorBanner(error)
                             .transition(bannerTransition)
+                            .environment(\.colorScheme, .dark)
                     }
                     if let voiceError = viewModel.voiceError {
                         voiceErrorBanner(voiceError)
                             .transition(bannerTransition)
+                            .environment(\.colorScheme, .dark)
                     }
                     if viewModel.context != nil {
                         contextBar
                             .transition(bannerTransition)
+                            .environment(\.colorScheme, .dark)
                     }
                     inputBar
+                        .environment(\.colorScheme, .dark)
                 }
                 .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
-                .fill(.ultraThinMaterial)
+            KOKChromeGlassBackground(cornerRadius: KOKRadius.window)
         }
         .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
-                .stroke(KOKColor.hairline, lineWidth: 1)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
-        .shadow(color: KOKColor.windowShadow, radius: 22, y: 10)
         .tint(KOKAccent.base)
         .onAppear { focusInput() }
         .onChange(of: viewModel.focusRequest) { _, _ in focusInput() }
@@ -1041,12 +1046,14 @@ struct MessageRow: View {
                     }
                     }
                 }
+                .environment(\.colorScheme, .dark)
 
             case .assistant:
                 if message.transformSource != nil {
                     transformCard
                 } else {
                     assistantRow
+                        .environment(\.colorScheme, .dark)
                 }
 
             case .system:
@@ -1220,7 +1227,7 @@ struct MessageRow: View {
                                     KOKKeyCap(text: "⌘↩")
                                 }
                             }
-                            .buttonStyle(KOKTonalButtonStyle())
+                            .buttonStyle(KOKPrimaryButtonStyle(height: 26))
                             .help("替换回原处（⌘↩）；可在来源 App 按 ⌘Z 撤销")
                             .accessibilityLabel("替换回原处")
                         }
@@ -1250,7 +1257,7 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .kokCard()
+        .kokCard(padding: 16)
     }
 
     // MARK: - 普通助手回复

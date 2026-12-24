@@ -23,6 +23,16 @@ struct KoKApp: App {
             width: KOKSettingsWindow.defaultWidth,
             height: KOKSettingsWindow.defaultHeight
         )
+        // 系统默认的 Settings 场景窗口是标准标题栏，和我们自定义的全尺寸 chrome 不一致。
+        // 把 App 菜单里的「设置…」/⌘, 指到同一个自定义窗口，避免出现两套设置界面。
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") {
+                    appDelegate.showSettings(tab: .general)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 }
 
@@ -281,14 +291,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 width: KOKSettingsWindow.defaultWidth,
                 height: KOKSettingsWindow.defaultHeight
             ),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "KoK 设置"
-        // 设置窗口的内容是系统材质：侧栏与内容区各自透出桌面。
+        // Quiet Instrument：深色石墨玻璃 chrome + 暖白纸面内容，标题栏不再画一条实色底。
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isOpaque = false
         window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
         window.contentMinSize = NSSize(
             width: KOKSettingsWindow.minWidth,
             height: KOKSettingsWindow.minHeight

@@ -18,7 +18,6 @@ enum DebugPreviewRenderer {
         )
         for tab in SettingsTab.allCases {
             SettingsRouter.shared.tab = tab
-            // 设置侧栏使用原生 List；挂到离屏窗口后，AppKit-backed 行才会真正生成。
             renderInWindow(
                 SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
                 size: settingsSize,
@@ -107,9 +106,14 @@ enum DebugPreviewRenderer {
         hudModel.finishHint = "松开后落入当前光标"
         let hudVoice = VoiceInputService()
         hudVoice.debugConfigure(transcript: "这个 API 的 error 怎么解？", level: 0.62)
+        let hudHost = NSHostingView(rootView: VoiceTypingHUDView(model: hudModel, voice: hudVoice))
+        hudHost.layoutSubtreeIfNeeded()
         render(
             VoiceTypingHUDView(model: hudModel, voice: hudVoice),
-            size: NSSize(width: 380, height: 140),
+            size: NSSize(
+                width: VoiceTypingHUDMetrics.width,
+                height: max(VoiceTypingHUDMetrics.minHeight, hudHost.fittingSize.height)
+            ),
             to: "/tmp/kok-preview-hud.png"
         )
 
@@ -127,10 +131,10 @@ enum DebugPreviewRenderer {
         )
         let longHUDHost = NSHostingView(rootView: VoiceTypingHUDView(model: longHudModel, voice: longHudVoice))
         longHUDHost.layoutSubtreeIfNeeded()
-        let longHUDHeight = max(140, longHUDHost.fittingSize.height)
+        let longHUDHeight = max(VoiceTypingHUDMetrics.minHeight, longHUDHost.fittingSize.height)
         render(
             VoiceTypingHUDView(model: longHudModel, voice: longHudVoice),
-            size: NSSize(width: 380, height: longHUDHeight),
+            size: NSSize(width: VoiceTypingHUDMetrics.width, height: longHUDHeight),
             to: "/tmp/kok-preview-hud-long.png"
         )
     }

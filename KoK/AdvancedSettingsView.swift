@@ -38,7 +38,7 @@ struct AdvancedSettingsTab: View {
                 .accessibilityLabel("高级设置分类")
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, KOKSettings.pagePadding)
+            .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
             .padding(.top, 14)
             .padding(.bottom, 2)
             .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)

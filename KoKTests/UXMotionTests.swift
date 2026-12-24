@@ -143,10 +143,11 @@ final class UXMotionTests: XCTestCase {
         print(String(format: "KOK_PERF long-chat token update: baseline=%.2fms p50=%.2fms p95=%.2fms incrementalP95=%.2fms", baseline, p50, p95, incrementalP95))
         // 本地以 16.7ms 为一帧目标；共享 CI runner 跑 Debug + 离屏整页截图的
         // 固定成本与调度波动都远大于生产，只保留一个防病态回归的宽上限。
-        let isCI = ProcessInfo.processInfo.environment["CI"] == "true"
+        // Xcode 的测试进程不继承步骤里的 CI 环境变量；共享 runner 的账户名是 runner。
+        let isSharedRunner = NSUserName() == "runner"
         XCTAssertLessThan(
             incrementalP95,
-            isCI ? 250 : 16.7,
+            isSharedRunner ? 250 : 16.7,
             "单次 token 更新 + 重绘不应出现长任务"
         )
     }

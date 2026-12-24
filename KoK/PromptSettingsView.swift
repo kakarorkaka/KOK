@@ -2,7 +2,7 @@
 //  PromptSettingsView.swift
 //  KoK
 //
-//  设置 ▸ 提示词：翻译与对话两套系统提示词。
+//  设置 ▸ 高级 ▸ 提示词：翻译与对话两套系统提示词。
 //  拆成独立文件，便于单独预览，也和 EngineSettingsView 的组织方式一致。
 //
 
@@ -10,7 +10,7 @@ import SwiftUI
 
 // MARK: - Tab 3: 提示词设置
 
-struct PromptSettingsTab: View {
+struct PromptSettingsContent: View {
     @ObservedObject var manager = EngineManager.shared
     @State private var promptToReset: PromptToReset?
 
@@ -20,7 +20,7 @@ struct PromptSettingsTab: View {
     }
     
     var body: some View {
-        SettingsPage("提示词", subtitle: "翻译与对话的系统提示词") {
+        VStack(alignment: .leading, spacing: 0) {
             // ── 翻译提示词 ─────────────────────────────────────
             SettingsSectionHeader(
                 "翻译系统提示词",
@@ -59,6 +59,7 @@ struct PromptSettingsTab: View {
             }
             SettingsNote("对话不做变量替换。")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .confirmationDialog(
             promptToReset == .translate ? "恢复默认翻译提示词？" : "恢复默认对话提示词？",
             isPresented: Binding(

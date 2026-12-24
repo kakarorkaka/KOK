@@ -33,8 +33,7 @@ final class FunctionKeyMonitor {
 
     /// App 启动时调用：根据设置决定是否开始监听。
     func startIfEnabled() {
-        let enabled = UserDefaults.standard.object(forKey: "voice_typing_fn_enabled") as? Bool ?? true
-        setEnabled(enabled)
+        setEnabled(VoiceShortcutManager.shared.shortcut == .functionKey)
     }
 
     /// 设置页切换时调用。
@@ -51,7 +50,7 @@ final class FunctionKeyMonitor {
     /// 用户可能在 App 启动后才去授辅助功能权限；回到 App 时再试一次，
     /// 不要逼用户重启 KoK 才能用 Fn。
     func ensureRunningIfEnabled() {
-        let enabled = UserDefaults.standard.object(forKey: "voice_typing_fn_enabled") as? Bool ?? true
+        let enabled = VoiceShortcutManager.shared.shortcut == .functionKey
         guard enabled else { return }
         if !isEnabled {
             isEnabled = true
@@ -211,12 +210,12 @@ final class FunctionKeyMonitor {
                 return
             }
             Diagnostics.log("fn: down (\(source))")
-            VoiceTypingController.shared.functionKeyDown()
+            VoiceShortcutManager.shared.handleKeyDown()
         } else {
             guard physicalFnDown else { return }
             physicalFnDown = false
             Diagnostics.log("fn: up (\(source))")
-            VoiceTypingController.shared.functionKeyUp()
+            VoiceShortcutManager.shared.handleKeyUp()
         }
     }
 

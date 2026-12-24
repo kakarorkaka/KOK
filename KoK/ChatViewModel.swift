@@ -343,8 +343,8 @@ final class ChatViewModel: ObservableObject {
     
     var selectedEngineName: String {
         activeAction.usesTranslationPath
-            ? engineManager.selectedEngine?.name ?? "选择引擎"
-            : engineManager.selectedChatEngine?.name ?? "选择引擎"
+            ? engineManager.selectedEngine?.name ?? "选择服务"
+            : engineManager.selectedChatEngine?.name ?? "选择服务"
     }
     
     var canSend: Bool {
@@ -602,8 +602,8 @@ final class ChatViewModel: ObservableObject {
         guard let config else {
             setError(
                 action.usesTranslationPath
-                    ? "请先在设置中添加并选择一个翻译引擎"
-                    : "没有可用于「\(action.title)」的对话引擎，请先在设置中添加并启用一个",
+                    ? "请先在「设置 ▸ 服务」里选择一个翻译服务"
+                    : "没有可用于「\(action.title)」的对话服务，请先在「设置 ▸ 服务」里添加并启用一个",
                 action: .openEngineSettings
             )
             return false
@@ -658,7 +658,7 @@ final class ChatViewModel: ObservableObject {
                     // 连接很可能已经死了：清空连接池，免得后续每个请求都复用它继续挂
                     LLMClient.resetConnections()
                     self.setError(
-                        "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
+                        "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个服务。",
                         action: .retry
                     )
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.timeout)
@@ -866,8 +866,8 @@ final class ChatViewModel: ObservableObject {
             showNotice(newDirection == .auto ? "已切换为自动方向，正在重译…" : "正在译成 \(newDirection.title)…")
         } else {
             showNotice(newDirection == .auto
-                       ? "已切换为自动方向，但没有可用的翻译引擎"
-                       : "已切换为 \(newDirection.title)，但没有可用的翻译引擎")
+                       ? "已切换为自动方向，但没有可用的翻译服务"
+                       : "已切换为 \(newDirection.title)，但没有可用的翻译服务")
         }
     }
     
@@ -1174,7 +1174,7 @@ final class ChatViewModel: ObservableObject {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isStreaming, !isGeneratingImage else { return false }
         guard let config = engineManager.selectedChatEngine else {
-            setError("没有可用于对话的引擎，请先在设置中添加 OpenAI 兼容或 Gemini 引擎", action: .openEngineSettings)
+            setError("没有可用于对话的服务，请先在「设置 ▸ 服务」里添加并启用一个", action: .openEngineSettings)
             return false
         }
         
@@ -1919,7 +1919,7 @@ final class ChatViewModel: ObservableObject {
                 // 同上：连接可能已经死了，清空连接池
                 LLMClient.resetConnections()
                 self.setError(
-                    "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个引擎。",
+                    "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个服务。",
                     action: .retry
                 )
                 // 已经流出半截内容：这条回答不完整（与变换路径的 markTransformFailed 对齐）。

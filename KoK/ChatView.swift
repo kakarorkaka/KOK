@@ -361,7 +361,7 @@ struct ChatView: View {
     /// 引擎菜单：只管引擎。
     private var engineMenu: some View {
         Menu {
-            Section("引擎") {
+            Section("服务") {
                 EngineMenuContent(
                     groups: viewModel.engineManager.engineGroups(chatOnly: !viewModel.activeAction.usesTranslationPath),
                     selectedId: viewModel.activeAction.usesTranslationPath
@@ -387,7 +387,7 @@ struct ChatView: View {
         // 让它只占当前引擎名需要的宽度，其余区域交还给 HStack 的拖动手势。
         .fixedSize(horizontal: true, vertical: false)
         .tint(KOKColor.inkSecondary)
-        .help("切换引擎")
+        .help("切换服务")
     }
 
     /// 翻译方向单独一个菜单：当前方向一眼看得见，不用点开引擎菜单去找。

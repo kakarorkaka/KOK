@@ -29,8 +29,8 @@ final class VoiceTypingController {
 
         var title: String {
             switch self {
-            case .toggle: return "点按 Fn 开始 / 结束"
-            case .hold: return "按住 Fn 说话"
+            case .toggle: return "点按开始 / 再按结束"
+            case .hold: return "按住说话"
             }
         }
     }
@@ -74,9 +74,12 @@ final class VoiceTypingController {
         model.phase != .idle
     }
 
+    static var storedModeRawValue: String {
+        UserDefaults.standard.string(forKey: "voice_typing_fn_mode") ?? ""
+    }
+
     private var fnMode: FnMode {
-        let raw = UserDefaults.standard.string(forKey: "voice_typing_fn_mode") ?? ""
-        return FnMode(rawValue: raw) ?? .toggle
+        FnMode(rawValue: Self.storedModeRawValue) ?? .toggle
     }
 
     // MARK: - 热键
@@ -101,8 +104,9 @@ final class VoiceTypingController {
         isPressed = true
         recordingStartedAt = nil
         let isToggle = fnMode == .toggle
+        let triggerLabel = VoiceShortcutManager.shared.shortcut.displayString
         let escapeHint = Permissions.accessibilityTrusted ? " · Esc 取消" : ""
-        model.finishHint = (isToggle ? "再按 Fn 结束" : "松开后插入光标") + escapeHint
+        model.finishHint = (isToggle ? "再按 \(triggerLabel) 结束" : "松开后插入光标") + escapeHint
         Diagnostics.log("voice-typing: down target=\(target.localizedName ?? "unknown")")
         resetTask?.cancel()
         resetTask = nil
@@ -184,8 +188,8 @@ final class VoiceTypingController {
     // MARK: - Fn 入口
     // Fn 是单独监听的，按键的按下/松开最终都会落到这里。
 
-    func functionKeyDown() {
-        // 转写 / 整理期间再按一次 Fn = 收回这次听写，不插入、不写历史。
+    func voiceShortcutDown() {
+        // 转写 / 整理期间再按一次快捷键 = 收回这次听写，不插入、不写历史。
         if model.phase == .transcribing || model.phase == .polishing {
             cancel()
             return
@@ -203,7 +207,7 @@ final class VoiceTypingController {
         }
     }
 
-    func functionKeyUp() {
+    func voiceShortcutUp() {
         guard fnMode == .hold else { return }
         endSession()
     }
@@ -232,7 +236,7 @@ final class VoiceTypingController {
         let releaseAt = Date()
         let recordingStart = recordingStartedAt
         model.phase = .transcribing
-        model.finishHint = "再按 Fn 取消"
+        model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 取消"
 
         finalizeTask?.cancel()
         let taskId = UUID()
@@ -488,7 +492,7 @@ final class VoiceTypingController {
     private func fail(_ message: String) {
         model.phase = .failed
         model.message = message
-        model.finishHint = "再按 Fn 再试一次"
+        model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 再试一次"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.8)
@@ -500,7 +504,7 @@ final class VoiceTypingController {
         model.message = VoiceInputService.requiresSpeechPermission
             ? "没有麦克风或语音识别权限"
             : "没有麦克风权限"
-        model.finishHint = "再按 Fn 再试一次"
+        model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 再试一次"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.5)

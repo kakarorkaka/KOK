@@ -302,7 +302,7 @@ final class TranslationFlowTests: XCTestCase {
         viewModel.selectDirection(.ja)
 
         XCTAssertEqual(viewModel.direction, .ja, "方向已经切换")
-        XCTAssertEqual(viewModel.notice, "已切换为 日本語，但没有可用的翻译引擎", "没有引擎时不能说「正在译成 …」")
+        XCTAssertEqual(viewModel.notice, "已切换为 日本語，但没有可用的翻译服务", "没有引擎时不能说「正在译成 …」")
         XCTAssertEqual(viewModel.errorAction, .openEngineSettings, "给出「去设置」的动作")
         XCTAssertEqual(counter.value, 1, "没有引擎时不会再发翻译请求")
     }

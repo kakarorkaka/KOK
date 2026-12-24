@@ -156,4 +156,28 @@ final class HotKeyRegistrationTests: XCTestCase {
         manager.resume()
         XCTAssertEqual(system.made.filter(\.isPaused).count, 0)
     }
+
+    func testReassigningToAnOccupiedCombinationSwapsInsteadOfDuplicating() {
+        let system = FakeSystem()
+        let manager = makeManager(system)
+
+        guard let translate = manager.shortcut(for: .translate),
+              let chat = manager.shortcut(for: .chat) else {
+            return XCTFail("缺少默认快捷键")
+        }
+
+        // 其它用例共享 UserDefaults：先给这两个动作一个确定的起点，结束后还原。
+        manager.register(.translate, key: .two, modifiers: [.command])
+        manager.register(.chat, key: .three, modifiers: [.command])
+        defer {
+            manager.register(.translate, key: translate.key, modifiers: translate.modifiers)
+            manager.register(.chat, key: chat.key, modifiers: chat.modifiers)
+        }
+
+        let result = manager.assignShortcut(.translate, key: .three, modifiers: [.command])
+
+        XCTAssertEqual(result, .swapped(.chat))
+        XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, "⌘3")
+        XCTAssertEqual(manager.shortcut(for: .chat)?.displayString, "⌘2")
+    }
 }

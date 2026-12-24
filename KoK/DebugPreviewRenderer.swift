@@ -25,17 +25,20 @@ enum DebugPreviewRenderer {
                 to: "/tmp/kok-preview-settings-\(tab.rawValue).png"
             )
         }
-        SettingsRouter.shared.tab = .overview
-
-        // 窄窗口（最小尺寸）也要能看：概览页应自动折成上下布局。
-        let narrowSize = NSSize(
-            width: KOKSettingsWindow.minWidth,
-            height: KOKSettingsWindow.minHeight
+        SettingsRouter.shared.tab = .general
+        renderInWindow(
+            SettingsPage("提示词", subtitle: "系统提示词通常不用改") {
+                PromptSettingsContent()
+            }
+            .frame(width: settingsSize.width, height: settingsSize.height),
+            size: settingsSize,
+            to: "/tmp/kok-preview-settings-advanced-prompts.png"
         )
         renderInWindow(
-            SettingsView().frame(width: narrowSize.width, height: narrowSize.height),
-            size: narrowSize,
-            to: "/tmp/kok-preview-settings-overview-narrow.png"
+            OverviewSettingsTab()
+                .frame(width: settingsSize.width, height: settingsSize.height),
+            size: settingsSize,
+            to: "/tmp/kok-preview-settings-advanced-usage.png"
         )
 
         let addSheet = AddProviderSheet(

@@ -260,6 +260,8 @@ class HotKeyManager: ObservableObject {
         
         recordingAction = action
         onRecordingEnd = onEnd
+        // 录制任何快捷键时，语音输入自己的监听也不能抢键。
+        VoiceShortcutManager.shared.suspendTrigger()
         pause()
         
         autoAbandonTask?.cancel()
@@ -285,6 +287,7 @@ class HotKeyManager: ObservableObject {
         let callback = onRecordingEnd
         onRecordingEnd = nil
         resume()
+        VoiceShortcutManager.shared.resumeTrigger()
         callback?()
         return true
     }
@@ -292,7 +295,45 @@ class HotKeyManager: ObservableObject {
     func shortcut(for action: HotKeyAction) -> Shortcut? {
         shortcuts[action]
     }
-    
+
+    enum ShortcutAssignment: Equatable {
+        case applied
+        case swapped(HotKeyAction)
+        case swappedWithVoiceInput
+    }
+
+    /// 用户显式录制一个快捷键时调用：和 KoK 内其它动作撞键就直接交换，
+    /// 不让两个动作共享一个组合，也不把冲突留给用户。
+    @discardableResult
+    func assignShortcut(
+        _ action: HotKeyAction,
+        key: Key,
+        modifiers: NSEvent.ModifierFlags
+    ) -> ShortcutAssignment {
+        let normalized = modifiers.intersection(.deviceIndependentFlagsMask)
+        let candidate = Shortcut(key: key, modifiers: normalized)
+
+        if let voice = VoiceShortcutManager.shared.hotKeyShortcut,
+           voice.isSame(as: candidate) {
+            if let previous = shortcuts[action] {
+                register(action, key: key, modifiers: normalized)
+                VoiceShortcutManager.shared.adoptHotKey(key: previous.key, modifiers: previous.modifiers)
+                return .swappedWithVoiceInput
+            }
+        }
+
+        if let other = shortcuts.first(where: { $0.key != action && $0.value.isSame(as: candidate) })?.key {
+            if let previous = shortcuts[action] {
+                register(other, key: previous.key, modifiers: previous.modifiers)
+            }
+            register(action, key: key, modifiers: normalized)
+            return .swapped(other)
+        }
+
+        register(action, key: key, modifiers: normalized)
+        return .applied
+    }
+
     /// 录制快捷键时暂停所有监听，避免误触发
     func pause() {
         hotKeys.values.forEach { $0.isPaused = true }

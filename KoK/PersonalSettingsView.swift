@@ -2,8 +2,8 @@
 //  PersonalSettingsView.swift
 //  KoK
 //
-//  设置 ▸ 个人：我的语音、词典、本机保存和数据回顾。
-//  统计不是独立的“用量”页；它只作为最后的使用记录，不重复设置入口。
+//  设置 ▸ 个人：我的语音足迹、历史、词典与本机保存。
+//  最上面是“语音足迹”的情绪价值；下面是能找回、管理和清理的我的数据。
 //
 
 import AppKit
@@ -15,7 +15,6 @@ struct PersonalSettingsTab: View {
 
     @ObservedObject private var dictionary = VoiceDictionaryStore.shared
     @ObservedObject private var history = VoiceHistoryStore.shared
-    @ObservedObject private var results = ResultStore.shared
 
     @State private var stats = OverviewStats.empty()
     @State private var newTerm = ""
@@ -39,19 +38,16 @@ struct PersonalSettingsTab: View {
 
     var body: some View {
         SettingsPage("个人", subtitle: "你的语音、词典与本机数据") {
+            footprintSection
             historySection
             dictionarySection
             storageSection
-            usageSection
         }
         .onAppear { refreshStats() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshStats()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            refreshStats()
-        }
-        .onReceive(results.$records) { _ in
             refreshStats()
         }
         .confirmationDialog(
@@ -296,50 +292,22 @@ struct PersonalSettingsTab: View {
         )
     }
 
-    // MARK: - 使用记录
+    // MARK: - 语音足迹
 
-    private var usageSection: some View {
+    private var footprintSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("使用记录", hint: "最近 30 天")
-
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 12),
-                    GridItem(.flexible(), spacing: 12),
-                ],
-                spacing: 12
-            ) {
-                OverviewMetricCard(
-                    value: OverviewFormat.count(stats.voiceCount30d),
-                    unit: "次",
-                    title: "语音输入",
-                    help: "近 30 天语音输入的次数"
-                )
-                OverviewMetricCard(
-                    value: OverviewFormat.count(stats.spokenChars30d),
-                    unit: "字",
-                    title: "口述字数",
-                    help: "近 30 天语音识别出的原始字数（AI 整理前）"
-                )
-                OverviewMetricCard(
-                    value: OverviewFormat.count(stats.translationCount30d),
-                    unit: "条",
-                    title: "翻译记录",
-                    help: "近 30 天完成的翻译条数"
-                )
-                OverviewMetricCard(
-                    value: OverviewFormat.count(stats.usedAICount30d),
-                    unit: "次",
-                    title: "AI 整理",
-                    help: "近 30 天用 AI 整理过的语音输入次数"
-                )
-            }
-
-            OverviewActivityCard(stats: stats)
-                .padding(.top, 12)
-
-            SettingsNote("只统计次数、字数与时间；统计在本机，不记录转写文字。")
+            SettingsSectionHeader("语音足迹", hint: "最近 28 周")
+            VoiceFootprintCard(stats: stats)
+            SettingsNote("只统计语音输入的天数，不记录转写文字；全部在本机。")
         }
+    }
+
+    private func refreshStats() {
+        stats = OverviewStats.compute(
+            now: Date(),
+            voiceEvents: VoiceMetricsStore.shared.loadEvents(),
+            translationTimestamps: []
+        )
     }
 
     private var trimmedNewTerm: String {
@@ -351,17 +319,6 @@ struct PersonalSettingsTab: View {
         newTerm = ""
     }
 
-    private func refreshStats() {
-        let events = VoiceMetricsStore.shared.loadEvents()
-        let translations = results.records
-            .filter { $0.kind == .translate }
-            .map(\.timestamp)
-        stats = OverviewStats.compute(
-            now: Date(),
-            voiceEvents: events,
-            translationTimestamps: translations
-        )
-    }
 }
 
 // MARK: - 语音历史行
@@ -425,46 +382,9 @@ private struct VoiceHistoryRow: View {
     }
 }
 
-// MARK: - 指标卡片
-
-private struct OverviewMetricCard: View {
-    let value: String
-    let unit: String
-    let title: String
-    let help: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value)
-                    .font(KOKType.metric)
-                    .foregroundStyle(KOKColor.ink)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                if !unit.isEmpty {
-                    Text(unit)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-                Spacer(minLength: 0)
-            }
-
-            Text(title)
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
-        .settingsCard()
-        .help(help)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 // MARK: - 活跃热力图
 
-private struct OverviewActivityCard: View {
+private struct VoiceFootprintCard: View {
     let stats: OverviewStats
 
     private let cellSize: CGFloat = 14
@@ -472,16 +392,6 @@ private struct OverviewActivityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("语音活跃")
-                    .font(KOKType.control)
-                    .foregroundStyle(KOKColor.ink)
-                Spacer()
-                Text("最近 \(stats.weeks) 周")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkMuted)
-            }
-
             HStack(alignment: .top, spacing: 12) {
                 streakStat(value: "\(stats.activeDays)", label: "活跃天数")
                 streakStat(value: "\(stats.currentStreak)", label: "当前连续")
@@ -550,7 +460,7 @@ private struct OverviewActivityCard: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "语音活跃热力图，最近 \(stats.weeks) 周，共 \(stats.activeDays) 天有记录，当前连续 \(stats.currentStreak) 天，最长连续 \(stats.longestStreak) 天"
+            "语音足迹热力图，最近 \(stats.weeks) 周，共 \(stats.activeDays) 天有记录，当前连续 \(stats.currentStreak) 天，最长连续 \(stats.longestStreak) 天"
         )
     }
 
@@ -610,20 +520,5 @@ private struct OverviewActivityCard: View {
         return day.count > 0
             ? "\(dateText) · \(day.count) 次语音输入"
             : "\(dateText) · 无语音输入"
-    }
-}
-
-// MARK: - 格式
-
-private enum OverviewFormat {
-    static func count(_ value: Int) -> String {
-        if value >= 10000 {
-            let tenThousands = Double(value) / 10000
-            let text = tenThousands >= 10
-                ? String(format: "%.0f", tenThousands)
-                : String(format: "%.1f", tenThousands)
-            return text.replacingOccurrences(of: ".0", with: "") + "万"
-        }
-        return "\(value)"
     }
 }

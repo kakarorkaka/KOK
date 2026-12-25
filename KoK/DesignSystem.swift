@@ -179,7 +179,8 @@ enum KOKColor {
     static let inlineCodeBackground = Color(nsColor: .kokInlineCodeBackground)
     static let inlineCodeBorder = Color(nsColor: .kokInlineCodeBorder)
     static let disabledFill = Color(nsColor: .kokDisabledFill)
-    static let bubbleFill = Color.primary.opacity(0.065)
+    /// 对话气泡只用在不透明的深色主面板上，固定用浅色叠加，不跟随系统外观。
+    static let bubbleFill = Color.white.opacity(0.085)
 
     static let hairline = Color(nsColor: .kokHairline)
     static let borderStrong = Color(nsColor: .kokBorderStrong)
@@ -274,7 +275,7 @@ private extension NSColor {
 
     static let kokInk = kok(lightHex: 0x1C1A18, darkHex: 0xF2EFEA)
     static let kokSecondaryText = kok(lightHex: 0x625D57, darkHex: 0xB3ACA4)
-    static let kokMutedText = kok(lightHex: 0x6D6760, darkHex: 0x948D85)
+    static let kokMutedText = kok(lightHex: 0x6D6760, darkHex: 0xA39C94)
     static let kokWindowFallback = kok(lightHex: 0xFAF8F5, darkHex: 0x1B1917)
     static let kokSurface = kok(lightHex: 0xFCFBF9, darkHex: 0x24221F)
     static let kokSurfaceSubtle = kok(lightHex: 0xF3F0EB, darkHex: 0x1F1D1A)
@@ -390,6 +391,64 @@ struct KOKChromeGlassBackground: View {
             )
             shape.strokeBorder(
                 Color.white.opacity(increased ? 0.48 : 0.16),
+                lineWidth: increased ? 1.5 : 1
+            )
+        }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// 对话主面板：先用近乎不透明的暖石墨底锚定明暗，再让玻璃只提供轻微的透光与高光。
+///
+/// macOS 26 的 `glassEffect` 的 tint 只是染色，不是一块深色板：背后的桌面一浅，
+/// 整块面板就会变成中灰，而对话区固定用浅色文字，白字会被洗掉对比度。
+/// 所以这里不能只调 tint；必须先铺自己的深底，玻璃不再决定正文的可读性。
+struct KOKChatPanelBackground: View {
+    var cornerRadius: CGFloat = KOKRadius.window
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let increased = contrast == .increased
+        ZStack {
+            if !reduceTransparency {
+                if #available(macOS 26.0, *) {
+                    shape
+                        .fill(Color.black.opacity(0.001))
+                        .glassEffect(.regular.tint(Color.black.opacity(0.58)), in: shape)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
+            }
+
+            // 固定暖石墨：无论桌面是纯白还是深色，正文都落在这块深底上。
+            shape.fill(
+                LinearGradient(
+                    colors: [
+                        Color(nsColor: .kok(hex: 0x22201D)).opacity(reduceTransparency ? 1 : 0.95),
+                        Color(nsColor: .kok(hex: 0x151412)).opacity(reduceTransparency ? 1 : 0.96),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+            // 薄薄一层顶部高光；玻璃感来自边缘，而不是让壁纸决定对比度。
+            shape.fill(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.05),
+                        Color.clear,
+                        Color.black.opacity(0.10),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+            shape.strokeBorder(
+                Color.white.opacity(increased ? 0.42 : 0.14),
                 lineWidth: increased ? 1.5 : 1
             )
         }

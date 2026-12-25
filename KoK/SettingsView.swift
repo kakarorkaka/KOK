@@ -14,13 +14,14 @@ import ApplicationServices
 
 /// 设置窗口只把每天会改的东西放在前面；其余全部收进「高级」。
 enum SettingsTab: String, Hashable, CaseIterable {
-    case general, voice, engine, advanced
+    case general, voice, engine, profile, advanced
 
     var title: String {
         switch self {
         case .general: return "通用"
         case .voice: return "语音"
         case .engine: return "服务"
+        case .profile: return "个人"
         case .advanced: return "高级"
         }
     }
@@ -30,6 +31,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
         case .general: return "slider.horizontal.3"
         case .voice: return "waveform"
         case .engine: return "server.rack"
+        case .profile: return "person.crop.circle"
         case .advanced: return "ellipsis.circle"
         }
     }
@@ -39,10 +41,8 @@ enum SettingsTab: String, Hashable, CaseIterable {
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
     @Published var tab: SettingsTab = .general
-    /// 「高级」里的分段选择。用量页的「查看全部」等入口可以直接落到指定分段。
+    /// 「高级」里的分段选择。
     @Published var advancedSection: AdvancedSettingsSection = .voice
-    /// 一次性滚动目标：深链接到某个分段后再滚到具体分组，消费后清空。
-    @Published var pendingScrollID: String?
 }
 
 struct SettingsView: View {
@@ -69,6 +69,8 @@ struct SettingsView: View {
                         VoiceSettingsTab()
                     case .engine:
                         EngineSettingsTab()
+                    case .profile:
+                        PersonalSettingsTab()
                     case .advanced:
                         AdvancedSettingsTab()
                     }
@@ -121,13 +123,25 @@ private struct SettingsSidebar: View {
             .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(spacing: 4) {
-                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                ForEach(SettingsTab.allCases.filter { $0 != .advanced }, id: \.self) { tab in
                     SettingsSidebarItem(
                         tab: tab,
                         selection: $selection,
                         focusedTab: $focusedTab
                     )
                 }
+
+                Rectangle()
+                    .fill(KOKColor.chromeHairline)
+                    .frame(height: 1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+
+                SettingsSidebarItem(
+                    tab: .advanced,
+                    selection: $selection,
+                    focusedTab: $focusedTab
+                )
             }
             .padding(.horizontal, 12)
             .padding(.top, 28)

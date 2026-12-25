@@ -215,7 +215,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.button?.performClick(nil)
             statusItem?.menu = nil
         } else {
-            // 左键 → 打开设置概览；打开提问仍在右键菜单和全局快捷键里
+            // 左键 → 打开设置；打开提问仍在右键菜单和全局快捷键里
             showSettings(tab: .general)
         }
     }

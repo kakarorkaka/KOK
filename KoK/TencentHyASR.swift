@@ -86,7 +86,7 @@ enum TencentHyASRError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingConfiguration:
-            return "还没有配置腾讯云混元 ASR：请在「设置 ▸ 语音」填写 AppID、SecretID 和 SecretKey"
+            return "还没有配置腾讯云混元 ASR：请在「设置 ▸ 高级 ▸ 语音识别」填写 AppID、SecretID 和 SecretKey"
         case .invalidConfiguration:
             return "腾讯云混元 ASR 配置不完整，请检查 AppID、SecretID 和 SecretKey"
         case .connectionFailed(let detail):

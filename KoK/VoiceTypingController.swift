@@ -54,12 +54,16 @@ final class VoiceTypingController {
     private var finalizeTaskId: UUID?
     private var resetTask: Task<Void, Never>?
     private var maxDurationTask: Task<Void, Never>?
+    private var preparingHUDTask: Task<Void, Never>?
     private var isPressed = false
     private var targetApp: NSRunningApplication?
     private var recordingStartedAt: Date?
 
     /// 语音输入的整理不应该让用户觉得「卡住了」；超过这个时间就先插入原始转写。
     private static let polishTimeoutSeconds: TimeInterval = 8
+    /// 内置 ASR 的签名 + 握手通常只要几百毫秒；这么快就弹「准备中」HUD
+    /// 会变成一闪而过的干扰。等到真正超过这个时长，再显示等待状态。
+    static let preparingHUDDelay: TimeInterval = 0.5
 
     private init() {
         let model = VoiceTypingHUDModel()
@@ -110,7 +114,13 @@ final class VoiceTypingController {
         Diagnostics.log("voice-typing: down target=\(target.localizedName ?? "unknown")")
         resetTask?.cancel()
         resetTask = nil
-        hud.show()
+        preparingHUDTask?.cancel()
+        preparingHUDTask = nil
+        // 已授权时先不弹「准备中」：开始录音后再显示 listening HUD。
+        // 只有真的需要系统授权弹窗时才马上显示「等待授权」。
+        if model.phase == .requestingPermission || fnMode == .hold {
+            hud.show()
+        }
         escapeMonitor.start { [weak self] in
             self?.cancel()
         }
@@ -147,6 +157,12 @@ final class VoiceTypingController {
             }
 
             self.model.phase = .preparing
+            if isToggle {
+                // 点按模式：授权弹窗已结束，收起等待提示；快速启动时不闪「准备中」。
+                self.hud.hide()
+                self.schedulePreparingHUDIfNeeded()
+            }
+            // 按住模式保留真实的「准备中」：提前开口会丢掉开头几字。
 
             do {
                 try await self.voice.start(
@@ -157,8 +173,10 @@ final class VoiceTypingController {
                     self.voice.cancel()
                     return
                 }
+                self.cancelPreparingHUDTask()
                 self.recordingStartedAt = Date()
                 self.model.phase = .listening
+                if !self.hud.isVisible { self.hud.show() }
                 self.startMaxDurationTimer()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -490,11 +508,13 @@ final class VoiceTypingController {
     // MARK: - 失败与收尾
 
     private func fail(_ message: String) {
+        cancelPreparingHUDTask()
         model.phase = .failed
         model.message = message
         model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 再试一次"
         stopMaxDurationTimer()
         escapeMonitor.stop()
+        if !hud.isVisible { hud.show() }
         hud.hide(after: 1.8)
         scheduleReset(after: 2.0)
     }
@@ -525,6 +545,7 @@ final class VoiceTypingController {
 
     private func cancelPendingStart() {
         guard model.phase == .requestingPermission || model.phase == .preparing else { return }
+        cancelPreparingHUDTask()
         model.phase = .idle
         model.targetAppName = ""
         model.finishHint = ""
@@ -548,6 +569,7 @@ final class VoiceTypingController {
 
         startTask?.cancel()
         startTask = nil
+        cancelPreparingHUDTask()
         finalizeTask?.cancel()
         finalizeTask = nil
         finalizeTaskId = nil
@@ -593,6 +615,7 @@ final class VoiceTypingController {
 
     private func resetToIdle() {
         guard finalizeTask == nil else { return }
+        cancelPreparingHUDTask()
         stopMaxDurationTimer()
         model.phase = .idle
         model.message = ""
@@ -605,6 +628,24 @@ final class VoiceTypingController {
         escapeMonitor.stop()
         voice.cancel()
         hud.hide()
+    }
+
+    private func schedulePreparingHUDIfNeeded() {
+        preparingHUDTask?.cancel()
+        preparingHUDTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.preparingHUDDelay * 1_000_000_000))
+            guard !Task.isCancelled,
+                  let self,
+                  self.isPressed,
+                  self.model.phase == .preparing else { return }
+            self.hud.show()
+            self.preparingHUDTask = nil
+        }
+    }
+
+    private func cancelPreparingHUDTask() {
+        preparingHUDTask?.cancel()
+        preparingHUDTask = nil
     }
 
     private func startMaxDurationTimer() {

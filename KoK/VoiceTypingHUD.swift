@@ -268,6 +268,8 @@ final class VoiceTypingHUDController {
     private var hideTask: Task<Void, Never>?
     private var screenVisibleFrame: NSRect?
 
+    var isVisible: Bool { panel.isVisible }
+
     init(model: VoiceTypingHUDModel, voice: VoiceInputService) {
         let panel = NSPanel(
             contentRect: NSRect(

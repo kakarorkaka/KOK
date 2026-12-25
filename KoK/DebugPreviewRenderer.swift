@@ -33,14 +33,7 @@ enum DebugPreviewRenderer {
             size: settingsSize,
             to: "/tmp/kok-preview-settings-advanced-prompts.png"
         )
-        renderInWindow(
-            OverviewSettingsTab()
-                .frame(width: settingsSize.width, height: settingsSize.height),
-            size: settingsSize,
-            to: "/tmp/kok-preview-settings-advanced-usage.png"
-        )
-
-        // 「高级」四个分段连同上方的分段选择器一起看，单独页面看不出导航是否对齐。
+        // 「高级」分段连同上方的分段选择器一起看，单独页面看不出导航是否对齐。
         for section in AdvancedSettingsSection.allCases {
             SettingsRouter.shared.advancedSection = section
             SettingsRouter.shared.tab = .advanced
@@ -50,7 +43,7 @@ enum DebugPreviewRenderer {
                 to: "/tmp/kok-preview-settings-advanced-\(section.rawValue)-nav.png"
             )
         }
-        SettingsRouter.shared.advancedSection = .usage
+        SettingsRouter.shared.tab = .profile
         let narrowSize = NSSize(
             width: KOKSettingsWindow.minWidth,
             height: KOKSettingsWindow.minHeight
@@ -58,7 +51,13 @@ enum DebugPreviewRenderer {
         renderInWindow(
             SettingsView().frame(width: narrowSize.width, height: narrowSize.height),
             size: narrowSize,
-            to: "/tmp/kok-preview-settings-advanced-usage-narrow.png"
+            to: "/tmp/kok-preview-settings-profile-narrow.png"
+        )
+        let tallProfileSize = NSSize(width: settingsSize.width, height: 1600)
+        renderInWindow(
+            SettingsView().frame(width: tallProfileSize.width, height: tallProfileSize.height),
+            size: tallProfileSize,
+            to: "/tmp/kok-preview-settings-profile-tall.png"
         )
         SettingsRouter.shared.advancedSection = .voice
         SettingsRouter.shared.tab = .general

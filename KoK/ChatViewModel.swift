@@ -336,7 +336,7 @@ final class ChatViewModel: ObservableObject {
     private var lastSourceApp: NSRunningApplication?
     private let directionKey = "translation_direction"
     
-    /// 可选的对话持久化（默认关；开关在设置 ▸ 通用）
+    /// 可选的对话持久化（默认关；开关在「设置 ▸ 个人 ▸ 保存与清理」）
     private let conversationStore: ConversationStore
     private static let keepConversationKey = "keep_conversation"
     private var conversationSaveTask: Task<Void, Never>?
@@ -455,7 +455,7 @@ final class ChatViewModel: ObservableObject {
     enum ErrorAction: Equatable {
         /// 真的可以重试（流式失败 / 超时 / 空响应 / 网络）
         case retry
-        /// 去设置 ▸ 引擎（没有引擎、Key 无效、模型不存在）
+        /// 去设置 ▸ 服务（没有引擎、Key 无效、模型不存在）
         case openEngineSettings
         /// 去设置 ▸ 通用
         case openGeneralSettings
@@ -1024,7 +1024,7 @@ final class ChatViewModel: ObservableObject {
         copy(text)
     }
     
-    // MARK: - 可选的对话持久化（默认关，开关在设置 ▸ 通用）
+    // MARK: - 可选的对话持久化（默认关，开关在「设置 ▸ 个人」）
     
     var keepsConversation: Bool {
         UserDefaults.standard.bool(forKey: Self.keepConversationKey)

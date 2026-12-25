@@ -109,7 +109,7 @@ struct ChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            KOKChromeGlassBackground(cornerRadius: KOKRadius.window)
+            KOKChatPanelBackground(cornerRadius: KOKRadius.window)
         }
         .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .overlay(
@@ -1089,6 +1089,16 @@ struct MessageRow: View {
                                     style: .continuous
                                 )
                                 .fill(KOKColor.bubbleFill)
+                            )
+                            .overlay(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: KOKRadius.card,
+                                    bottomLeadingRadius: KOKRadius.card,
+                                    bottomTrailingRadius: 4,
+                                    topTrailingRadius: KOKRadius.card,
+                                    style: .continuous
+                                )
+                                .stroke(Color.white.opacity(0.07), lineWidth: 1)
                             )
                     }
                     }

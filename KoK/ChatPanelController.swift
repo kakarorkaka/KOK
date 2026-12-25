@@ -707,6 +707,24 @@ final class ChatPanelController: PanelController {
             height: Self.conversationHeight,
             to: "/tmp/kok-preview-chat.png"
         )
+
+        // 真机上面板会叠在桌面上：浅色壁纸最容易把玻璃洗成中灰。
+        // 离屏多渲染一张浅底合成图，避免只检查“透明底”而漏掉对比度。
+        let lightBackdrop = ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.98, green: 0.97, blue: 0.94), Color(red: 0.84, green: 0.89, blue: 0.93)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            ChatView(viewModel: chatVM)
+                .frame(width: preferredWidth - 32, height: Self.conversationHeight - 32)
+        }
+        .frame(width: preferredWidth, height: Self.conversationHeight)
+        renderPreview(
+            lightBackdrop,
+            height: Self.conversationHeight,
+            to: "/tmp/kok-preview-chat-light-backdrop.png"
+        )
         
         let voiceVM = ChatViewModel()
         voiceVM.prepareForNewOpening()

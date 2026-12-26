@@ -121,7 +121,7 @@ enum TencentHyASRError: LocalizedError {
     static func handshakeMessage(code: Int, message: String) -> String {
         // 腾讯云换引擎名期间会短暂拒绝某个 engine_model_type，这句话对用户没有意义。
         if message.lowercased().contains("engine_model_type") {
-            return "腾讯云暂时不接受内置混元引擎（engine_model_type），换旧引擎重试也没成功；稍后再试，或在「设置 ▸ 高级 ▸ 语音识别」切到「系统（本机）」"
+            return "腾讯云拒绝了这次连接：混元识别引擎只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 高级 ▸ 语音识别」切到「系统（本机）」"
         }
         switch code {
         case 4001:
@@ -151,6 +151,21 @@ enum TencentHyASRError: LocalizedError {
 }
 
 // MARK: - 签名 URL
+
+/// 腾讯云 ASR 专用会话：**不走系统代理**。
+///
+/// 混元 ASR 只对境内出口开放：实测同一个签名 URL，直连（出口 CN）握手返回 `code:0`，
+/// 走系统代理（出口 HK）返回 `4001 参数不合法 (Not support [engine_model_type: Hy-ASR])`。
+/// `URLSession.shared` 默认会跟随系统代理，所以这里必须显式清空代理字典，
+/// 否则只要用户开着 VPN / 代理，语音输入就会整体不可用。
+enum TencentHyASRNetwork {
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+}
 
 /// 腾讯云实时语音识别 WebSocket 的签名。
 ///
@@ -251,7 +266,7 @@ enum TencentHyASRBuiltinSigner {
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await TencentHyASRNetwork.session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 签名失败：没有收到响应")
             }
@@ -382,7 +397,7 @@ final class TencentHyASRLiveSession {
         currentLevel = 0
         lastLevelPublish = .distantPast
 
-        let socket = URLSession.shared.webSocketTask(with: url)
+        let socket = TencentHyASRNetwork.session.webSocketTask(with: url)
         self.socket = socket
         socket.resume()
 

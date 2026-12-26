@@ -157,8 +157,16 @@ final class VoiceInputService: ObservableObject {
         guard Self.microphoneAuthorized else { throw VoiceError.microphoneDenied }
 
         if VoiceRecognitionSettings.backend.sendsAudioToCloud {
-            try await startWithCloudASR(contextualStrings: contextualStrings)
-            return
+            do {
+                try await startWithCloudASR(contextualStrings: contextualStrings)
+                return
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                // 云端起不来就回落本机识别，保证「打开就能用」。
+                // 握手阶段失败时还没有开始采集，所以不会丢音频；前提是语音识别权限已授权。
+                guard Self.speechAuthorized else { throw error }
+                Diagnostics.log("voice: 云端 ASR 启动失败，回落本机识别：\(error.localizedDescription)")
+            }
         }
 
         guard Self.speechAuthorized else { throw VoiceError.speechDenied }

@@ -176,11 +176,14 @@ class UnifiedTranslationService {
             ? EngineConfig.defaultSystemPrompt
             : manager.globalSystemPrompt
         
-        return PromptTemplate.fill(
+        let filled = PromptTemplate.fill(
             template,
             targetLanguage: target.languageName,
             sourceLanguage: target.sourceName
         )
+        // 个人词典里的专有名词跟着进翻译提示词，整页 OCR 走同一条链路也一起受益。
+        guard let glossary = VoiceDictionaryStore.shared.promptBlock() else { return filled }
+        return filled + "\n\n" + glossary
     }
 }
 

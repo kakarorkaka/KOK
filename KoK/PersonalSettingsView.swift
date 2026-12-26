@@ -8,6 +8,7 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PersonalSettingsTab: View {
     @AppStorage("voice_history_retention_days") private var historyRetentionDays = VoiceHistoryStore.defaultRetentionDays
@@ -24,16 +25,38 @@ struct PersonalSettingsTab: View {
     @State private var confirmingDisableKeepConversation = false
     @State private var showingAllHistory = false
     @State private var showingAllDictionary = false
+    @State private var historyKeyword = ""
+    @State private var dictionaryKeyword = ""
+    @State private var confirmingDeleteFilteredHistory = false
+    @State private var exportFeedback: String?
 
     private let collapsedHistoryCount = 5
     private let collapsedDictionaryCount = 5
 
+    private var filteredHistoryEntries: [VoiceHistoryEntry] {
+        history.filtered(by: historyKeyword)
+    }
+
     private var visibleHistoryEntries: [VoiceHistoryEntry] {
-        showingAllHistory ? history.entries : Array(history.entries.prefix(collapsedHistoryCount))
+        let filtered = filteredHistoryEntries
+        return showingAllHistory ? filtered : Array(filtered.prefix(collapsedHistoryCount))
+    }
+
+    private var filteredDictionaryTerms: [String] {
+        dictionary.filtered(by: dictionaryKeyword)
     }
 
     private var visibleDictionaryTerms: [String] {
-        showingAllDictionary ? dictionary.terms : Array(dictionary.terms.prefix(collapsedDictionaryCount))
+        let filtered = filteredDictionaryTerms
+        return showingAllDictionary ? filtered : Array(filtered.prefix(collapsedDictionaryCount))
+    }
+
+    private var isFilteringHistory: Bool {
+        !historyKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isFilteringDictionary: Bool {
+        !dictionaryKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -49,6 +72,21 @@ struct PersonalSettingsTab: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             refreshStats()
+        }
+        .confirmationDialog(
+            "删除筛选出的 \(filteredHistoryEntries.count) 条语音记录？",
+            isPresented: $confirmingDeleteFilteredHistory,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                let targets = filteredHistoryEntries
+                history.remove(targets)
+                historyKeyword = ""
+                KOKAccessibility.announce("已删除 \(targets.count) 条语音记录")
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只删除本机记录，不可恢复；不保存录音。")
         }
         .confirmationDialog(
             "清空全部语音历史？",
@@ -128,14 +166,64 @@ struct PersonalSettingsTab: View {
                     }
                 } else {
                     VStack(spacing: 0) {
+                        SettingsRawRow {
+                            SettingsTextField(
+                                placeholder: "搜索语音内容或来源 App…",
+                                text: $historyKeyword
+                            )
+                            .accessibilityLabel("搜索语音记录")
+                        }
+
+                        SettingsRowDivider()
+                        SettingsRawRow(verticalPadding: 8) {
+                            HStack(spacing: 10) {
+                                Button {
+                                    copyHistory()
+                                } label: {
+                                    Label("复制全部", systemImage: "doc.on.doc")
+                                }
+                                .buttonStyle(KOKLinkButtonStyle())
+                                .disabled(history.entries.isEmpty)
+
+                                Button {
+                                    exportHistoryToFile()
+                                } label: {
+                                    Label("导出到文件…", systemImage: "square.and.arrow.down")
+                                }
+                                .buttonStyle(KOKLinkButtonStyle())
+                                .disabled(history.entries.isEmpty)
+
+                                Spacer(minLength: 0)
+
+                                if isFilteringHistory {
+                                    Button {
+                                        confirmingDeleteFilteredHistory = true
+                                    } label: {
+                                        Label("删除这 \(filteredHistoryEntries.count) 条", systemImage: "trash")
+                                    }
+                                    .buttonStyle(KOKLinkButtonStyle(color: KOKColor.danger))
+                                    .disabled(filteredHistoryEntries.isEmpty)
+                                }
+                            }
+                        }
+
+                        if visibleHistoryEntries.isEmpty {
+                            SettingsRowDivider()
+                            SettingsRawRow {
+                                Text("没有匹配「\(historyKeyword)」的记录")
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkMuted)
+                            }
+                        }
+
                         ForEach(Array(visibleHistoryEntries.enumerated()), id: \.element.id) { index, entry in
-                            if index > 0 { SettingsRowDivider() }
+                            SettingsRowDivider()
                             VoiceHistoryRow(entry: entry) {
                                 historyEntryToDelete = entry
                             }
                         }
 
-                        if history.entries.count > collapsedHistoryCount {
+                        if filteredHistoryEntries.count > collapsedHistoryCount {
                             SettingsRowDivider()
                             SettingsRawRow(verticalPadding: 8) {
                                 Button {
@@ -156,7 +244,7 @@ struct PersonalSettingsTab: View {
                     }
                 }
             }
-            SettingsNote("只保存最终文字、来源 App 和时间，不保存录音；超过保留时间会自动清理。")
+            SettingsNote("只保存最终文字、来源 App 和时间，不保存录音；超过保留时间会自动清理。导出的内容只写到你选的位置，不会上传。")
         }
     }
 
@@ -185,6 +273,13 @@ struct PersonalSettingsTab: View {
                         }
                     }
 
+                    SettingsRowDivider()
+                    SettingsToggleRow(
+                        "用于翻译、对话与整页翻译",
+                        subtitle: "把这些词作为术语表写进提示词，专有名词在各入口保持一致",
+                        isOn: glossaryBinding
+                    )
+
                     if dictionary.terms.isEmpty {
                         SettingsRowDivider()
                         SettingsRawRow {
@@ -193,6 +288,55 @@ struct PersonalSettingsTab: View {
                                 .foregroundStyle(KOKColor.inkMuted)
                         }
                     } else {
+                        SettingsRowDivider()
+                        SettingsRawRow {
+                            SettingsTextField(
+                                placeholder: "搜索词条…",
+                                text: $dictionaryKeyword
+                            )
+                            .accessibilityLabel("搜索词条")
+                        }
+
+                        SettingsRowDivider()
+                        SettingsRawRow(verticalPadding: 8) {
+                            HStack(spacing: 10) {
+                                Button {
+                                    importDictionaryFromClipboard()
+                                } label: {
+                                    Label("从剪贴板导入", systemImage: "doc.on.clipboard")
+                                }
+                                .buttonStyle(KOKLinkButtonStyle())
+
+                                Button {
+                                    copyDictionary()
+                                } label: {
+                                    Label("复制全部", systemImage: "doc.on.doc")
+                                }
+                                .buttonStyle(KOKLinkButtonStyle())
+
+                                Spacer(minLength: 0)
+
+                                if isFilteringDictionary {
+                                    Button {
+                                        deleteFilteredDictionaryTerms()
+                                    } label: {
+                                        Label("删除这 \(filteredDictionaryTerms.count) 个", systemImage: "trash")
+                                    }
+                                    .buttonStyle(KOKLinkButtonStyle(color: KOKColor.danger))
+                                    .disabled(filteredDictionaryTerms.isEmpty)
+                                }
+                            }
+                        }
+
+                        if visibleDictionaryTerms.isEmpty {
+                            SettingsRowDivider()
+                            SettingsRawRow {
+                                Text("没有匹配「\(dictionaryKeyword)」的词条")
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkMuted)
+                            }
+                        }
+
                         ForEach(visibleDictionaryTerms, id: \.self) { term in
                             SettingsRowDivider()
                             SettingsRawRow(verticalPadding: 6) {
@@ -237,7 +381,7 @@ struct PersonalSettingsTab: View {
                     }
                 }
             }
-            SettingsNote("最多 \(VoiceDictionaryStore.maxTerms) 个词；识别和 AI 整理时都会用到。")
+            SettingsNote("最多 \(VoiceDictionaryStore.maxTerms) 个词；语音识别、AI 整理和文本类请求都会用到。导入按行拆分，重复词会自动跳过。")
         }
     }
 
@@ -319,6 +463,60 @@ struct PersonalSettingsTab: View {
         newTerm = ""
     }
 
+
+    // MARK: - 导入 / 导出 / 批量
+
+    private var glossaryBinding: Binding<Bool> {
+        Binding(
+            get: { dictionary.appliesToText },
+            set: { dictionary.appliesToText = $0 }
+        )
+    }
+
+    private func copyHistory() {
+        guard KOKClipboard.copy(history.exportText()) else { return }
+        KOKAccessibility.announce("已复制全部语音记录")
+    }
+
+    private func copyDictionary() {
+        guard KOKClipboard.copy(dictionary.exportText()) else { return }
+        KOKAccessibility.announce("已复制全部词条")
+    }
+
+    private func importDictionaryFromClipboard() {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            KOKAccessibility.announce("剪贴板里没有文字")
+            return
+        }
+        let added = dictionary.importText(text)
+        KOKAccessibility.announce(added > 0 ? "已导入 \(added) 个词" : "没有新增词条")
+    }
+
+    private func deleteFilteredDictionaryTerms() {
+        let targets = filteredDictionaryTerms
+        guard !targets.isEmpty else { return }
+        for term in targets { dictionary.remove(term) }
+        dictionaryKeyword = ""
+        KOKAccessibility.announce("已删除 \(targets.count) 个词")
+    }
+
+    private func exportHistoryToFile() {
+        let text = history.exportText()
+        guard !text.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "KoK-语音历史.txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                KOKAccessibility.announce("已导出到文件")
+            } catch {
+                Diagnostics.log("personal: 导出语音历史失败 \(error.localizedDescription)")
+            }
+        }
+    }
 }
 
 // MARK: - 语音历史行

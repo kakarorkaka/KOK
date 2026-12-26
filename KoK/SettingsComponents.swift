@@ -466,8 +466,9 @@ struct SettingsTextField: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(
-                    focused ? KOKColor.borderStrong : KOKColor.hairline,
-                    lineWidth: 1
+                    // 焦点环必须一眼看得见：borderStrong 只有约 1.4:1，键盘用户等于没有焦点提示。
+                    focused ? KOKAccent.strong : KOKColor.hairline,
+                    lineWidth: focused ? 2 : 1
                 )
         )
         .kokAnimation(KOKMotion.feedback, value: focused)
@@ -494,8 +495,8 @@ struct SettingsTextEditor: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        focused ? KOKColor.borderStrong : KOKColor.hairline,
-                        lineWidth: 1
+                        focused ? KOKAccent.strong : KOKColor.hairline,
+                        lineWidth: focused ? 2 : 1
                     )
             )
             .focused($focused)

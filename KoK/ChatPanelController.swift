@@ -379,6 +379,20 @@ final class ChatPanelController: PanelController {
         }
     }
 
+    /// 首次引导的「试一次」：打开面板并预填一句示例，用户按回车就能看到第一次译文。
+    func presentOnboardingSample() {
+        viewModel.activeAction = .translate
+        viewModel.input = "Hello, this is a quick test. 你好，这是一次快速试用。"
+        resizeForConversation()
+        if !isVisible {
+            showWindow(activate: true)
+        } else {
+            panel?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        }
+        viewModel.requestFocus()
+    }
+
     // MARK: - 入口二：⌘3（点按打开 / 按住说话）
     
     /// 打开面板并聚焦输入框。已可见时只聚焦、不关闭——

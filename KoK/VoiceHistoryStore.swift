@@ -98,6 +98,37 @@ final class VoiceHistoryStore: ObservableObject {
         }
     }
 
+    /// 批量删除（个人页「删除筛选结果」用）。
+    func remove(_ targets: [VoiceHistoryEntry]) {
+        guard !targets.isEmpty else { return }
+        let ids = Set(targets.map(\.id))
+        let before = entries.count
+        entries.removeAll { ids.contains($0.id) }
+        if entries.count != before {
+            save()
+        }
+    }
+
+    /// 按关键词过滤：匹配文字或来源 App。
+    func filtered(by keyword: String) -> [VoiceHistoryEntry] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return entries }
+        return entries.filter {
+            $0.text.localizedCaseInsensitiveContains(trimmed)
+                || $0.targetApp.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    /// 导出成可读的纯文本，方便备份和迁移。
+    func exportText() -> String {
+        entries.map { entry in
+            let stamp = entry.createdAt.formatted(date: .numeric, time: .shortened)
+            let app = entry.targetApp.isEmpty ? "未知 App" : entry.targetApp
+            return "[\(stamp)] \(app)\n\(entry.text)"
+        }
+        .joined(separator: "\n\n")
+    }
+
     func clear() {
         guard !entries.isEmpty else { return }
         entries.removeAll()
@@ -125,22 +156,29 @@ final class VoiceHistoryStore: ObservableObject {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let decoded = try? decoder.decode([VoiceHistoryEntry].self, from: data) else {
-            return
+        let store = SafeFileStore(url: fileURL)
+        let result = store.read { data in
+            (try? decoder.decode([VoiceHistoryEntry].self, from: data)) != nil
+        }
+        guard let data = result.data,
+              let decoded = try? decoder.decode([VoiceHistoryEntry].self, from: data)
+        else { return }
+        if result.recoveredFromBackup {
+            Diagnostics.log("voice-history: 主文件损坏，已从备份恢复 \(decoded.count) 条")
         }
         entries = decoded.sorted { $0.createdAt > $1.createdAt }
     }
 
     private func save() {
-        let directory = fileURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(entries) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            try SafeFileStore(url: fileURL).write(data)
+        } catch {
+            Diagnostics.log("voice-history: 保存失败 \(error.localizedDescription)")
+        }
     }
 }

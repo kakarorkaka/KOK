@@ -58,10 +58,11 @@ final class ScreenshotToolbarModel: ObservableObject {
 struct ScreenshotToolbarView: View {
     @ObservedObject var model: ScreenshotToolbarModel
 
-    private let inkColor = Color(red: 0.12, green: 0.13, blue: 0.16)
-    private let accent = Color(red: 0.12, green: 0.13, blue: 0.16)
-    private let green = Color(red: 0.15, green: 0.74, blue: 0.36)
-    private let red = Color(red: 0.93, green: 0.19, blue: 0.18)
+    // 工具条属于 Quiet Instrument 的 chrome：固定深色，文字固定浅色。
+    // 录音红只留给语音波形，所以「取消」用中性色，「确认」用语义绿。
+    private let inkColor = KOKColor.chromeText
+    private let accent = KOKColor.chromeText
+    private let green = KOKColor.success
 
     var body: some View {
         HStack(spacing: 3) {
@@ -113,7 +114,7 @@ struct ScreenshotToolbarView: View {
             iconButton("square.and.arrow.down", title: "保存") {
                 model.save()
             }
-            iconButton("xmark", title: "取消", tint: red, selected: false) {
+            iconButton("xmark", title: "取消", selected: false) {
                 model.cancel()
             }
             confirmButton
@@ -121,12 +122,12 @@ struct ScreenshotToolbarView: View {
         .padding(.horizontal, 2)
         .frame(height: 30)
         .fixedSize()
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 
     private var separator: some View {
         RoundedRectangle(cornerRadius: 0.5)
-            .fill(Color.black.opacity(0.10))
+            .fill(KOKColor.chromeHairline)
             .frame(width: 1, height: 20)
             .padding(.horizontal, 5)
     }
@@ -158,14 +159,14 @@ struct ScreenshotToolbarView: View {
                 .frame(width: 16, height: 16)
                 .overlay(
                     Circle()
-                        .stroke(Color.black.opacity(0.18), lineWidth: 0.8)
+                        .stroke(Color.white.opacity(0.45), lineWidth: 0.8)
                 )
         }
         .buttonStyle(
             ScreenshotColorButtonStyle(selected: model.selectedInk == ink)
         )
-        .help("标注颜色")
-        .accessibilityLabel("标注颜色")
+        .help("标注颜色：\(ink.accessibilityName)")
+        .accessibilityLabel("标注颜色：\(ink.accessibilityName)")
         .accessibilityAddTraits(model.selectedInk == ink ? .isSelected : [])
     }
 
@@ -204,7 +205,7 @@ struct ScreenshotToolbarView: View {
             )
         )
         .disabled(disabled)
-        .opacity(disabled ? 0.32 : 1)
+        .opacity(disabled ? 0.42 : 1)
         .help(title)
         .accessibilityLabel(title)
     }
@@ -261,16 +262,16 @@ private struct ScreenshotIconButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(selected ? tint : Color.black.opacity(0.78))
+                .foregroundStyle(selected ? tint : KOKColor.chromeTextSecondary)
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(
                             selected
-                                ? tint.opacity(0.13)
+                                ? KOKColor.chromeFillStrong
                                 : (configuration.isPressed
-                                    ? Color.black.opacity(0.08)
-                                    : (hovering ? Color.black.opacity(0.06) : Color.clear))
+                                    ? KOKColor.chromeFillStrong
+                                    : (hovering ? KOKColor.chromeFill : Color.clear))
                         )
                 )
                 .onHover { if hovering != $0 { hovering = $0 } }
@@ -300,14 +301,14 @@ private struct ScreenshotColorButtonStyle: ButtonStyle {
                     Circle()
                         .fill(
                             configuration.isPressed
-                                ? Color.black.opacity(0.08)
-                                : (hovering ? Color.black.opacity(0.06) : Color.clear)
+                                ? KOKColor.chromeFillStrong
+                                : (hovering ? KOKColor.chromeFill : Color.clear)
                         )
                 )
                 .overlay(
                     Circle()
                         .stroke(
-                            selected ? Color.black.opacity(0.68) : Color.clear,
+                            selected ? Color.white.opacity(0.85) : Color.clear,
                             lineWidth: 1.5
                         )
                 )
@@ -338,10 +339,10 @@ private struct ScreenshotWidthButtonStyle: ButtonStyle {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(
                             selected
-                                ? Color.black.opacity(0.10)
+                                ? KOKColor.chromeFillStrong
                                 : (configuration.isPressed
-                                    ? Color.black.opacity(0.08)
-                                    : (hovering ? Color.black.opacity(0.05) : Color.clear))
+                                    ? KOKColor.chromeFillStrong
+                                    : (hovering ? KOKColor.chromeFill : Color.clear))
                         )
                 )
                 .onHover { if hovering != $0 { hovering = $0 } }
@@ -390,7 +391,7 @@ private extension NSColor {
 
 // MARK: - AppKit 承载
 
-/// 工具栏在悬浮选区里的 AppKit 容器：圆角白底、阴影，内部尺寸跟随 SwiftUI。
+/// 工具栏在悬浮选区里的 AppKit 容器：圆角石墨底、阴影，内部尺寸跟随 SwiftUI。
 @MainActor
 final class ScreenshotToolbarHostView: NSView {
     static let horizontalPadding: CGFloat = 10
@@ -402,7 +403,7 @@ final class ScreenshotToolbarHostView: NSView {
         let hostingView = NSHostingView(
             rootView: AnyView(ScreenshotToolbarView(model: model).fixedSize())
         )
-        hostingView.appearance = NSAppearance(named: .aqua)
+        hostingView.appearance = NSAppearance(named: .darkAqua)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         hostingView.translatesAutoresizingMaskIntoConstraints = true
@@ -412,9 +413,10 @@ final class ScreenshotToolbarHostView: NSView {
 
         wantsLayer = true
         layer?.cornerRadius = 12
-        layer?.backgroundColor = NSColor.white.cgColor
+        // 固定石墨底：工具条不再跟随系统外观变白，浅色桌面下白字也不会失去对比。
+        layer?.backgroundColor = NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1).cgColor
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.black.withAlphaComponent(0.10).cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.24

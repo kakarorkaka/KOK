@@ -39,6 +39,19 @@ struct ScreenshotInk: Equatable, Hashable {
     static let palette: [ScreenshotInk] = [
         .red, .yellow, .green, .blue, .white, .black,
     ]
+
+    /// 无障碍朗读用：六个色板原来共用同一个标签，读屏分不出选了哪个颜色。
+    var accessibilityName: String {
+        switch self {
+        case .red: return "红"
+        case .yellow: return "黄"
+        case .green: return "绿"
+        case .blue: return "蓝"
+        case .white: return "白"
+        case .black: return "黑"
+        default: return "自定义"
+        }
+    }
 }
 
 // MARK: - 工具

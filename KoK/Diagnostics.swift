@@ -21,7 +21,8 @@ enum Diagnostics {
     
     private static var logURL: URL { directory.appendingPathComponent("diagnostics.log") }
     
-    private static var isEnabled: Bool {
+    /// 诊断日志当前是否开启（健康中心要显示这个状态）。
+    static var isEnabled: Bool {
         FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("diagnostics.enabled").path
         )

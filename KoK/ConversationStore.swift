@@ -96,19 +96,25 @@ final class ConversationStore {
             return
         }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(messages).write(to: fileURL, options: .atomic)
+            try SafeFileStore(url: fileURL).write(encoder.encode(messages))
         } catch {
             Diagnostics.log("conversation: 保存失败 \(error.localizedDescription)")
         }
     }
     
     func load() -> [StoredMessage] {
-        guard let data = try? Data(contentsOf: fileURL),
+        let store = SafeFileStore(url: fileURL)
+        let result = store.read { data in
+            (try? JSONSerialization.jsonObject(with: data) as? [Any]) != nil
+        }
+        guard let data = result.data,
               let items = try? JSONSerialization.jsonObject(with: data) as? [Any]
         else { return [] }
+        if result.recoveredFromBackup {
+            Diagnostics.log("conversation: 主文件损坏，已从备份恢复")
+        }
         
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -127,7 +133,7 @@ final class ConversationStore {
     }
     
     func delete() {
-        try? FileManager.default.removeItem(at: fileURL)
+        SafeFileStore(url: fileURL).remove()
     }
 }
 

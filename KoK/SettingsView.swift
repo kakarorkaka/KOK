@@ -326,6 +326,8 @@ struct GeneralSettingsTab: View {
             }
             SettingsNote("录音在混元 ASR 下会发送到腾讯云；开启 AI 整理时，转写会发给当前对话服务。屏幕录制授权后需要重新打开 KoK。")
 
+            HealthCenterSection()
+
             SettingsSectionHeader("启动")
             SettingsCard {
                 VStack(spacing: 0) {

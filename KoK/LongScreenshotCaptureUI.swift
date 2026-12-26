@@ -57,7 +57,7 @@ private struct LongScreenshotLivePreviewView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.075, green: 0.08, blue: 0.09)
+            Color(nsColor: NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1))
 
             if let preview = model.previewImage {
                 Image(nsImage: preview)
@@ -94,8 +94,8 @@ private struct LongScreenshotLivePreviewView: View {
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(
                 model.statusIsWarning
-                    ? Color.orange
-                    : Color.white.opacity(0.92)
+                    ? KOKColor.warning
+                    : KOKColor.chromeText
             )
             .lineLimit(1)
             .padding(.horizontal, 8)
@@ -197,7 +197,7 @@ private final class LongScreenshotSelectionOverlayView: NSView {
 
         let inner = NSBezierPath(rect: selection)
         inner.lineWidth = 2
-        NSColor(srgbRed: 0.13, green: 0.78, blue: 0.40, alpha: 1).setStroke()
+        NSColor(srgbRed: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255, alpha: 1).setStroke()
         inner.stroke()
     }
 
@@ -339,8 +339,9 @@ private struct LongScreenshotActionBarView: View {
     let onCancel: () -> Void
     let onFinish: () -> Void
 
-    private let ink = Color(red: 0.12, green: 0.13, blue: 0.16)
-    private let green = Color(red: 0.13, green: 0.78, blue: 0.40)
+    // 操作条属于 chrome：固定深色；绿色只表示「完成」这一个语义。
+    private let ink = KOKColor.chromeText
+    private let green = KOKColor.success
 
     var body: some View {
         HStack(spacing: 2) {
@@ -369,13 +370,13 @@ private struct LongScreenshotActionBarView: View {
         .padding(6)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white)
+                .fill(Color(nsColor: NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1)))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.10), lineWidth: 1)
+                .stroke(Color.white.opacity(0.14), lineWidth: 1)
         )
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 
     private func iconButton(

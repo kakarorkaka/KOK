@@ -2159,8 +2159,9 @@ final class ChatViewModel: ObservableObject {
     /// 问答用设置里的对话提示词（生图服务可用时附加路由规则）；
     /// 总结 / 润色用动作自带的提示词。
     private func activeSystemPrompt() -> String {
+        var prompt: String
         if activeAction == .chat {
-            var prompt = engineManager.chatSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            prompt = engineManager.chatSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             // 生图服务可用时才附加路由规则，避免没有生图 Key 时模型白打标记
             if Self.imageGenerationEnabled,
                !engineManager.imageGenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2168,9 +2169,14 @@ final class ChatViewModel: ObservableObject {
                     ? ImageGenIntentMarker.routingInstruction
                     : prompt + "\n\n" + ImageGenIntentMarker.routingInstruction
             }
-            return prompt
+        } else {
+            prompt = activeAction.systemPrompt
         }
-        return activeAction.systemPrompt
+        // 术语表对问答、总结、润色同样生效：同一个专有名词在所有入口写法一致。
+        if let glossary = VoiceDictionaryStore.shared.promptBlock() {
+            prompt = prompt.isEmpty ? glossary : prompt + "\n\n" + glossary
+        }
+        return prompt
     }
     
     /// 请求体 = 动作提示词 + 最近若干轮，且保证以 user 开头。

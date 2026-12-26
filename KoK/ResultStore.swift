@@ -197,20 +197,26 @@ final class ResultStore: ObservableObject {
     
     private func save() {
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(records).write(to: storeURL, options: .atomic)
+            try SafeFileStore(url: storeURL).write(encoder.encode(records))
         } catch {
             Diagnostics.log("results: 保存失败 \(error.localizedDescription)")
         }
     }
     
     private func load() {
-        guard let data = try? Data(contentsOf: storeURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let decoded = try? decoder.decode([Record].self, from: data) else { return }
+        let result = SafeFileStore(url: storeURL).read { data in
+            (try? decoder.decode([Record].self, from: data)) != nil
+        }
+        guard let data = result.data,
+              let decoded = try? decoder.decode([Record].self, from: data)
+        else { return }
+        if result.recoveredFromBackup {
+            Diagnostics.log("results: 主文件损坏，已从备份恢复 \(decoded.count) 条")
+        }
         records = decoded
     }
     

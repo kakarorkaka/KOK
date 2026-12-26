@@ -229,6 +229,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             
             let popover = NSPopover()
             popover.behavior = .transient
+            // 尊重「减少动态效果」：系统设置里关掉动画的用户不该被弹出动画打扰。
+            popover.animates = !KOKWindowMotion.prefersReducedMotion
             popover.contentViewController = NSHostingController(
                 rootView: OnboardingView(
                     onOpenSettings: { [weak self] tab in
@@ -239,6 +241,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     onDismiss: { [weak self] in
                         self?.markOnboardingShown()
                         self?.onboardingPopover?.close()
+                    },
+                    onTrySample: { [weak self] in
+                        self?.markOnboardingShown()
+                        self?.onboardingPopover?.close()
+                        ChatPanelController.shared.presentOnboardingSample()
                     }
                 )
             )

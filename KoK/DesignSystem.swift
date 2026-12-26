@@ -363,24 +363,26 @@ struct KOKChromeGlassBackground: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let increased = contrast == .increased
         ZStack {
-            if reduceTransparency {
-                // 降低透明度开启时不再用系统材质，直接给不透明石墨底，保证白字始终有足够对比。
-                shape.fill(
-                    LinearGradient(
-                        colors: [
-                            Color(nsColor: .kok(hex: 0x25282E)),
-                            Color(nsColor: .kok(hex: 0x111317)),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+            // 先铺近乎不透明的石墨底：glassEffect 的 tint 只是染色，桌面一浅整块就会变中灰，
+            // 而 chrome 上的文字是固定白色。玻璃只负责透光与高光，不再决定可读性。
+            shape.fill(
+                LinearGradient(
+                    colors: [
+                        Color(nsColor: .kok(hex: 0x25282E)).opacity(reduceTransparency ? 1 : 0.95),
+                        Color(nsColor: .kok(hex: 0x111317)).opacity(reduceTransparency ? 1 : 0.97),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-            } else if #available(macOS 26.0, *) {
-                shape
-                    .fill(Color.black.opacity(0.001))
-                    .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: shape)
-            } else {
-                shape.fill(.ultraThinMaterial)
+            )
+            if !reduceTransparency {
+                if #available(macOS 26.0, *) {
+                    shape
+                        .fill(Color.black.opacity(0.001))
+                        .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: shape)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
             }
             shape.fill(
                 LinearGradient(
@@ -468,25 +470,27 @@ struct KOKWarmGlassBackground: View {
         let isDark = colorScheme == .dark
         let increased = contrast == .increased
         ZStack {
-            if reduceTransparency {
-                shape.fill(
-                    LinearGradient(
-                        colors: isDark
-                            ? [KOKColor.surface, KOKColor.paperBottom]
-                            : [KOKColor.paperTop, KOKColor.paperBottom],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+            // 深色分支同样要先铺底：只靠 tint 的玻璃在浅色桌面上会把 HUD 文字洗掉。
+            shape.fill(
+                LinearGradient(
+                    colors: isDark
+                        ? [KOKColor.surface.opacity(reduceTransparency ? 1 : 0.92), KOKColor.paperBottom.opacity(reduceTransparency ? 1 : 0.94)]
+                        : [KOKColor.paperTop.opacity(reduceTransparency ? 1 : 0.92), KOKColor.paperBottom.opacity(reduceTransparency ? 1 : 0.86)],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-            } else if #available(macOS 26.0, *) {
-                shape
-                    .fill(Color.black.opacity(0.001))
-                    .glassEffect(
-                        .regular.tint(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.72)),
-                        in: shape
-                    )
-            } else {
-                shape.fill(.ultraThinMaterial)
+            )
+            if !reduceTransparency {
+                if #available(macOS 26.0, *) {
+                    shape
+                        .fill(Color.black.opacity(0.001))
+                        .glassEffect(
+                            .regular.tint(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.72)),
+                            in: shape
+                        )
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
             }
             shape.fill(
                 LinearGradient(

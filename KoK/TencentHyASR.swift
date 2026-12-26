@@ -60,13 +60,24 @@ enum VoiceRecognitionSettings {
     }
 
     /// nil = 还没填完整。选 Hy-ASR 但没有配置时，语音启动会给出明确错误。
+    ///
+    /// 凭据走安全存储；旧版本写在 UserDefaults 里的明文会在第一次读取时迁移。
     static var tencentConfiguration: TencentHyASRConfiguration? {
+        let credentials = SecureCredentials.shared
         let config = TencentHyASRConfiguration(
-            appID: UserDefaults.standard.string(forKey: tencentAppIDKey) ?? "",
-            secretID: UserDefaults.standard.string(forKey: tencentSecretIDKey) ?? "",
-            secretKey: UserDefaults.standard.string(forKey: tencentSecretKeyKey) ?? ""
+            appID: credentials.value(for: CredentialAccount.tencentAppID, legacyKey: tencentAppIDKey) ?? "",
+            secretID: credentials.value(for: CredentialAccount.tencentSecretID, legacyKey: tencentSecretIDKey) ?? "",
+            secretKey: credentials.value(for: CredentialAccount.tencentSecretKey, legacyKey: tencentSecretKeyKey) ?? ""
         )
         return config.isComplete ? config : nil
+    }
+
+    /// 设置页写凭据的唯一入口：写安全存储，并清掉旧明文。
+    static func setTencentConfiguration(appID: String, secretID: String, secretKey: String) {
+        let credentials = SecureCredentials.shared
+        credentials.setValue(appID, for: CredentialAccount.tencentAppID, legacyKey: tencentAppIDKey)
+        credentials.setValue(secretID, for: CredentialAccount.tencentSecretID, legacyKey: tencentSecretIDKey)
+        credentials.setValue(secretKey, for: CredentialAccount.tencentSecretKey, legacyKey: tencentSecretKeyKey)
     }
 }
 

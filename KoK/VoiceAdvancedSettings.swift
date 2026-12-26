@@ -15,9 +15,10 @@ struct VoiceAdvancedSettings: View {
     @AppStorage("voice_typing_app_tone") private var voiceTypingAppTone = true
     @AppStorage("voice_typing_disable_thinking") private var disableThinking = true
     @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
-    @AppStorage(VoiceRecognitionSettings.tencentAppIDKey) private var tencentAppID = ""
-    @AppStorage(VoiceRecognitionSettings.tencentSecretIDKey) private var tencentSecretID = ""
-    @AppStorage(VoiceRecognitionSettings.tencentSecretKeyKey) private var tencentSecretKey = ""
+    /// 腾讯云凭据走安全存储（Keychain），不再放在 UserDefaults 里。
+    @State private var tencentAppID = ""
+    @State private var tencentSecretID = ""
+    @State private var tencentSecretKey = ""
 
     @ObservedObject private var engineManager = EngineManager.shared
     @State private var metricsSummary: VoiceMetricsSummary?
@@ -37,6 +38,22 @@ struct VoiceAdvancedSettings: View {
         case .builtinHyASR: return "KoK 内置 · 实时流式"
         case .tencentHyASR: return "腾讯云 · 实时流式"
         }
+    }
+
+    /// 三个字段写回安全存储；任一字段变化都整体落盘。
+    private func persistTencentCredentials() {
+        VoiceRecognitionSettings.setTencentConfiguration(
+            appID: tencentAppID,
+            secretID: tencentSecretID,
+            secretKey: tencentSecretKey
+        )
+    }
+
+    private func loadTencentCredentials() {
+        let credentials = SecureCredentials.shared
+        tencentAppID = credentials.value(for: CredentialAccount.tencentAppID, legacyKey: VoiceRecognitionSettings.tencentAppIDKey) ?? ""
+        tencentSecretID = credentials.value(for: CredentialAccount.tencentSecretID, legacyKey: VoiceRecognitionSettings.tencentSecretIDKey) ?? ""
+        tencentSecretKey = credentials.value(for: CredentialAccount.tencentSecretKey, legacyKey: VoiceRecognitionSettings.tencentSecretKeyKey) ?? ""
     }
 
     private var tencentHyASRConfigured: Bool {
@@ -195,7 +212,13 @@ struct VoiceAdvancedSettings: View {
             }
             SettingsNote("只记录耗时、token 数、目标 App、模型和结果，不记录转写文字；全部在本机。")
         }
-        .onAppear { refreshMetrics() }
+        .onAppear {
+            loadTencentCredentials()
+            refreshMetrics()
+        }
+        .onChange(of: tencentAppID) { _, _ in persistTencentCredentials() }
+        .onChange(of: tencentSecretID) { _, _ in persistTencentCredentials() }
+        .onChange(of: tencentSecretKey) { _, _ in persistTencentCredentials() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshMetrics()
         }

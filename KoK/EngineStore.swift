@@ -409,6 +409,11 @@ class EngineManager: ObservableObject {
     
     private var cancellables = Set<AnyCancellable>()
     
+    private let credentials: SecureCredentials
+    private let defaults: UserDefaults
+    /// 本次启动从明文迁进安全存储的凭据条数（诊断 / 健康检查用）。
+    private(set) var securedCredentialCount = 0
+
     private let providersKey = "provider_store_v2"
     /// 旧版扁平结构，仅用于一次性迁移
     private static let legacyEnginesKey = "engine_configs"
@@ -419,16 +424,19 @@ class EngineManager: ObservableObject {
     private let chatPromptKey = "chat_system_prompt"
     private let globalPromptKey = "global_system_prompt"
     
-    private init() {
-        let storedPrompt = UserDefaults.standard.string(forKey: globalPromptKey)
+    init(credentials: SecureCredentials = .shared, defaults: UserDefaults = .standard) {
+        self.credentials = credentials
+        self.defaults = defaults
+
+        let storedPrompt = defaults.string(forKey: globalPromptKey)
         if let storedPrompt, EngineConfig.isRetiredDefaultSystemPrompt(storedPrompt) {
             // 没改过提示词的老用户跟着升级；自己改过的提示词不动。
             self.globalSystemPrompt = EngineConfig.defaultSystemPrompt
-            UserDefaults.standard.set(EngineConfig.defaultSystemPrompt, forKey: globalPromptKey)
+            defaults.set(EngineConfig.defaultSystemPrompt, forKey: globalPromptKey)
         } else {
             self.globalSystemPrompt = storedPrompt ?? EngineConfig.defaultSystemPrompt
         }
-        self.chatSystemPrompt = UserDefaults.standard.string(forKey: chatPromptKey)
+        self.chatSystemPrompt = defaults.string(forKey: chatPromptKey)
             ?? EngineConfig.defaultChatSystemPrompt
         
         loadProviders()
@@ -437,12 +445,12 @@ class EngineManager: ObservableObject {
         
         $globalSystemPrompt
             .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: self.globalPromptKey) }
+            .sink { defaults.set($0, forKey: self.globalPromptKey) }
             .store(in: &cancellables)
         
         $chatSystemPrompt
             .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: self.chatPromptKey) }
+            .sink { defaults.set($0, forKey: self.chatPromptKey) }
             .store(in: &cancellables)
     }
     
@@ -515,13 +523,13 @@ class EngineManager: ObservableObject {
     func selectEngine(id: UUID) {
         guard enableModelForSelection(id: id, chatOnly: false) else { return }
         selectedEngineId = id
-        UserDefaults.standard.set(id.uuidString, forKey: selectedKey)
+        defaults.set(id.uuidString, forKey: selectedKey)
     }
     
     func selectChatEngine(id: UUID) {
         guard enableModelForSelection(id: id, chatOnly: true) else { return }
         chatEngineId = id
-        UserDefaults.standard.set(id.uuidString, forKey: chatEngineKey)
+        defaults.set(id.uuidString, forKey: chatEngineKey)
     }
 
     /// 显式把某个模型设为默认时，替用户把模型（以及被关掉的服务商）一起启用；
@@ -548,9 +556,9 @@ class EngineManager: ObservableObject {
     func selectVoiceCleanupEngine(id: UUID?) {
         voiceCleanupEngineId = id
         if let id {
-            UserDefaults.standard.set(id.uuidString, forKey: voiceCleanupEngineKey)
+            defaults.set(id.uuidString, forKey: voiceCleanupEngineKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: voiceCleanupEngineKey)
+            defaults.removeObject(forKey: voiceCleanupEngineKey)
         }
     }
     
@@ -558,20 +566,20 @@ class EngineManager: ObservableObject {
     
     /// 生图接口地址（腾讯混元 wand）。设置页用 @AppStorage 直接读写同名的键。
     var imageGenURL: String {
-        UserDefaults.standard.string(forKey: "image_gen_url") ?? ImageGenerationService.defaultURL
+        defaults.string(forKey: "image_gen_url") ?? ImageGenerationService.defaultURL
     }
     
     var imageGenAPIKey: String {
-        UserDefaults.standard.string(forKey: "image_gen_api_key") ?? ""
+        credentials.value(for: CredentialAccount.imageGeneration, legacyKey: "image_gen_api_key") ?? ""
     }
     
     var imageGenModel: String {
-        UserDefaults.standard.string(forKey: "image_gen_model") ?? ImageGenerationService.defaultModel
+        defaults.string(forKey: "image_gen_model") ?? ImageGenerationService.defaultModel
     }
     
     /// 语音识别语言。设置页用 @AppStorage("voice_locale") 直接读写这个键。
     var voiceLocale: String {
-        UserDefaults.standard.string(forKey: "voice_locale") ?? VoiceLocale.chinese.rawValue
+        defaults.string(forKey: "voice_locale") ?? VoiceLocale.chinese.rawValue
     }
     
     func isTranslationDefault(_ modelId: UUID) -> Bool { selectedEngineId == modelId }
@@ -596,6 +604,7 @@ class EngineManager: ObservableObject {
     func deleteProvider(id: UUID) {
         guard id != KOKBuiltinService.providerID else { return }
         providers.removeAll { $0.id == id }
+        credentials.store.removeValue(for: CredentialAccount.provider(id))
         saveProviders()
         ensureSelections()
     }
@@ -640,7 +649,7 @@ class EngineManager: ObservableObject {
         } else {
             selectedEngineId = engines.first?.id
             if let id = selectedEngineId {
-                UserDefaults.standard.set(id.uuidString, forKey: selectedKey)
+                defaults.set(id.uuidString, forKey: selectedKey)
             }
         }
         
@@ -650,41 +659,79 @@ class EngineManager: ObservableObject {
         } else {
             chatEngineId = chat.first?.id
             if let id = chatEngineId {
-                UserDefaults.standard.set(id.uuidString, forKey: chatEngineKey)
+                defaults.set(id.uuidString, forKey: chatEngineKey)
             }
         }
 
         if let id = voiceCleanupEngineId, !chat.contains(where: { $0.id == id }) {
             voiceCleanupEngineId = nil
-            UserDefaults.standard.removeObject(forKey: voiceCleanupEngineKey)
+            defaults.removeObject(forKey: voiceCleanupEngineKey)
         }
     }
     
     // MARK: - 持久化
     
     private func saveProviders() {
-        if let data = try? JSONEncoder().encode(providers) {
-            UserDefaults.standard.set(data, forKey: providersKey)
+        // 落盘的 JSON 不带明文 Key：真值在安全存储里。
+        // 钥匙串写不进去时保留明文副本，宁可安全性弱一点也不能丢用户凭据。
+        var sanitized = providers
+        for index in sanitized.indices where !sanitized[index].isBuiltIn {
+            let key = sanitized[index].apiKey
+            let account = CredentialAccount.provider(sanitized[index].id)
+            if key.isEmpty {
+                credentials.store.removeValue(for: account)
+            } else if credentials.store.setValue(key, for: account) {
+                sanitized[index].apiKey = ""
+            }
+        }
+        if let data = try? JSONEncoder().encode(sanitized) {
+            defaults.set(data, forKey: providersKey)
         }
     }
     
     private func loadProviders() {
-        if let data = UserDefaults.standard.data(forKey: providersKey),
+        if let data = defaults.data(forKey: providersKey),
            let decoded = try? JSONDecoder().decode([Provider].self, from: data) {
             providers = decoded
+            // 读完立刻和安全存储对齐；JSON 里还留着明文副本时顺手抹掉。
+            if syncCredentialsAfterLoad() { saveProviders() }
             return
         }
-        providers = Self.migrateLegacyEngines()
-        
+        providers = migrateLegacyEngines()
+
         // 迁移完成后立刻落盘，避免下次启动重复迁移
         saveProviders()
+    }
+
+    /// 把内存里的 `apiKey` 和安全存储对齐。
+    /// 返回 true 表示 JSON 里还有明文（或刚迁移成功），需要重写一次存档。
+    @discardableResult
+    private func syncCredentialsAfterLoad() -> Bool {
+        var needsRewrite = false
+        for index in providers.indices where !providers[index].isBuiltIn {
+            let account = CredentialAccount.provider(providers[index].id)
+            let plaintext = providers[index].apiKey
+
+            if let stored = credentials.store.value(for: account), !stored.isEmpty {
+                // 安全存储里已经有值：JSON 里的明文副本作废。
+                if !plaintext.isEmpty { needsRewrite = true }
+                providers[index].apiKey = stored
+            } else if !plaintext.isEmpty {
+                if credentials.store.setValue(plaintext, for: account) {
+                    securedCredentialCount += 1
+                    needsRewrite = true
+                }
+                // 写不进去就原样保留明文，下次启动再试；绝不能在这里清空。
+            }
+        }
+        return needsRewrite
     }
 
     /// 内置服务始终存在、始终排在第一位；用户自己的服务商仍是可增删的。
     /// 已保存的默认引擎如果有效就保留，新安装会自然落到这个内置模型上。
     private func ensureBuiltinProvider() {
         let builtin = KOKBuiltinService.makeProvider(
-            installID: KOKBuiltinService.installID()
+            installID: KOKBuiltinService.installID(defaults: defaults)
         )
         if let index = providers.firstIndex(where: { $0.id == builtin.id }),
            providers[index] == builtin,
@@ -697,15 +744,15 @@ class EngineManager: ObservableObject {
     }
     
     private func loadSelections() {
-        if let idString = UserDefaults.standard.string(forKey: selectedKey),
+        if let idString = defaults.string(forKey: selectedKey),
            let id = UUID(uuidString: idString) {
             selectedEngineId = id
         }
-        if let idString = UserDefaults.standard.string(forKey: chatEngineKey),
+        if let idString = defaults.string(forKey: chatEngineKey),
            let id = UUID(uuidString: idString) {
             chatEngineId = id
         }
-        if let idString = UserDefaults.standard.string(forKey: voiceCleanupEngineKey),
+        if let idString = defaults.string(forKey: voiceCleanupEngineKey),
            let id = UUID(uuidString: idString) {
             voiceCleanupEngineId = id
         }
@@ -718,15 +765,15 @@ class EngineManager: ObservableObject {
     /// 每条旧记录变成一个模型。`ProviderModel.id` 直接沿用旧的 `EngineConfig.id`，
     /// 所以已保存的翻译 / 对话选中项不会丢。
     /// 原始 JSON 会备份到 `engine_configs_backup_v1` 以便回滚。
-    private static func migrateLegacyEngines() -> [Provider] {
-        guard let data = UserDefaults.standard.data(forKey: legacyEnginesKey),
+    private func migrateLegacyEngines() -> [Provider] {
+        guard let data = defaults.data(forKey: Self.legacyEnginesKey),
               let legacy = try? JSONDecoder().decode([EngineConfig].self, from: data),
               !legacy.isEmpty
         else {
             return []
         }
         
-        UserDefaults.standard.set(data, forKey: legacyBackupKey)
+        defaults.set(data, forKey: Self.legacyBackupKey)
         
         var grouped: [String: [EngineConfig]] = [:]
         var order: [String] = []

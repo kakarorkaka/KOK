@@ -78,6 +78,8 @@ struct EngineSettingsTab: View {
     private var serviceOverview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                BuiltinQuotaBanner { showingProviderManager = true }
+
                 SettingsSectionHeader("当前使用", hint: "大多数情况下不用改")
                 SettingsCard {
                     VStack(spacing: 0) {

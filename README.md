@@ -16,6 +16,8 @@
 拖进「应用程序」即可。需要 macOS 15.7+；内置服务开箱即用，也可以自备 API Key 添加自己的引擎。
 
 > 已安装的用户可以在状态栏菜单或「设置 ▸ 通用」里**检查更新**（默认每天自动检查一次）。
+> 自动更新走自己的域名：appcast 在 `https://api.openvoice.top/updates/appcast.xml`，
+> 安装包在 `https://api.openvoice.top/updates/downloads/`（GitHub Releases 作为备份入口）。
 > **5.25 及之后的 DMG 已通过 Apple 公证并 staple**，下载后直接双击即可打开。
 > 5.24 及更早的 DMG 只做了 Developer ID 签名、未公证：首次打开若被 Gatekeeper 拦下，
 > 右键 `KoK.app` → 「打开」，或到「系统设置 ▸ 隐私与安全性」点「仍要打开」。
@@ -221,7 +223,7 @@ open /Applications/KoK.app
 | `MARKETING_VERSION` | 用户可见版本（`CFBundleShortVersionString`） | 功能更新 / 修复发布 `+0.1`；重大重构 / 不兼容变更 `+1.0` |
 | `CURRENT_PROJECT_VERSION` | 构建号（`CFBundleVersion`） | **每次 Archive 或分发都 `+1`**，只增不减 |
 
-当前为 `5.24 (63)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
+当前为 `5.26 (65)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
 `2.1` 为 2026-09 的快速问答面板，`2.2` 把引擎配置改成「服务商 → 模型」两层结构，
 `2.3` 补齐模型自动发现与账号备注，`2.4` 移除了从不生效的服务商级提示词，
 `2.5` 修好提示词变量替换，`2.6` 翻译改为流式输出，`2.7` 精简设置界面文案，
@@ -768,6 +770,7 @@ v5 起生图从主界面、设置和自动路由中移除；代码仍保留在�
 - **签名与公证**：发布用 DMG 使用 Developer ID 签名并**公证 + staple**（5.25 起）；
   从源码自行构建的 App 可用本机证书签名或 ad-hoc，仅适合本机自用。
   `scripts/build-dmg.sh` 会由内到外签名嵌套代码（Sparkle framework 及其 helper），
-  设置 `NOTARY_PROFILE` 时顺带公证，设置 `SPARKLE_TOOLS` 时生成 appcast。
+  设置 `NOTARY_PROFILE` 时顺带公证；
+  `scripts/publish-update.sh` 负责签名、合并 appcast、上传 Release 并同步到镜像服务器。
 - **自动化测试**：仓库带 `KoKTests` 单元测试（`xcodebuild test -scheme KoK`），覆盖状态逻辑；
   真机权限、全局热键、语音识别、截图仍需手工验证。

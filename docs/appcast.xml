@@ -2,7 +2,18 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>KoK</title>
-    <!-- 新版本在前；旧版本保留，方便还在 5.24 的用户直接拿到 5.25。 -->
+    <item>
+      <title>KoK 5.26</title>
+      <pubDate>Sat, 26 Dec 2026 15:37:39 GMT</pubDate>
+      <sparkle:version>65</sparkle:version>
+      <sparkle:shortVersionString>5.26</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <enclosure url="https://api.openvoice.top/updates/downloads/KoK-5.26.dmg"
+                 sparkle:version="65"
+                 sparkle:shortVersionString="5.26"
+                 type="application/octet-stream"
+                 sparkle:edSignature="BBUjhDhBr8U0L0vHQ0t4AKSnvlthesO4Y4CPKEXT8fJhw8CK4Yg+4hDbfaffknUSm4nXgxFBuFiTpe5JPbTRAw==" length="6982470"  />
+    </item>
 <item>
       <title>KoK 5.25</title>
       <pubDate>Sat, 26 Dec 2026 14:45:10 +0000</pubDate>

@@ -5,7 +5,10 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>KoK 需要麦克风来接收你的语音指令。</string>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/kakarorkaka/KOK/main/docs/appcast.xml</string>
+	<string>https://api.openvoice.top/updates/appcast.xml</string>
+	<!-- ICP 备案号：留空则设置页不显示这一行；填好后需要重新构建发布。 -->
+	<key>KOKICPNumber</key>
+	<string></string>
 	<key>SUPublicEDKey</key>
 	<string>IbMo27IXC6OdnZUJ1izOdQzBNHCGcv9cGAfGaJ3EgIM=</string>
 	<key>SUEnableAutomaticChecks</key>

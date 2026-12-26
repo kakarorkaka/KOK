@@ -367,6 +367,35 @@ struct GeneralSettingsTab: View {
                 }
             }
 
+            SettingsSectionHeader("关于")
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsRow("版本") {
+                        Text(appVersion)
+                            .font(.system(size: 12, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+                    if !KOKLegal.icpNumber.isEmpty {
+                        SettingsRowDivider()
+                        SettingsRow("ICP 备案号") {
+                            Text(KOKLegal.icpNumber)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(KOKColor.inkSecondary)
+                        }
+                    }
+                    SettingsRowDivider()
+                    SettingsRawRow(verticalPadding: 8) {
+                        Button {
+                            NSWorkspace.shared.open(KOKLegal.website)
+                        } label: {
+                            Label("打开官网 openvoice.top", systemImage: "safari")
+                        }
+                        .buttonStyle(KOKLinkButtonStyle())
+                    }
+                }
+            }
+
             SettingsSectionHeader("启动")
             SettingsCard {
                 VStack(spacing: 0) {

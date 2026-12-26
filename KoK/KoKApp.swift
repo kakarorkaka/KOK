@@ -37,16 +37,20 @@ struct KoKApp: App {
     }
 }
 
-class AppDelegate: NSObject, NSApplicationDelegate {
-    
+class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegate {
+
     var statusItem: NSStatusItem?
     /// Sparkle 更新器：负责后台检查、下载、验签和安装。
-    private let updaterController = SPUStandardUpdaterController(
+    /// 用 lazy 是因为 userDriverDelegate 要传 self。
+    private lazy var updaterController = SPUStandardUpdaterController(
         startingUpdater: true,
         updaterDelegate: nil,
-        userDriverDelegate: nil
+        userDriverDelegate: self
     )
     private var updaterObservers: [NSObjectProtocol] = []
+    /// 后台检查发现的新版本：菜单栏 App 没有窗口可弹提示，
+    /// 所以先记下来，把状态栏菜单项换成「安装更新 x.y…」，等用户点开菜单再展示。
+    private var pendingUpdateVersion: String?
     /// 主线程心跳（见 Diagnostics.heartbeat）：界面冻住时它会停止更新
     private var heartbeatTimer: Timer?
     private var settingsWindow: NSWindow?
@@ -240,8 +244,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             launchItem.state = isLaunchAtLoginEnabled() ? .on : .off
             menu.addItem(launchItem)
             
+            let updateTitle = pendingUpdateVersion.map { "安装更新 \($0)…" } ?? "检查更新…"
             let updateItem = NSMenuItem(
-                title: "检查更新…",
+                title: updateTitle,
                 action: #selector(checkForUpdates),
                 keyEquivalent: ""
             )
@@ -313,6 +318,42 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc func checkForUpdates() {
         updaterController.checkForUpdates(nil)
+    }
+
+    // MARK: - Sparkle 温和提醒（后台 App 专用）
+
+    /// 声明由我们自己做提醒：默认行为会在后台直接弹窗，用户很可能完全看不到。
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem,
+        andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        // 后台自动检查到的新版本不弹窗，交给下面那个方法改成状态栏入口。
+        false
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool,
+        forUpdate update: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        guard !handleShowingUpdate else {
+            // 用户主动检查：Sparkle 自己弹窗，我们的提示不再需要。
+            pendingUpdateVersion = nil
+            return
+        }
+        let version = update.displayVersionString
+        pendingUpdateVersion = version
+        StatusToast.shared.show(
+            message: "KoK 有新版本 \(version)：点状态栏图标 → 安装更新",
+            systemImage: "arrow.down.circle.fill",
+            duration: 6
+        )
+    }
+
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        pendingUpdateVersion = nil
     }
 
     @objc func openSettings() {

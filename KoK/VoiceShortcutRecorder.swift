@@ -42,16 +42,9 @@ struct VoiceShortcutRecorder: View {
             if isRecording {
                 Button("取消") { cancelRecording() }
                     .buttonStyle(KOKSubtleButtonStyle())
-            } else if shortcuts.shortcut.isEnabled {
-                Button("停用") {
-                    _ = shortcuts.update(.none)
-                    notice = "已停用语音输入"
-                }
-                .buttonStyle(KOKLinkButtonStyle())
-                .font(KOKType.caption)
-                .help("停用语音输入快捷键，之后可以重新设置")
-                .accessibilityLabel("停用语音输入")
             }
+            // 这一行只负责录键，和其它四个动作的快捷键行保持一致；
+            // 启用 / 停用语音输入在「偏好」里用开关控制。
 
             if let notice {
                 Text(notice)

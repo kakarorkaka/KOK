@@ -46,6 +46,10 @@ final class VoiceShortcutManager: ObservableObject {
     private static let keyCodeKey = "voice_input_shortcut_keycode"
     private static let modifiersKey = "voice_input_shortcut_modifiers"
     private static let legacyFnEnabledKey = "voice_typing_fn_enabled"
+    /// 停用前最后一个可用快捷键：重新启用时直接恢复，不用用户再录一遍。
+    private static let lastKeyCodeKey = "voice_input_last_keycode"
+    private static let lastModifiersKey = "voice_input_last_modifiers"
+    private static let lastWasFnKey = "voice_input_last_was_fn"
 
     private var hotKey: HotKey?
     private var started = false
@@ -136,6 +140,19 @@ final class VoiceShortcutManager: ObservableObject {
         }
     }
 
+    /// 启用 / 停用语音输入。停用时记住原来的键，重新启用直接恢复（没有记录就回到 Fn）。
+    /// 「停用」不再放在快捷键行里——那一行只负责录键，和其它四个动作保持一致。
+    @discardableResult
+    func setEnabled(_ enabled: Bool) -> VoiceShortcutUpdateResult {
+        if enabled {
+            guard !shortcut.isEnabled else { return .applied(swappedWith: nil) }
+            return update(Self.loadLastEnabled() ?? .functionKey)
+        }
+        guard shortcut.isEnabled else { return .applied(swappedWith: nil) }
+        Self.persistLastEnabled(shortcut)
+        return update(.none)
+    }
+
     /// 从「普通动作」的快捷键录制器换过来的快捷键。
     func adoptHotKey(key: Key, modifiers: NSEvent.ModifierFlags) {
         let normalized = modifiers.intersection(.deviceIndependentFlagsMask)
@@ -187,6 +204,32 @@ final class VoiceShortcutManager: ObservableObject {
         }
         let enabled = defaults.object(forKey: legacyFnEnabledKey) as? Bool ?? true
         return enabled ? .functionKey : .none
+    }
+
+    private static func persistLastEnabled(_ value: VoiceInputShortcut) {
+        let defaults = UserDefaults.standard
+        switch value {
+        case .functionKey:
+            defaults.removeObject(forKey: lastKeyCodeKey)
+            defaults.removeObject(forKey: lastModifiersKey)
+            defaults.set(true, forKey: lastWasFnKey)
+        case .hotKey(let key, let modifiers):
+            defaults.set(Int(key.carbonKeyCode), forKey: lastKeyCodeKey)
+            defaults.set(modifiers.rawValue, forKey: lastModifiersKey)
+            defaults.set(false, forKey: lastWasFnKey)
+        case .none:
+            break
+        }
+    }
+
+    private static func loadLastEnabled() -> VoiceInputShortcut? {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: lastWasFnKey) != nil else { return nil }  // 从没停用过
+        if defaults.bool(forKey: lastWasFnKey) { return .functionKey }
+        let keyCode = defaults.integer(forKey: lastKeyCodeKey)
+        let modifierRaw = defaults.integer(forKey: lastModifiersKey)
+        guard let key = Key(carbonKeyCode: UInt32(keyCode)) else { return .functionKey }
+        return .hotKey(key, NSEvent.ModifierFlags(rawValue: UInt(modifierRaw)))
     }
 
     private func persist(_ newShortcut: VoiceInputShortcut) {

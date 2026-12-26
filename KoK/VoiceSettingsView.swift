@@ -49,6 +49,9 @@ struct VoiceSettingsTab: View {
             )
             SettingsCard {
                 VStack(spacing: 0) {
+                    VoiceInputEnableRow()
+
+                    SettingsRowDivider()
                     if voiceShortcuts.shortcut.isEnabled {
                         SettingsRow("触发方式", subtitle: voiceModeSubtitle) {
                             Picker("", selection: $voiceTypingFnMode) {
@@ -62,9 +65,8 @@ struct VoiceSettingsTab: View {
                             .accessibilityLabel("语音输入触发方式")
                         }
                     } else {
-                        SettingsRow("触发方式", subtitle: "先到「通用」里设置一个快捷键") {
-                            Button("去设置") { SettingsRouter.shared.tab = .general }
-                                .buttonStyle(KOKSubtleButtonStyle())
+                        SettingsRow("触发方式", subtitle: "先打开上面的开关") {
+                            EmptyView()
                         }
                     }
 

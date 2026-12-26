@@ -330,7 +330,27 @@ struct ModelSummaryCard: View {
 
 // MARK: - 偏好
 
-/// 极简页的偏好：只放「会改变日常行为、而且改了不会出事」的四项。
+/// 启用 / 停用语音输入：开关而不是快捷键行里的按钮，保持各行形状一致。
+struct VoiceInputEnableRow: View {
+    @ObservedObject private var shortcuts = VoiceShortcutManager.shared
+
+    private var binding: Binding<Bool> {
+        Binding(
+            get: { shortcuts.shortcut.isEnabled },
+            set: { _ = shortcuts.setEnabled($0) }
+        )
+    }
+
+    var body: some View {
+        SettingsToggleRow(
+            "启用语音输入",
+            subtitle: "关闭后不再响应语音输入快捷键；重新打开会恢复原来的键",
+            isOn: binding
+        )
+    }
+}
+
+/// 极简页的偏好：只放「会改变日常行为、而且改了不会出事」的几项。
 struct SimplePreferencesCard: View {
     let onOpenFull: (SettingsTab) -> Void
 
@@ -345,6 +365,9 @@ struct SimplePreferencesCard: View {
     var body: some View {
         SettingsCard {
             VStack(spacing: 0) {
+                VoiceInputEnableRow()
+
+                SettingsRowDivider()
                 if voiceShortcuts.shortcut.isEnabled {
                     SettingsRow("语音输入触发方式", subtitle: voiceMode == .hold ? "按住说话，松开结束" : "点按开始，再按一次结束") {
                         Picker("", selection: $voiceTypingFnMode) {
@@ -358,9 +381,8 @@ struct SimplePreferencesCard: View {
                         .accessibilityLabel("语音输入触发方式")
                     }
                 } else {
-                    SettingsRow("语音输入触发方式", subtitle: "还没有设置语音输入快捷键") {
-                        Button("去设置") { onOpenFull(.general) }
-                            .buttonStyle(KOKSubtleButtonStyle())
+                    SettingsRow("语音输入触发方式", subtitle: "先打开上面的开关") {
+                        EmptyView()
                     }
                 }
 

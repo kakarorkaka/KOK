@@ -527,15 +527,7 @@ struct ShortcutRecorder: View {
     
     @ObservedObject var manager = HotKeyManager.shared
     @State private var isRecording = false
-    @State private var testState: TestState = .idle
     @State private var notice: String?
-    
-    private enum TestState: Equatable {
-        case idle
-        case waiting
-        case passed
-        case failed
-    }
     
     var keyString: String {
         guard let shortcut = manager.shortcut(for: action) else {
@@ -577,37 +569,15 @@ struct ShortcutRecorder: View {
             if isRecording {
                 Button("取消") { cancelRecording() }
                     .buttonStyle(KOKSubtleButtonStyle())
-            } else {
-                Button("测试") { startTest() }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .disabled(testState == .waiting)
-                    .opacity(testState == .waiting ? 0.55 : 1)
             }
             
-            Group {
-                if let notice {
-                    Text(notice)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .lineLimit(2)
-                } else {
-                    switch testState {
-                    case .idle:
-                        EmptyView()
-                    case .waiting:
-                        Text("请按下快捷键…")
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    case .passed:
-                        Label("生效", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(KOKColor.success)
-                    case .failed:
-                        Label("未收到", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(KOKColor.danger)
-                            .help("这个组合可能被其它 App 占用了，换一个再试")
-                    }
-                }
+            if let notice {
+                Text(notice)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .lineLimit(2)
+                    .font(KOKType.caption)
+                    .fixedSize()
             }
-            .font(KOKType.caption)
-            .fixedSize()
         }
         .onChange(of: isRecording) { _, recording in
             // 提交 / Esc / 取消 / 超时都把 isRecording 置成 false，统一在这里收尾
@@ -624,30 +594,9 @@ struct ShortcutRecorder: View {
         }
     }
     
-    /// macOS 不提供「快捷键是否被别的 App 占用」的查询接口，
-    /// 注册冲突时也不会报错，所以只能让用户按一次来实测。
-    private func startTest() {
-        notice = nil
-        testState = .waiting
-        
-        HotKeyManager.shared.testObserver = { triggered in
-            guard triggered == action else { return }
-            HotKeyManager.shared.testObserver = nil
-            testState = .passed
-        }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-            if HotKeyManager.shared.testObserver != nil {
-                HotKeyManager.shared.testObserver = nil
-                testState = .failed
-            }
-        }
-    }
-    
     func startRecording() {
         guard !isRecording else { return }
         notice = nil
-        testState = .idle
         isRecording = true
         // 超时放弃的计时放在 HotKeyManager 里（单元测试能覆盖这条链），
         // 到点时由它回调这里退出录制态。

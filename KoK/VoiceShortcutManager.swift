@@ -42,8 +42,6 @@ final class VoiceShortcutManager: ObservableObject {
     static let shared = VoiceShortcutManager()
 
     @Published private(set) var shortcut: VoiceInputShortcut
-    /// 自检期间吞掉真实语音输入；由 VoiceShortcutRecorder 安装并清理。
-    var testObserver: (() -> Void)?
 
     private static let keyCodeKey = "voice_input_shortcut_keycode"
     private static let modifiersKey = "voice_input_shortcut_modifiers"
@@ -147,15 +145,10 @@ final class VoiceShortcutManager: ObservableObject {
     }
 
     func handleKeyDown() {
-        if let testObserver {
-            testObserver()
-            return
-        }
         VoiceTypingController.shared.voiceShortcutDown()
     }
 
     func handleKeyUp() {
-        if testObserver != nil { return }
         VoiceTypingController.shared.voiceShortcutUp()
     }
 

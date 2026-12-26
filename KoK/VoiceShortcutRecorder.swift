@@ -11,16 +11,7 @@ import HotKey
 struct VoiceShortcutRecorder: View {
     @ObservedObject private var shortcuts = VoiceShortcutManager.shared
     @State private var isRecording = false
-    @State private var testState: TestState = .idle
     @State private var notice: String?
-    @State private var testTask: Task<Void, Never>?
-
-    private enum TestState: Equatable {
-        case idle
-        case waiting
-        case passed
-        case failed
-    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -51,54 +42,27 @@ struct VoiceShortcutRecorder: View {
             if isRecording {
                 Button("取消") { cancelRecording() }
                     .buttonStyle(KOKSubtleButtonStyle())
-            } else {
-                Button("测试") { startTest() }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .disabled(testState == .waiting || !shortcuts.shortcut.isEnabled)
-                    .opacity((testState == .waiting || !shortcuts.shortcut.isEnabled) ? 0.55 : 1)
-                if shortcuts.shortcut.isEnabled {
-                    Button("停用") {
-                        _ = shortcuts.update(.none)
-                        notice = "已停用语音输入"
-                        testState = .idle
-                    }
-                    .buttonStyle(KOKLinkButtonStyle())
-                    .font(KOKType.caption)
-                    .help("停用语音输入快捷键，之后可以重新设置")
-                    .accessibilityLabel("停用语音输入")
+            } else if shortcuts.shortcut.isEnabled {
+                Button("停用") {
+                    _ = shortcuts.update(.none)
+                    notice = "已停用语音输入"
                 }
+                .buttonStyle(KOKLinkButtonStyle())
+                .font(KOKType.caption)
+                .help("停用语音输入快捷键，之后可以重新设置")
+                .accessibilityLabel("停用语音输入")
             }
 
-            Group {
-                if let notice {
-                    Text(notice)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .lineLimit(2)
-                } else {
-                    switch testState {
-                    case .idle:
-                        EmptyView()
-                    case .waiting:
-                        Text("请按当前快捷键…")
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    case .passed:
-                        Label("生效", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(KOKColor.success)
-                    case .failed:
-                        Label("未收到", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(KOKColor.danger)
-                            .help("这个组合可能被其它 App 占用了，换一个再试")
-                    }
-                }
+            if let notice {
+                Text(notice)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .lineLimit(2)
+                    .font(KOKType.caption)
+                    .fixedSize()
             }
-            .font(KOKType.caption)
-            .fixedSize()
         }
         .onChange(of: isRecording) { _, recording in
             if recording {
-                testTask?.cancel()
-                testTask = nil
-                shortcuts.testObserver = nil
                 shortcuts.suspendTrigger()
             } else {
                 shortcuts.resumeTrigger()
@@ -112,8 +76,6 @@ struct VoiceShortcutRecorder: View {
             notice = "没有录到快捷键，已保留原来的设置"
         }
         .onDisappear {
-            testTask?.cancel()
-            shortcuts.testObserver = nil
             if isRecording {
                 isRecording = false
                 shortcuts.resumeTrigger()
@@ -124,7 +86,6 @@ struct VoiceShortcutRecorder: View {
     private func startRecording() {
         guard !isRecording else { return }
         notice = nil
-        testState = .idle
         isRecording = true
     }
 
@@ -147,24 +108,6 @@ struct VoiceShortcutRecorder: View {
                 notice = "\(captured.displayString) 已用于「\(other.title)」，请先改它"
             }
             isRecording = false
-        }
-    }
-
-    /// 系统和其它 App 是否占用无法查询，沿用现有「按一次试试」。
-    private func startTest() {
-        notice = nil
-        testState = .waiting
-        testTask?.cancel()
-        shortcuts.testObserver = { [self] in
-            guard testState == .waiting else { return }
-            shortcuts.testObserver = nil
-            testState = .passed
-        }
-        testTask = Task { @MainActor [self] in
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
-            guard !Task.isCancelled, testState == .waiting else { return }
-            shortcuts.testObserver = nil
-            testState = .failed
         }
     }
 }

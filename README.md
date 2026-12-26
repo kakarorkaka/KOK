@@ -112,10 +112,7 @@ macOS 的 `RegisterEventHotKey` 在组合被别的 App 占用时**不会返回�
 已知 **iShot** 会占用 `⌥A`、`⌥B`、`⌥D`、`⌥E`、`⌥F`、`⌥G`、`⌥H`、`⌥O`、`⌥P`、`⌥Q`、
 `⌥R`、`⌥S`、`⌥T`、`⌥W`、`⌥X`、`⌥Z`。所以默认键避开了这些组合。
 
-设置页每个快捷键旁边都有 **「测试」** 按钮：点一下，然后按下该快捷键——
-
-- 显示 **生效** → 组合可用；
-- 显示 **未收到，可能被其它 App 占用** → 换一个组合重试。
+是否被占用只能实测：设好快捷键后直接按一次，完全没反应就换一个组合。
 
 > 换个组合后建议顺手在占用方 App 里确认一下，避免两边抢同一个键。
 
@@ -364,7 +361,7 @@ KoK/                     # 源码（Xcode 同步文件夹）
 ├── Diagnostics.swift    # 可开关的诊断日志（默认不写）
 ├── SelectionProvider.swift      # 模拟 ⌘C 抓取选中文本 / 图片
 ├── ImageEncoder.swift   # 送模型前缩放 + JPEG + base64
-├── HotKeyManager.swift  # 多动作全局快捷键（含自检钩子与旧配置迁移）
+├── HotKeyManager.swift  # 多动作全局快捷键（含旧配置迁移）
 ├── PanelController.swift# 悬浮面板基类：定位、按鼠标所在屏幕、点击外部 / Esc 关闭
 ├── FloatingPanel.swift  # 无边框可缩放 NSPanel
 ├── ChatPanelController.swift    # 统一面板控制器：⌘2 变换入口 / ⌘3 问答入口 / 内容自适应高度

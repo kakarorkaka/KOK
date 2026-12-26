@@ -102,10 +102,6 @@ class HotKeyManager: ObservableObject {
     /// 每个动作的松开回调（只有「按住说话」需要）
     var releaseHandlers: [HotKeyAction: () -> Void] = [:]
     
-    /// 设置页自检用：安装后，快捷键触发只回调这里，不执行真实动作。
-    /// 系统不提供「这个组合是否被别的 App 占用」的查询接口，只能实测。
-    var testObserver: ((HotKeyAction) -> Void)?
-    
     @Published private(set) var shortcuts: [HotKeyAction: Shortcut] = [:]
     
     private let system: HotKeySystem
@@ -211,13 +207,7 @@ class HotKeyManager: ObservableObject {
         let hotKey = system.makeHotKey(key: key, modifiers: modifiers)
         
         hotKey.keyDownHandler = { [weak self] in
-            guard let self else { return }
-            // 自检期间吞掉真实动作，避免触发翻译/弹窗
-            if let observer = self.testObserver {
-                observer(action)
-                return
-            }
-            self.handlers[action]?()
+            self?.handlers[action]?()
         }
         
         // 「按住说话」靠它判断松手

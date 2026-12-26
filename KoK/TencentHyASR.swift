@@ -119,6 +119,10 @@ enum TencentHyASRError: LocalizedError {
 
     /// 把腾讯云 WebSocket 握手/识别错误码翻成用户能行动的话。
     static func handshakeMessage(code: Int, message: String) -> String {
+        // 腾讯云换引擎名期间会短暂拒绝某个 engine_model_type，这句话对用户没有意义。
+        if message.lowercased().contains("engine_model_type") {
+            return "腾讯云暂时不接受内置混元引擎（engine_model_type），换旧引擎重试也没成功；稍后再试，或在「设置 ▸ 高级 ▸ 语音识别」切到「系统（本机）」"
+        }
         switch code {
         case 4001:
             return "腾讯云语音识别参数不合法：\(message)"
@@ -156,6 +160,8 @@ enum TencentHyASRError: LocalizedError {
 enum TencentHyASRSigner {
     static let host = "asr.cloud.tencent.com"
     static let engineModel = "Hy-ASR"
+    /// 腾讯云 2026-12-14 改名前的引擎名；新名字被拒时用它重试一次。
+    static let legacyEngineModel = "Hy-ASR-3.0-preview"
     static let urlLifetime: TimeInterval = 3600
 
     static func makeURL(
@@ -223,7 +229,11 @@ enum TencentHyASRBuiltinSigner {
         let error: Detail
     }
 
-    static func signedURL(voiceID: UUID, hotwordList: String) async throws -> URL {
+    static func signedURL(
+        voiceID: UUID,
+        hotwordList: String,
+        engine: String = TencentHyASRSigner.engineModel
+    ) async throws -> URL {
         guard let endpoint = URL(string: KOKBuiltinService.asrSignEndpoint) else {
             throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 的签名地址无效")
         }
@@ -233,7 +243,10 @@ enum TencentHyASRBuiltinSigner {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(KOKBuiltinService.installID())", forHTTPHeaderField: "Authorization")
 
-        var payload: [String: String] = ["voice_id": voiceID.uuidString]
+        var payload: [String: String] = [
+            "voice_id": voiceID.uuidString,
+            "engine": engine,
+        ]
         if !hotwordList.isEmpty { payload["hotword_list"] = hotwordList }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 

@@ -271,6 +271,44 @@ final class VoiceInputService: ObservableObject {
                     self?.isFinal = true
                 }
             )
+        } catch let error as TencentHyASRError {
+            session.cancel()
+            // 腾讯云换引擎名期间（Hy-ASR-3.0-preview → Hy-ASR）会短暂拒绝新名字。
+            // 内置路径换旧引擎名再签一次重试，避免整条语音输入直接不可用。
+            guard case .handshake(_, let message) = error,
+                  message.lowercased().contains("engine_model_type"),
+                  VoiceRecognitionSettings.backend == .builtinHyASR
+            else { throw error }
+
+            let legacyURL = try await TencentHyASRBuiltinSigner.signedURL(
+                voiceID: UUID(),
+                hotwordList: hotwords,
+                engine: TencentHyASRSigner.legacyEngineModel
+            )
+            let retrySession = TencentHyASRLiveSession()
+            do {
+                try await retrySession.start(
+                    url: legacyURL,
+                    onTranscript: { [weak self] text in self?.transcript = text },
+                    onAudioLevel: { [weak self] level in self?.audioLevel = level },
+                    onError: { [weak self] message in
+                        self?.errorMessage = message
+                        self?.isFinal = true
+                    }
+                )
+            } catch {
+                retrySession.cancel()
+                throw error  // 抛原始错误：它更贴近真正的原因
+            }
+            if Task.isCancelled {
+                retrySession.cancel()
+                throw CancellationError()
+            }
+            tencentSession = retrySession
+            startedAt = Date()
+            isRecording = true
+            Diagnostics.log("voice: engine=TencentHyASR(legacy)")
+            return
         } catch {
             session.cancel()
             throw error

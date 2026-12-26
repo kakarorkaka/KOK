@@ -34,6 +34,9 @@ const TENCENT_ASR_APPID = process.env.TENCENT_ASR_APPID || '';
 const TENCENT_ASR_SECRET_ID = process.env.TENCENT_ASR_SECRET_ID || '';
 const TENCENT_ASR_SECRET_KEY = process.env.TENCENT_ASR_SECRET_KEY || '';
 const ASR_ENGINE = 'Hy-ASR';
+// 腾讯云在 2026-12-14 把混元引擎从 Hy-ASR-3.0-preview 改名为 Hy-ASR。
+// 迁移期间账号可能只认其中一个名字，所以允许客户端在白名单里指定引擎名重试。
+const ASR_ENGINE_ALLOWLIST = new Set(['Hy-ASR', 'Hy-ASR-3.0-preview']);
 const ASR_HOST = 'asr.cloud.tencent.com';
 const ASR_CONFIGURED = Boolean(TENCENT_ASR_APPID && TENCENT_ASR_SECRET_ID && TENCENT_ASR_SECRET_KEY);
 const ASR_DAILY_LIMIT_INSTALL = intEnv('ASR_DAILY_LIMIT_INSTALL', 30);
@@ -643,14 +646,14 @@ async function handleChat(req, res) {
 
 // 和客户端原来的本地签名算法保持一致：除 signature 外的参数按名字典序排序，
 // 用原始参数值拼出签名原文做 HMAC-SHA1；实际发出的 query 再做 URL 编码。
-function buildTencentASRSignedURL(voiceID, hotwordList, timestampSeconds) {
+function buildTencentASRSignedURL(voiceID, hotwordList, timestampSeconds, engineModel = ASR_ENGINE) {
   const timestamp = Number.isFinite(timestampSeconds)
     ? Math.trunc(timestampSeconds)
     : Math.floor(Date.now() / 1000);
   const expired = timestamp + ASR_URL_TTL_SECONDS;
   const nonce = String(crypto.randomInt(100_000_000, 1_000_000_000));
   const params = [
-    ['engine_model_type', ASR_ENGINE],
+    ['engine_model_type', engineModel],
     ['expired', String(expired)],
     ['needvad', '1'],
     ['nonce', nonce],
@@ -718,12 +721,20 @@ async function handleASRSign(req, res) {
     return sendError(res, 400, 'kok_invalid_request', 'hotword_list 格式不正确。');
   }
 
+  let engineModel = ASR_ENGINE;
+  if (body.engine !== undefined) {
+    if (typeof body.engine !== 'string' || !ASR_ENGINE_ALLOWLIST.has(body.engine)) {
+      return sendError(res, 400, 'kok_invalid_request', 'engine 不在允许列表里。');
+    }
+    engineModel = body.engine;
+  }
+
   const quota = reserveASRQuota(id, clientIP(req));
   if (!quota.ok) {
     return sendError(res, 429, 'kok_quota_exceeded', quota.message);
   }
 
-  const signed = buildTencentASRSignedURL(voiceID, hotwordList);
+  const signed = buildTencentASRSignedURL(voiceID, hotwordList, undefined, engineModel);
   const headers = {};
   if (quota.installLimit > 0) {
     headers['X-KoK-ASR-Quota-Limit'] = String(quota.installLimit);
@@ -733,7 +744,7 @@ async function handleASRSign(req, res) {
     url: signed.url,
     voice_id: voiceID,
     expires_at: signed.expiresAt,
-    engine_model_type: ASR_ENGINE,
+    engine_model_type: engineModel,
   }, headers);
 }
 

@@ -150,10 +150,35 @@ struct LLMProvidersCard: View {
     }
 }
 
-// MARK: - 语音模型
+// MARK: - 语言配置
+
+/// 识别语言：只影响「系统（本机）」识别；混元 ASR 会自己判断语种。
+struct LanguageCard: View {
+    @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
+
+    var body: some View {
+        SettingsCard {
+            SettingsRow("识别语言", subtitle: "系统（本机）识别用；混元 ASR 会自动判断语种") {
+                Picker("", selection: $voiceLocale) {
+                    ForEach(VoiceLocale.allCases) { locale in
+                        Text(locale.title).tag(locale.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .accessibilityLabel("识别语言")
+                .onChange(of: voiceLocale) { _, newValue in
+                    VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 语音配置
 
 struct VoiceModelCard: View {
-    @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
     @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
 
     /// 腾讯云凭据走安全存储，不放在 UserDefaults 里。
@@ -201,23 +226,6 @@ struct VoiceModelCard: View {
                         .accessibilityLabel("识别引擎")
                     }
 
-                    if !usingCloudHyASR {
-                        SettingsRowDivider()
-                        SettingsRow("识别语言") {
-                            Picker("", selection: $voiceLocale) {
-                                ForEach(VoiceLocale.allCases) { locale in
-                                    Text(locale.title).tag(locale.rawValue)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .fixedSize()
-                            .accessibilityLabel("识别语言")
-                            .onChange(of: voiceLocale) { _, newValue in
-                                VoiceInputService.prewarmVoiceModel(localeIdentifier: newValue)
-                            }
-                        }
-                    }
                 }
             }
 
@@ -403,22 +411,25 @@ struct VoiceChatCard: View {
     }
 }
 
-// MARK: - 模型页
+// MARK: - 模型配置页
 
-struct ModelSettingsView: View {
+/// 模型配置：跟「用什么模型、怎么说话」有关的都在这里——
+/// 大模型配置、语言配置、语音配置、语音输入、提示词。
+/// 「现在用的是哪个模型」在「通用设置」页，避免同一件事两处都有。
+struct ModelConfigPage: View {
     @ObservedObject private var manager = EngineManager.shared
     @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
 
     var body: some View {
-        SettingsPage("模型", subtitle: "大语言模型、语音模型、语音输入和提示词都在这一页") {
-            SettingsSectionHeader("当前使用", hint: "改完立即生效")
-            ModelUsageCard()
-
-            SettingsSectionHeader("大语言模型", hint: "\(manager.providers.count) 个服务商")
+        SettingsPage("模型配置", subtitle: "大模型、语言、语音、语音输入与提示词") {
+            SettingsSectionHeader("大模型配置", hint: "\(manager.providers.count) 个服务商")
             LLMProvidersCard()
 
+            SettingsSectionHeader("语言配置", hint: "本机识别用")
+            LanguageCard()
+
             SettingsSectionHeader(
-                "语音模型",
+                "语音配置",
                 hint: VoiceRecognitionSettings.backend.sendsAudioToCloud ? "录音会上传" : "在本机完成"
             )
             VoiceModelCard()

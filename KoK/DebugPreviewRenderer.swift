@@ -16,28 +16,23 @@ enum DebugPreviewRenderer {
             width: KOKSettingsWindow.defaultWidth,
             height: KOKSettingsWindow.defaultHeight
         )
-        // 设置只有一页：出一张标准尺寸 + 一张长图，长图用来一次看完所有分组。
-        renderInWindow(
-            SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
-            size: settingsSize,
-            to: "/tmp/kok-preview-settings-home.png"
-        )
-        let tallSize = NSSize(width: settingsSize.width, height: 3600)
+        for tab in SettingsTab.allCases {
+            SettingsRouter.shared.tab = tab
+            renderInWindow(
+                SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
+                size: settingsSize,
+                to: "/tmp/kok-preview-settings-\(tab.rawValue).png"
+            )
+        }
+        // 模型配置页最长：额外出一张长图，方便一次看完所有分组。
+        SettingsRouter.shared.tab = .models
+        let tallSize = NSSize(width: settingsSize.width, height: 2600)
         renderInWindow(
             SettingsView().frame(width: tallSize.width, height: tallSize.height),
             size: tallSize,
-            to: "/tmp/kok-preview-settings-home-tall.png"
+            to: "/tmp/kok-preview-settings-models-tall.png"
         )
-        let narrowSize = NSSize(
-            width: KOKSettingsWindow.minWidth,
-            height: KOKSettingsWindow.minHeight
-        )
-        renderInWindow(
-            SettingsView().frame(width: narrowSize.width, height: narrowSize.height),
-            size: narrowSize,
-            to: "/tmp/kok-preview-settings-home-narrow.png"
-        )
-        SettingsRouter.shared.scrollTarget = nil
+        SettingsRouter.shared.tab = .general
 
         // 截图标注工具条：独立浮层，强制浅色。
         let toolbar = ScreenshotToolbarView(model: ScreenshotToolbarModel())

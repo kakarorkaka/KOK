@@ -19,7 +19,7 @@ import ApplicationServices
 // MARK: - 首次启动引导
 
 struct OnboardingView: View {
-    let onOpenSettings: (SettingsAnchor) -> Void
+    let onOpenSettings: (SettingsTab) -> Void
     let onDismiss: () -> Void
     /// 「打开面板试一次」：由 AppDelegate 注入，测试 target 不含 KoKApp.swift。
     var onTrySample: (() -> Void)? = nil
@@ -386,7 +386,7 @@ struct OnboardingView: View {
                     .buttonStyle(KOKSubtleButtonStyle())
             case .done:
                 if needsEngine {
-                    Button("去添加服务商") { onOpenSettings(.llm) }
+                    Button("去添加服务商") { onOpenSettings(.models) }
                         .buttonStyle(KOKPrimaryButtonStyle())
                 } else {
                     Button("开始使用") { onDismiss() }

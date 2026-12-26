@@ -12,20 +12,45 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置只有一页；侧栏是这一页的目录。深链（面板「去设置」、引导卡）用锚点定位。
+/// 设置分五页：通用设置 / 权限及偏好 / 模型配置 / 高级 / 个人数据。
+/// 侧栏只留这五个入口——每页只回答一件事，不再有「显示全部设置」这种模式开关。
+enum SettingsTab: String, Hashable, CaseIterable {
+    case general, permissions, models, advanced, personal
+
+    var title: String {
+        switch self {
+        case .general: return "通用设置"
+        case .permissions: return "权限及偏好"
+        case .models: return "模型配置"
+        case .advanced: return "高级"
+        case .personal: return "个人数据"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .general: return "slider.horizontal.3"
+        case .permissions: return "lock.shield"
+        case .models: return "cpu"
+        case .advanced: return "ellipsis.circle"
+        case .personal: return "person.crop.circle"
+        }
+    }
+}
+
+/// 设置窗口要落在哪一页：引导卡、面板错误条里的「打开设置」都可能指定。
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
-    /// 要滚动到的分组锚点；消费后由 SettingsPage 清空。
-    @Published var scrollTarget: String?
+    @Published var tab: SettingsTab = .general
 }
 
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
-    @State private var selectedAnchor: SettingsAnchor = .shortcuts
+    @State private var selection: SettingsTab = SettingsRouter.shared.tab
 
     var body: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(selectedAnchor: $selectedAnchor)
+            SettingsSidebar(selection: $selection)
 
             ZStack {
                 LinearGradient(
@@ -35,25 +60,48 @@ struct SettingsView: View {
                 )
                 .ignoresSafeArea()
 
-                SettingsHomeView()
-                    .padding(.top, KOKSettingsWindow.chromeTopInset)
+                Group {
+                    switch selection {
+                    case .general:
+                        GeneralSettingsPage()
+                    case .permissions:
+                        PermissionsPreferencesPage()
+                    case .models:
+                        ModelConfigPage()
+                    case .advanced:
+                        AdvancedSettingsTab()
+                    case .personal:
+                        PersonalDataPage()
+                    }
+                }
+                .transition(.opacity)
+                .padding(.top, KOKSettingsWindow.chromeTopInset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .kokAnimation(KOKMotion.surface, value: selection)
         }
         .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
         .background(Color.clear)
         .ignoresSafeArea()
         .tint(KOKAccent.base)
-        .onChange(of: router.scrollTarget) { _, newValue in
-            guard let newValue, let anchor = SettingsAnchor(rawValue: newValue) else { return }
-            selectedAnchor = anchor
+        .onAppear {
+            if selection != router.tab { selection = router.tab }
+        }
+        .onChange(of: router.tab) { _, newValue in
+            if selection != newValue { selection = newValue }
+        }
+        // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
+        // 面板里的「去设置」就切不到目标页签了
+        .onChange(of: selection) { oldValue, newValue in
+            if router.tab != newValue { router.tab = newValue }
+            if oldValue != newValue { KOKAccessibility.announce(newValue.title) }
         }
     }
 }
 
 private struct SettingsSidebar: View {
-    @Binding var selectedAnchor: SettingsAnchor
-    @FocusState private var focusedAnchor: SettingsAnchor?
+    @Binding var selection: SettingsTab
+    @FocusState private var focusedTab: SettingsTab?
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.10"
@@ -73,22 +121,12 @@ private struct SettingsSidebar: View {
             .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(spacing: 4) {
-                ForEach(Array(SettingsAnchor.sidebarGroups.enumerated()), id: \.offset) { index, group in
-                    if index > 0 {
-                        Rectangle()
-                            .fill(KOKColor.chromeHairline)
-                            .frame(height: 1)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                    }
-                    ForEach(group) { anchor in
-                        SettingsSidebarItem(
-                            anchor: anchor,
-                            group: group,
-                            selectedAnchor: $selectedAnchor,
-                            focusedAnchor: $focusedAnchor
-                        )
-                    }
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    SettingsSidebarItem(
+                        tab: tab,
+                        selection: $selection,
+                        focusedTab: $focusedTab
+                    )
                 }
             }
             .padding(.horizontal, 12)
@@ -114,25 +152,24 @@ private struct SettingsSidebar: View {
 }
 
 private struct SettingsSidebarItem: View {
-    let anchor: SettingsAnchor
-    let group: [SettingsAnchor]
-    @Binding var selectedAnchor: SettingsAnchor
-    @FocusState.Binding var focusedAnchor: SettingsAnchor?
+    let tab: SettingsTab
+    @Binding var selection: SettingsTab
+    @FocusState.Binding var focusedTab: SettingsTab?
 
     @State private var hovering = false
 
-    private var isSelected: Bool { selectedAnchor == anchor }
-    private var isFocused: Bool { focusedAnchor == anchor }
+    private var isSelected: Bool { selection == tab }
+    private var isFocused: Bool { focusedTab == tab }
 
     var body: some View {
-        Button { jump(to: anchor) } label: {
+        Button { selection = tab } label: {
             HStack(spacing: 10) {
-                Image(systemName: anchor.iconName)
+                Image(systemName: tab.iconName)
                     .font(.system(size: 12.5, weight: .semibold))
                     .frame(width: 18, alignment: .center)
                     .opacity(isSelected ? 0.96 : 0.70)
 
-                Text(anchor.title)
+                Text(tab.title)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
 
@@ -168,30 +205,25 @@ private struct SettingsSidebarItem: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .focused($focusedAnchor, equals: anchor)
+        .focused($focusedTab, equals: tab)
         .onKeyPress(.upArrow) { moveSelection(by: -1); return .handled }
         .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
         .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
         .onHover { hovering = $0 }
         .kokAnimation(KOKMotion.feedback, value: hovering)
-        .accessibilityLabel(anchor.title)
+        .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// 侧栏只是目录：点一下滚到对应分组，不切换页面。
-    private func jump(to anchor: SettingsAnchor) {
-        selectedAnchor = anchor
-        SettingsRouter.shared.scrollTarget = anchor.rawValue
-    }
-
+    /// 原生 List 的上下键选择是键盘用户的主要路径；换成自定义按钮后把它补回来。
     private func moveSelection(by offset: Int) {
-        let all = SettingsAnchor.sidebarGroups.flatMap { $0 }
-        guard let current = all.firstIndex(of: anchor) else { return }
+        let tabs = SettingsTab.allCases
+        guard let current = tabs.firstIndex(of: tab) else { return }
         let nextIndex = current + offset
-        guard all.indices.contains(nextIndex) else { return }
-        let next = all[nextIndex]
-        jump(to: next)
-        focusedAnchor = next
+        guard tabs.indices.contains(nextIndex) else { return }
+        let next = tabs[nextIndex]
+        selection = next
+        focusedTab = next
     }
 }
 

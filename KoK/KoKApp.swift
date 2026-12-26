@@ -29,7 +29,7 @@ struct KoKApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("设置…") {
-                    appDelegate.showSettings(anchor: nil)
+                    appDelegate.showSettings(tab: nil)
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
@@ -126,7 +126,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         
         // 面板里的「去设置」（错误条 / 空态）由这里接上
         ChatPanelController.shared.onOpenSettings = { [weak self] tab in
-            self?.showSettings(anchor: tab)
+            self?.showSettings(tab: tab)
         }
         
         // 2.8 自动更新：把「设置」里的开关同步给 Sparkle，并接上「检查更新」请求。
@@ -264,7 +264,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             statusItem?.menu = nil
         } else {
             // 左键 → 打开设置；打开提问仍在右键菜单和全局快捷键里
-            showSettings(anchor: nil)
+            showSettings(tab: nil)
         }
     }
     
@@ -284,7 +284,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
                     onOpenSettings: { [weak self] tab in
                         self?.markOnboardingShown()
                         self?.onboardingPopover?.close()
-                        self?.showSettings(anchor: tab)
+                        self?.showSettings(tab: tab)
                     },
                     onDismiss: { [weak self] in
                         self?.markOnboardingShown()
@@ -362,16 +362,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     }
 
     @objc func openSettings() {
-        showSettings(anchor: nil)
+        showSettings(tab: nil)
     }
 
     @objc func openVoiceSettings() {
-        showSettings(anchor: .voice)
+        showSettings(tab: .models)
     }
 
-    /// 打开设置窗口；指定锚点时滚到对应分组（引导卡与面板错误条的「去设置」用）
-    func showSettings(anchor: SettingsAnchor?) {
-        if let anchor { SettingsRouter.shared.scrollTarget = anchor.rawValue }
+    /// 打开设置窗口；指定页签时切到对应页（引导卡与面板错误条的「去设置」用）
+    func showSettings(tab: SettingsTab?) {
+        if let tab { SettingsRouter.shared.tab = tab }
 
         if let window = settingsWindow, window.isVisible {
             if window.isMiniaturized { window.deminiaturize(nil) }

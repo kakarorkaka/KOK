@@ -134,7 +134,7 @@ struct HealthCenterSection: View {
                         detail: hasEngine ? "已就绪" : "还没有可用模型",
                         actionTitle: hasEngine ? nil : "去添加"
                     ) {
-                        SettingsRouter.shared.scrollTarget = SettingsAnchor.llm.rawValue
+                        SettingsRouter.shared.tab = .models
                     }
 
                     SettingsRowDivider()
@@ -144,7 +144,7 @@ struct HealthCenterSection: View {
                         detail: hasChatEngine ? "已就绪" : "需要一个支持对话的模型",
                         actionTitle: hasChatEngine ? nil : "去添加"
                     ) {
-                        SettingsRouter.shared.scrollTarget = SettingsAnchor.llm.rawValue
+                        SettingsRouter.shared.tab = .models
                     }
 
                     SettingsRowDivider()

@@ -22,7 +22,7 @@ final class ChatPanelController: PanelController {
     let viewModel: ChatViewModel
     
     /// 「去设置」：由 AppDelegate 注入（测试 target 不含 KoKApp.swift，不能直接引用 AppDelegate）
-    var onOpenSettings: ((SettingsAnchor) -> Void)?
+    var onOpenSettings: ((SettingsTab) -> Void)?
     
     override var preferredWidth: CGFloat { 460 }
     override var persistenceKey: String { "chat" }

@@ -164,9 +164,11 @@ final class DesignContrastTests: XCTestCase {
 
     func testSettingsTabsRenderWithoutCrashing() throws {
         let tabs: [(String, AnyView)] = [
-            ("设置首页", AnyView(SettingsHomeView())),
-            ("我的数据分组", AnyView(PersonalSectionsView())),
-            ("模型分组", AnyView(ModelUsageCard())),
+            ("通用设置", AnyView(GeneralSettingsPage())),
+            ("权限及偏好", AnyView(PermissionsPreferencesPage())),
+            ("模型配置", AnyView(ModelConfigPage())),
+            ("个人数据", AnyView(PersonalDataPage())),
+            ("高级", AnyView(AdvancedSettingsTab())),
         ]
         for (name, view) in tabs {
             let rep = renderHosted(view, size: CGSize(width: 900, height: 700))
@@ -189,13 +191,13 @@ final class DesignContrastTests: XCTestCase {
     // MARK: - 性能基线（宽松护栏：只拦病态退化）
 
     func testSettingsHomeRenderStaysWithinBaseline() throws {
-        let view = SettingsHomeView()
+        let view = GeneralSettingsPage()
 
         let start = Date()
         _ = renderHosted(view, size: CGSize(width: 900, height: 700))
         let elapsed = Date().timeIntervalSince(start)
 
         // 实测在 0.1–0.4s；留足余量，只为拦住「渲染路径里做了同步网络 / 大文件读写」这类退化。
-        XCTAssertLessThan(elapsed, 3.0, "设置首页离屏渲染耗时 \(elapsed)s，超出基线")
+        XCTAssertLessThan(elapsed, 3.0, "通用设置页离屏渲染耗时 \(elapsed)s，超出基线")
     }
 }

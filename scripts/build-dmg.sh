@@ -52,16 +52,20 @@ rm -rf "$DERIVED" "$STAGE"
 mkdir -p "$OUT_DIR" "$STAGE"
 
 echo "==> Building universal Release"
-xcodebuild \
-  -project KoK.xcodeproj \
-  -scheme KoK \
-  -configuration Release \
-  -derivedDataPath "$DERIVED" \
-  -destination 'generic/platform=macOS' \
-  ARCHS="arm64 x86_64" \
-  ONLY_ACTIVE_ARCH=NO \
-  CODE_SIGNING_ALLOWED=NO \
-  build
+if [ "${SKIP_BUILD:-0}" = "1" ] && [ -d "$APP" ]; then
+  echo "    SKIP_BUILD=1：复用已有的 $APP"
+else
+  xcodebuild \
+    -project KoK.xcodeproj \
+    -scheme KoK \
+    -configuration Release \
+    -derivedDataPath "$DERIVED" \
+    -destination 'generic/platform=macOS' \
+    ARCHS="arm64 x86_64" \
+    ONLY_ACTIVE_ARCH=NO \
+    CODE_SIGNING_ALLOWED=NO \
+    build
+fi
 
 test -d "$APP"
 
@@ -82,27 +86,26 @@ sign_bundle() {
   fi
 }
 
-# 由内到外签名：先签嵌套的 framework / XPC / helper，再签 App 本体。
+# 由内到外签名：必须先签最深的可执行文件和 bundle，再签包住它们的 framework，
+# 最后才签 App 本体。顺序错了，外层签名会立刻失效（"nested code is modified"）。
 echo "==> Signing nested code (inside-out)"
 NESTED_COUNT=0
-while IFS= read -r nested; do
-  [ -z "$nested" ] && continue
-  echo "    signing $nested"
-  sign_bundle "$nested"
+while IFS= read -r item; do
+  [ -z "$item" ] && continue
+  echo "    signing $item"
+  sign_bundle "$item"
   NESTED_COUNT=$((NESTED_COUNT + 1))
 done < <(
-  find "$APP/Contents/Frameworks" "$APP/Contents/XPCServices" "$APP/Contents/PlugIns" \
-    -type d \( -name "*.framework" -o -name "*.xpc" -o -name "*.app" \) 2>/dev/null | sort -r
+  {
+    # 可执行文件（Autoupdate / Updater / XPC 主程序 / framework 本体）
+    find "$APP/Contents/Frameworks" -type f -perm -u+x 2>/dev/null | while IFS= read -r f; do
+      if file "$f" | grep -q "Mach-O"; then printf '%s\n' "$f"; fi
+    done
+    # bundle 目录
+    find "$APP/Contents/Frameworks" "$APP/Contents/XPCServices" "$APP/Contents/PlugIns" \
+      -type d \( -name "*.framework" -o -name "*.xpc" -o -name "*.app" \) 2>/dev/null
+  } | awk '{ print gsub(/\//, "/"), $0 }' | sort -rn | cut -d' ' -f2-
 )
-# Sparkle 的 Autoupdate / Updater.app 也是可执行 bundle，名字不带扩展名时单独兜底。
-while IFS= read -r helper; do
-  [ -z "$helper" ] && continue
-  if [ -x "$helper" ] && file "$helper" | grep -q "Mach-O"; then
-    echo "    signing helper $helper"
-    sign_bundle "$helper"
-    NESTED_COUNT=$((NESTED_COUNT + 1))
-  fi
-done < <(find "$APP/Contents/Frameworks" -type f -perm -u+x 2>/dev/null | sort -r)
 echo "    nested items signed: $NESTED_COUNT"
 
 echo "==> Signing app bundle"
@@ -173,7 +176,6 @@ if [ -n "${SPARKLE_TOOLS:-}" ] && [ -x "$SPARKLE_TOOLS/sign_update" ]; then
   else
     SIGNATURE="$("$SPARKLE_TOOLS/sign_update" "$DMG" | tr '\n' ' ')"
   fi
-  LENGTH="$(stat -f%z "$DMG")"
   cat > "$OUT_DIR/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -185,10 +187,10 @@ if [ -n "${SPARKLE_TOOLS:-}" ] && [ -x "$SPARKLE_TOOLS/sign_update" ]; then
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <!-- length 与 sparkle:edSignature 都由 sign_update 输出，不要在这里重复写 length -->
       <enclosure url="https://github.com/kakarorkaka/KOK/releases/download/v$VERSION/KoK-$VERSION.dmg"
                  sparkle:version="$BUILD"
                  sparkle:shortVersionString="$VERSION"
-                 length="$LENGTH"
                  type="application/octet-stream"
                  $SIGNATURE />
     </item>

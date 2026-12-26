@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>KoK</title>
+    <item>
+      <title>KoK 5.24</title>
+      <pubDate>Sat, 26 Dec 2026 14:31:07 +0000</pubDate>
+      <sparkle:version>63</sparkle:version>
+      <sparkle:shortVersionString>5.24</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <!-- length 与 sparkle:edSignature 都由 sign_update 输出，不要在这里重复写 length -->
+      <enclosure url="https://github.com/kakarorkaka/KOK/releases/download/v5.24/KoK-5.24.dmg"
+                 sparkle:version="63"
+                 sparkle:shortVersionString="5.24"
+                 type="application/octet-stream"
+                 sparkle:edSignature="1EyP5lGAo11bTbp6aCxeUZEhiNrYidf0vgYxwxIp4SFEKoZGYZhW7DFm6vXcPjQjxoResSdKXjPR2jtkB2fECQ==" length="6963343"  />
+    </item>
+  </channel>
+</rss>

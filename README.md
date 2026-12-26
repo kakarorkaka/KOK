@@ -18,6 +18,7 @@
 > 已安装的用户可以在状态栏菜单或「设置 ▸ 通用」里**检查更新**（默认每天自动检查一次）。
 > 自动更新走自己的域名：appcast 在 `https://api.openvoice.top/updates/appcast.xml`，
 > 安装包在 `https://api.openvoice.top/updates/downloads/`（GitHub Releases 作为备份入口）。
+> 官网 openvoice.top，ICP 备案号：粤ICP备2026216163号-1。
 > **5.25 及之后的 DMG 已通过 Apple 公证并 staple**，下载后直接双击即可打开。
 > 5.24 及更早的 DMG 只做了 Developer ID 签名、未公证：首次打开若被 Gatekeeper 拦下，
 > 右键 `KoK.app` → 「打开」，或到「系统设置 ▸ 隐私与安全性」点「仍要打开」。
@@ -223,7 +224,7 @@ open /Applications/KoK.app
 | `MARKETING_VERSION` | 用户可见版本（`CFBundleShortVersionString`） | 功能更新 / 修复发布 `+0.1`；重大重构 / 不兼容变更 `+1.0` |
 | `CURRENT_PROJECT_VERSION` | 构建号（`CFBundleVersion`） | **每次 Archive 或分发都 `+1`**，只增不减 |
 
-当前为 `5.26 (65)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
+当前为 `5.27 (66)`：`1.0` 为 2025-12 的最初版本，`2.0` 为 2026-04 的多引擎重构，
 `2.1` 为 2026-09 的快速问答面板，`2.2` 把引擎配置改成「服务商 → 模型」两层结构，
 `2.3` 补齐模型自动发现与账号备注，`2.4` 移除了从不生效的服务商级提示词，
 `2.5` 修好提示词变量替换，`2.6` 翻译改为流式输出，`2.7` 精简设置界面文案，

@@ -6,9 +6,9 @@
 	<string>KoK 需要麦克风来接收你的语音指令。</string>
 	<key>SUFeedURL</key>
 	<string>https://api.openvoice.top/updates/appcast.xml</string>
-	<!-- ICP 备案号：留空则设置页不显示这一行；填好后需要重新构建发布。 -->
+	<!-- ICP 备案号（网站备案号）：粤ICP备2026216163号-1；留空则设置页不显示这一行。 -->
 	<key>KOKICPNumber</key>
-	<string></string>
+	<string>粤ICP备2026216163号-1</string>
 	<key>SUPublicEDKey</key>
 	<string>IbMo27IXC6OdnZUJ1izOdQzBNHCGcv9cGAfGaJ3EgIM=</string>
 	<key>SUEnableAutomaticChecks</key>

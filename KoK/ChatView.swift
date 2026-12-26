@@ -1804,6 +1804,8 @@ struct HistoryPopover: View {
             }
         }
         .frame(width: 340, height: 320)
+        // 不用系统 popover 材质：它会随桌面与外观变化，和面板的纸面内容对不上。
+        .background(KOKColor.surface)
         .onDisappear { viewModel.closeHistoryRecord() }
     }
 

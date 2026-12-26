@@ -88,6 +88,8 @@ struct OnboardingView: View {
         }
         .padding(17)
         .frame(width: 380)
+        // 卡片自己带纸面底，不跟随系统 popover 材质。
+        .background(KOKColor.surface)
         .tint(KOKAccent.base)
         // 用户可能刚在系统设置里授权完切回来：回到前台时重新读一次权限状态。
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

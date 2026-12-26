@@ -10,7 +10,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct PersonalSettingsTab: View {
+/// 「我的数据」分组：语音足迹、最近语音、个人词典、保存与清理。
+/// 设置首页直接内嵌它，所以这里不再自带页头。
+struct PersonalSectionsView: View {
     @AppStorage("voice_history_retention_days") private var historyRetentionDays = VoiceHistoryStore.defaultRetentionDays
     @AppStorage("keep_conversation") private var keepConversation = false
 
@@ -60,12 +62,13 @@ struct PersonalSettingsTab: View {
     }
 
     var body: some View {
-        SettingsPage("个人", subtitle: "你的语音、词典与本机数据") {
+        VStack(alignment: .leading, spacing: 0) {
             footprintSection
             historySection
             dictionarySection
             storageSection
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { refreshStats() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshStats()

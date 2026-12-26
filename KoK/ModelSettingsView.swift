@@ -273,6 +273,26 @@ struct VoiceModelCard: View {
     }
 }
 
+/// 启用 / 停用语音输入：开关而不是快捷键行里的按钮，保持各行形状一致。
+struct VoiceInputEnableRow: View {
+    @ObservedObject private var shortcuts = VoiceShortcutManager.shared
+
+    private var binding: Binding<Bool> {
+        Binding(
+            get: { shortcuts.shortcut.isEnabled },
+            set: { _ = shortcuts.setEnabled($0) }
+        )
+    }
+
+    var body: some View {
+        SettingsToggleRow(
+            "启用语音输入",
+            subtitle: "关闭后不再响应语音输入快捷键；重新打开会恢复原来的键",
+            isOn: binding
+        )
+    }
+}
+
 // MARK: - 语音输入行为
 
 struct VoiceBehaviorCard: View {

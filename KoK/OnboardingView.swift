@@ -19,7 +19,7 @@ import ApplicationServices
 // MARK: - 首次启动引导
 
 struct OnboardingView: View {
-    let onOpenSettings: (SettingsTab) -> Void
+    let onOpenSettings: (SettingsAnchor) -> Void
     let onDismiss: () -> Void
     /// 「打开面板试一次」：由 AppDelegate 注入，测试 target 不含 KoKApp.swift。
     var onTrySample: (() -> Void)? = nil
@@ -151,7 +151,7 @@ struct OnboardingView: View {
                 subtitle: "读取选中的文字、注册全局快捷键",
                 granted: accessibilityGranted
             ) {
-                onOpenSettings(.simple)
+                onOpenSettings(.permissions)
             }
             Divider()
             permissionRow(
@@ -159,7 +159,7 @@ struct OnboardingView: View {
                 subtitle: "语音提问和说话落字",
                 granted: voiceGranted
             ) {
-                onOpenSettings(.simple)
+                onOpenSettings(.permissions)
             }
             Divider()
             permissionRow(
@@ -168,7 +168,7 @@ struct OnboardingView: View {
                 granted: Permissions.screenRecordingGranted,
                 isOptional: true
             ) {
-                onOpenSettings(.simple)
+                onOpenSettings(.permissions)
             }
         }
         .background(
@@ -363,7 +363,7 @@ struct OnboardingView: View {
                 Button("上一步") { goBack() }
                     .buttonStyle(KOKSubtleButtonStyle())
             } else {
-                Button("打开设置") { onOpenSettings(.simple) }
+                Button("打开设置") { onOpenSettings(.permissions) }
                     .buttonStyle(KOKSubtleButtonStyle())
             }
 
@@ -386,7 +386,7 @@ struct OnboardingView: View {
                     .buttonStyle(KOKSubtleButtonStyle())
             case .done:
                 if needsEngine {
-                    Button("去添加服务商") { onOpenSettings(.model) }
+                    Button("去添加服务商") { onOpenSettings(.llm) }
                         .buttonStyle(KOKPrimaryButtonStyle())
                 } else {
                     Button("开始使用") { onDismiss() }

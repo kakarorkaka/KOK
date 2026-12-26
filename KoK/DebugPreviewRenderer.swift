@@ -16,22 +16,18 @@ enum DebugPreviewRenderer {
             width: KOKSettingsWindow.defaultWidth,
             height: KOKSettingsWindow.defaultHeight
         )
-        for tab in SettingsTab.allCases {
-            SettingsRouter.shared.tab = tab
-            renderInWindow(
-                SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
-                size: settingsSize,
-                to: "/tmp/kok-preview-settings-\(tab.rawValue).png"
-            )
-        }
-        // 「模型」页很长：额外出一张长图，方便一次看完所有分组。
-        SettingsRouter.shared.tab = .model
+        // 设置只有一页：出一张标准尺寸 + 一张长图，长图用来一次看完所有分组。
         renderInWindow(
-            SettingsView().frame(width: settingsSize.width, height: 2400),
-            size: NSSize(width: settingsSize.width, height: 2400),
-            to: "/tmp/kok-preview-settings-model-tall.png"
+            SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
+            size: settingsSize,
+            to: "/tmp/kok-preview-settings-home.png"
         )
-        SettingsRouter.shared.tab = .profile
+        let tallSize = NSSize(width: settingsSize.width, height: 3600)
+        renderInWindow(
+            SettingsView().frame(width: tallSize.width, height: tallSize.height),
+            size: tallSize,
+            to: "/tmp/kok-preview-settings-home-tall.png"
+        )
         let narrowSize = NSSize(
             width: KOKSettingsWindow.minWidth,
             height: KOKSettingsWindow.minHeight
@@ -39,15 +35,9 @@ enum DebugPreviewRenderer {
         renderInWindow(
             SettingsView().frame(width: narrowSize.width, height: narrowSize.height),
             size: narrowSize,
-            to: "/tmp/kok-preview-settings-profile-narrow.png"
+            to: "/tmp/kok-preview-settings-home-narrow.png"
         )
-        let tallProfileSize = NSSize(width: settingsSize.width, height: 1600)
-        renderInWindow(
-            SettingsView().frame(width: tallProfileSize.width, height: tallProfileSize.height),
-            size: tallProfileSize,
-            to: "/tmp/kok-preview-settings-profile-tall.png"
-        )
-        SettingsRouter.shared.tab = .simple
+        SettingsRouter.shared.scrollTarget = nil
 
         // 截图标注工具条：独立浮层，强制浅色。
         let toolbar = ScreenshotToolbarView(model: ScreenshotToolbarModel())

@@ -416,7 +416,7 @@ final class ChatViewModel: ObservableObject {
     
     /// 空态里的「打开设置」
     func requestOpenEngineSettings() {
-        onOpenSettings?(.model)
+        onOpenSettings?(.llm)
     }
     
     /// 面板上最后一条可见的助手消息（卡片或回答）
@@ -472,7 +472,7 @@ final class ChatViewModel: ObservableObject {
     }
     
     /// 「去设置」：由控制器注入（测试 target 不含 KoKApp.swift，不能直接引用 AppDelegate）
-    var onOpenSettings: ((SettingsTab) -> Void)?
+    var onOpenSettings: ((SettingsAnchor) -> Void)?
     
     private func setError(_ message: String, action: ErrorAction?) {
         errorMessage = message
@@ -490,9 +490,9 @@ final class ChatViewModel: ObservableObject {
         case .retry:
             retry()
         case .openEngineSettings:
-            onOpenSettings?(.model)
+            onOpenSettings?(.llm)
         case .openGeneralSettings:
-            onOpenSettings?(.simple)
+            onOpenSettings?(.shortcuts)
         case .grantAccessibility:
             Permissions.grantAccessibility()
         case .none:

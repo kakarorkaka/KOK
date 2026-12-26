@@ -12,59 +12,20 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置窗口的两层：默认只显示「设置」这一页（极简），打开「显示全部设置」后才是原来五个入口。
-enum SettingsTab: String, Hashable, CaseIterable {
-    case simple, model, profile, advanced
-
-    var title: String {
-        switch self {
-        case .simple: return "设置"
-        case .model: return "模型"
-        case .profile: return "个人"
-        case .advanced: return "高级"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .simple: return "gearshape"
-        case .model: return "cpu"
-        case .profile: return "person.crop.circle"
-        case .advanced: return "ellipsis.circle"
-        }
-    }
-
-    /// 极简模式只有一页；全部设置模式按「模型 / 我的数据 / 高级」分三页。
-    static func visibleTabs(showAll: Bool) -> [SettingsTab] {
-        showAll ? [.model, .profile, .advanced] : [.simple]
-    }
-}
-
-/// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
+/// 设置只有一页；侧栏是这一页的目录。深链（面板「去设置」、引导卡）用锚点定位。
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
-    @Published var tab: SettingsTab = .simple
+    /// 要滚动到的分组锚点；消费后由 SettingsPage 清空。
+    @Published var scrollTarget: String?
 }
 
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
-    /// 侧栏底部的「显示全部设置」；默认关掉，普通用户只看到极简页。
-    /// 只有用户亲手拨开关才写进偏好；深链（面板「去设置」）和极简页的「更换」只在本次打开期间临时展开，
-    /// 否则点一次错误条就会被永久锁在复杂视图里。
-    @AppStorage("settings_show_all") private var showAllPersisted = false
-    @State private var sessionFull = false
-    @State private var selection: SettingsTab = SettingsRouter.shared.tab
-
-    private var showAll: Bool { showAllPersisted || sessionFull }
-    private var visibleTabs: [SettingsTab] { SettingsTab.visibleTabs(showAll: showAll) }
+    @State private var selectedAnchor: SettingsAnchor = .shortcuts
 
     var body: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(
-                selection: $selection,
-                tabs: visibleTabs,
-                showAll: Binding(get: { showAll }, set: { setShowAll($0) })
-            )
+            SettingsSidebar(selectedAnchor: $selectedAnchor)
 
             ZStack {
                 LinearGradient(
@@ -74,75 +35,25 @@ struct SettingsView: View {
                 )
                 .ignoresSafeArea()
 
-                Group {
-                    switch selection {
-                    case .simple:
-                        SimpleSettingsView(onOpenFull: { openFull($0) })
-                    case .model:
-                        ModelSettingsView()
-                    case .profile:
-                        PersonalSettingsTab()
-                    case .advanced:
-                        AdvancedSettingsTab()
-                    }
-                }
-                .transition(.opacity)
-                .padding(.top, KOKSettingsWindow.chromeTopInset)
+                SettingsHomeView()
+                    .padding(.top, KOKSettingsWindow.chromeTopInset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .kokAnimation(KOKMotion.surface, value: selection)
         }
         .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
         .background(Color.clear)
         .ignoresSafeArea()
         .tint(KOKAccent.base)
-        .onAppear { land(on: router.tab) }
-        .onChange(of: router.tab) { _, newValue in land(on: newValue) }
-        // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
-        // 面板里的「去设置」就切不到目标页签了
-        .onChange(of: selection) { oldValue, newValue in
-            // 避免与上面的反向同步互相赋值：同一个值不重复写。
-            if router.tab != newValue { router.tab = newValue }
-            if oldValue != newValue { KOKAccessibility.announce(newValue.title) }
+        .onChange(of: router.scrollTarget) { _, newValue in
+            guard let newValue, let anchor = SettingsAnchor(rawValue: newValue) else { return }
+            selectedAnchor = anchor
         }
-    }
-
-    /// 落到指定页签：极简模式下被要求去某个详细页（面板错误条、引导卡）时，
-    /// 临时展开全部设置，否则用户点了「去设置」却什么也看不到。
-    private func land(on tab: SettingsTab) {
-        if tab == .simple {
-            if selection != .simple { selection = .simple }
-            return
-        }
-        if !showAll { sessionFull = true }
-        if selection != tab { selection = tab }
-    }
-
-    /// 极简页上的「更换 / 去设置 / 查看」：临时展开全部设置并落在对应页。
-    private func openFull(_ tab: SettingsTab) {
-        sessionFull = true
-        selection = tab
-    }
-
-    /// 侧栏开关：这是唯一会写进偏好的入口——用户明确表了态。
-    /// 关掉时回到极简页；打开时如果还停在极简页，就落到「通用」。
-    private func setShowAll(_ newValue: Bool) {
-        sessionFull = newValue
-        showAllPersisted = newValue
-        if newValue {
-            if selection == .simple { selection = .model }
-        } else {
-            selection = .simple
-        }
-        KOKAccessibility.announce(newValue ? "已显示全部设置" : "已切换到极简设置")
     }
 }
 
 private struct SettingsSidebar: View {
-    @Binding var selection: SettingsTab
-    let tabs: [SettingsTab]
-    @Binding var showAll: Bool
-    @FocusState private var focusedTab: SettingsTab?
+    @Binding var selectedAnchor: SettingsAnchor
+    @FocusState private var focusedAnchor: SettingsAnchor?
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.10"
@@ -162,32 +73,28 @@ private struct SettingsSidebar: View {
             .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(spacing: 4) {
-                ForEach(tabs, id: \.self) { tab in
-                    SettingsSidebarItem(
-                        tab: tab,
-                        tabs: tabs,
-                        selection: $selection,
-                        focusedTab: $focusedTab
-                    )
+                ForEach(Array(SettingsAnchor.sidebarGroups.enumerated()), id: \.offset) { index, group in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(KOKColor.chromeHairline)
+                            .frame(height: 1)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                    }
+                    ForEach(group) { anchor in
+                        SettingsSidebarItem(
+                            anchor: anchor,
+                            group: group,
+                            selectedAnchor: $selectedAnchor,
+                            focusedAnchor: $focusedAnchor
+                        )
+                    }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.top, 28)
 
             Spacer(minLength: 12)
-
-            // 两层结构的入口：默认关掉，普通用户只看到极简页。
-            Toggle(isOn: $showAll) {
-                Text("显示全部设置")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(KOKColor.chromeTextSecondary)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-            .accessibilityLabel("显示全部设置")
-            .accessibilityHint("打开后显示通用、语音、服务、个人、高级五个入口")
 
             Text("v\(version)")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
@@ -207,25 +114,25 @@ private struct SettingsSidebar: View {
 }
 
 private struct SettingsSidebarItem: View {
-    let tab: SettingsTab
-    let tabs: [SettingsTab]
-    @Binding var selection: SettingsTab
-    @FocusState.Binding var focusedTab: SettingsTab?
+    let anchor: SettingsAnchor
+    let group: [SettingsAnchor]
+    @Binding var selectedAnchor: SettingsAnchor
+    @FocusState.Binding var focusedAnchor: SettingsAnchor?
 
     @State private var hovering = false
 
-    private var isSelected: Bool { selection == tab }
-    private var isFocused: Bool { focusedTab == tab }
+    private var isSelected: Bool { selectedAnchor == anchor }
+    private var isFocused: Bool { focusedAnchor == anchor }
 
     var body: some View {
-        Button { selection = tab } label: {
+        Button { jump(to: anchor) } label: {
             HStack(spacing: 10) {
-                Image(systemName: tab.iconName)
+                Image(systemName: anchor.iconName)
                     .font(.system(size: 12.5, weight: .semibold))
                     .frame(width: 18, alignment: .center)
                     .opacity(isSelected ? 0.96 : 0.70)
 
-                Text(tab.title)
+                Text(anchor.title)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
 
@@ -261,105 +168,30 @@ private struct SettingsSidebarItem: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .focused($focusedTab, equals: tab)
+        .focused($focusedAnchor, equals: anchor)
         .onKeyPress(.upArrow) { moveSelection(by: -1); return .handled }
         .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
         .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
         .onHover { hovering = $0 }
         .kokAnimation(KOKMotion.feedback, value: hovering)
-        .accessibilityLabel(tab.title)
+        .accessibilityLabel(anchor.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// 原生 List 的上下键选择是键盘用户的主要路径；换成自定义按钮后把它补回来。
+    /// 侧栏只是目录：点一下滚到对应分组，不切换页面。
+    private func jump(to anchor: SettingsAnchor) {
+        selectedAnchor = anchor
+        SettingsRouter.shared.scrollTarget = anchor.rawValue
+    }
+
     private func moveSelection(by offset: Int) {
-        guard let current = tabs.firstIndex(of: tab) else { return }
+        let all = SettingsAnchor.sidebarGroups.flatMap { $0 }
+        guard let current = all.firstIndex(of: anchor) else { return }
         let nextIndex = current + offset
-        guard tabs.indices.contains(nextIndex) else { return }
-        let next = tabs[nextIndex]
-        selection = next
-        focusedTab = next
-    }
-}
-
-// MARK: - Tab 1: 通用设置
-
-/// 更新：自动检查 + 立即检查 + 当前版本。
-struct UpdateSettingsSection: View {
-    @AppStorage(UpdaterBridge.automaticChecksKey) private var mirror = true
-
-    private var appVersion: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        return build.isEmpty ? version : "\(version) (\(build))"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("更新", hint: mirror ? "自动检查已开启" : "自动检查已关闭")
-            SettingsCard {
-                VStack(spacing: 0) {
-                    AutomaticUpdateRow()
-                    SettingsRowDivider()
-                    SettingsRawRow(verticalPadding: 8) {
-                        HStack(spacing: 10) {
-                            Button {
-                                UpdaterBridge.requestCheck()
-                            } label: {
-                                Label("立即检查更新", systemImage: "arrow.down.circle")
-                            }
-                            .buttonStyle(KOKLinkButtonStyle())
-                            Spacer(minLength: 0)
-                            Text("当前版本 \(appVersion)")
-                                .font(KOKType.caption)
-                                .foregroundStyle(KOKColor.inkMuted)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 关于：版本、ICP 备案号、官网。
-struct AboutSettingsSection: View {
-    private var appVersion: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        return build.isEmpty ? version : "\(version) (\(build))"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("关于")
-            SettingsCard {
-                VStack(spacing: 0) {
-                    SettingsRow("版本") {
-                        Text(appVersion)
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    }
-                    if !KOKLegal.icpNumber.isEmpty {
-                        SettingsRowDivider()
-                        SettingsRow("ICP 备案号") {
-                            Text(KOKLegal.icpNumber)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KOKColor.inkSecondary)
-                        }
-                    }
-                    SettingsRowDivider()
-                    SettingsRawRow(verticalPadding: 8) {
-                        Button {
-                            NSWorkspace.shared.open(KOKLegal.website)
-                        } label: {
-                            Label("打开官网 openvoice.top", systemImage: "safari")
-                        }
-                        .buttonStyle(KOKLinkButtonStyle())
-                    }
-                }
-            }
-        }
+        guard all.indices.contains(nextIndex) else { return }
+        let next = all[nextIndex]
+        jump(to: next)
+        focusedAnchor = next
     }
 }
 

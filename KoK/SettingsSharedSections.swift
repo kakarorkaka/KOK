@@ -1,14 +1,9 @@
 //
-//  SimpleSettingsView.swift
+//  SettingsSharedSections.swift
 //  KoK
 //
-//  设置的两层结构：
-//  - 极简（默认）：一屏四张卡片——快捷键、现在用的模型、权限、偏好，再加一个默认折叠的「我的数据」。
-//    普通用户只需要决定「按什么键」和「用的是哪个模型」，而默认已经是对的。
-//  - 全部设置：打开侧栏底部的开关后，就是原来那五个入口，一个都不删。
-//
-//  极简页不另起一套组件：快捷键、权限、开机自启、自动更新都是从「通用」页抽出来的同一批部件，
-//  两层只是可见范围不同——这样老用户不会迷路，新用户也不会被术语淹没。
+//  设置首页里各分组共用的部件：快捷键、权限、开机自启、自动更新。
+//  抽成独立部件是为了同一个分组只实现一次——不管它出现在哪一页都不会走偏。
 //
 
 import SwiftUI
@@ -16,7 +11,7 @@ import HotKey
 import ServiceManagement
 import ApplicationServices
 
-// MARK: - 共用部件（极简页与通用页）
+// MARK: - 共用部件
 
 /// 快捷键分组：五个动作，点一下重录。
 struct ShortcutSettingsSection: View {
@@ -280,210 +275,5 @@ enum ModelSummary {
         if let translate, translate.id != chat.id { parts.append("翻译：\(translate.name)") }
         if let cleanup, cleanup.id != chat.id { parts.append("语音整理：\(cleanup.name)") }
         return (chat.name, "\(source)\(parts.joined(separator: " · "))")
-    }
-}
-
-/// 「现在用的模型」卡片：只读 + 「更换」，不给下拉框，避免误操作。
-struct ModelSummaryCard: View {
-    let onOpenFull: (SettingsTab) -> Void
-
-    @ObservedObject private var manager = EngineManager.shared
-
-    private var ai: (value: String, subtitle: String) {
-        let chat = manager.selectedChatEngine
-        return ModelSummary.aiLine(
-            chat: chat,
-            translate: manager.selectedEngine,
-            cleanup: manager.voiceCleanupEngine,
-            providerName: chat.flatMap { manager.provider(containingModel: $0.id)?.name }
-        )
-    }
-
-    var body: some View {
-        SettingsCard {
-            VStack(spacing: 0) {
-                SettingsRow("语音识别", subtitle: "说话转文字用的是它") {
-                    HStack(spacing: 10) {
-                        Text(ModelSummary.voiceRecognitionName(VoiceRecognitionSettings.backend))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(KOKColor.inkSecondary)
-                        Button("更换") { onOpenFull(.model) }
-                            .buttonStyle(KOKSubtleButtonStyle())
-                            .accessibilityLabel("更换语音识别引擎")
-                    }
-                }
-                SettingsRowDivider()
-                SettingsRow("AI 模型", subtitle: ai.subtitle) {
-                    HStack(spacing: 10) {
-                        Text(ai.value)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(KOKColor.inkSecondary)
-                        Button(manager.selectedChatEngine == nil ? "去添加" : "更换") { onOpenFull(.model) }
-                            .buttonStyle(KOKSubtleButtonStyle())
-                            .accessibilityLabel("更换 AI 模型")
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - 偏好
-
-/// 启用 / 停用语音输入：开关而不是快捷键行里的按钮，保持各行形状一致。
-struct VoiceInputEnableRow: View {
-    @ObservedObject private var shortcuts = VoiceShortcutManager.shared
-
-    private var binding: Binding<Bool> {
-        Binding(
-            get: { shortcuts.shortcut.isEnabled },
-            set: { _ = shortcuts.setEnabled($0) }
-        )
-    }
-
-    var body: some View {
-        SettingsToggleRow(
-            "启用语音输入",
-            subtitle: "关闭后不再响应语音输入快捷键；重新打开会恢复原来的键",
-            isOn: binding
-        )
-    }
-}
-
-/// 极简页的偏好：只放「会改变日常行为、而且改了不会出事」的几项。
-struct SimplePreferencesCard: View {
-    let onOpenFull: (SettingsTab) -> Void
-
-    @AppStorage("voice_typing_fn_mode") private var voiceTypingFnMode = VoiceTypingController.FnMode.toggle.rawValue
-    @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
-    @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
-
-    private var voiceMode: VoiceTypingController.FnMode {
-        VoiceTypingController.FnMode(rawValue: voiceTypingFnMode) ?? .toggle
-    }
-
-    var body: some View {
-        SettingsCard {
-            VStack(spacing: 0) {
-                VoiceInputEnableRow()
-
-                SettingsRowDivider()
-                if voiceShortcuts.shortcut.isEnabled {
-                    SettingsRow("语音输入触发方式", subtitle: voiceMode == .hold ? "按住说话，松开结束" : "点按开始，再按一次结束") {
-                        Picker("", selection: $voiceTypingFnMode) {
-                            ForEach(VoiceTypingController.FnMode.allCases) { mode in
-                                Text(mode.title).tag(mode.rawValue)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 180)
-                        .accessibilityLabel("语音输入触发方式")
-                    }
-                } else {
-                    SettingsRow("语音输入触发方式", subtitle: "先打开上面的开关") {
-                        EmptyView()
-                    }
-                }
-
-                SettingsRowDivider()
-                SettingsToggleRow(
-                    "语音输入后 AI 整理",
-                    subtitle: "把口语整理成书面语；关闭则原样落字",
-                    isOn: $voiceTypingPolish
-                )
-
-                SettingsRowDivider()
-                LaunchAtLoginRow()
-
-                SettingsRowDivider()
-                AutomaticUpdateRow()
-            }
-        }
-    }
-}
-
-// MARK: - 我的数据（默认折叠）
-
-struct MyDataCard: View {
-    let onOpen: () -> Void
-
-    @ObservedObject private var history = VoiceHistoryStore.shared
-    @ObservedObject private var dictionary = VoiceDictionaryStore.shared
-    @State private var expanded = false
-
-    var body: some View {
-        SettingsCard {
-            VStack(spacing: 0) {
-                Button {
-                    withAnimation(KOKMotion.layout) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("我的数据")
-                                .font(KOKType.control)
-                                .foregroundStyle(KOKColor.ink)
-                            Text("语音记录 \(history.entries.count) 条 · 个人词典 \(dictionary.terms.count) 个词")
-                                .font(KOKType.caption)
-                                .foregroundStyle(KOKColor.inkSecondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(KOKColor.inkMuted)
-                    }
-                    .padding(.horizontal, KOKSettings.rowPaddingH)
-                    .padding(.vertical, KOKSettings.rowPaddingV)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("我的数据，语音记录 \(history.entries.count) 条，个人词典 \(dictionary.terms.count) 个词")
-                .accessibilityHint(expanded ? "收起" : "展开")
-
-                if expanded {
-                    SettingsRowDivider()
-                    SettingsRawRow(verticalPadding: 8) {
-                        HStack(spacing: 10) {
-                            Button {
-                                onOpen()
-                            } label: {
-                                Label("查看语音记录与词典", systemImage: "list.bullet")
-                            }
-                            .buttonStyle(KOKLinkButtonStyle())
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - 极简设置页
-
-struct SimpleSettingsView: View {
-    let onOpenFull: (SettingsTab) -> Void
-
-    var body: some View {
-        SettingsPage("设置", subtitle: "常用的几项；更多选项在左下角「显示全部设置」里") {
-            ShortcutSettingsSection()
-
-            SettingsSectionHeader("现在用的模型", hint: "点「更换」可以换成自己的")
-            ModelSummaryCard(onOpenFull: onOpenFull)
-
-            PermissionSettingsSection()
-
-            SettingsSectionHeader("偏好")
-            SimplePreferencesCard(onOpenFull: onOpenFull)
-
-            SettingsSectionHeader("我的数据", hint: "只保存在本机")
-            MyDataCard(onOpen: { onOpenFull(.profile) })
-        }
-        .onAppear {
-            VoiceShortcutManager.shared.ensureRunning()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            VoiceShortcutManager.shared.ensureRunning()
-        }
     }
 }

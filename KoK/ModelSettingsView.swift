@@ -23,8 +23,8 @@ struct ModelUsageCard: View {
             VStack(spacing: 0) {
                 usageRow(
                     title: "翻译",
-                    value: manager.selectedEngine?.name ?? "未选择",
-                    subtitle: providerLine(for: manager.selectedEngine)
+                    value: line(for: manager.selectedEngine).value,
+                    subtitle: line(for: manager.selectedEngine).subtitle
                 ) {
                     ForEach(manager.engineGroups(chatOnly: false)) { group in
                         Section(group.providerName) {
@@ -38,8 +38,8 @@ struct ModelUsageCard: View {
                 SettingsRowDivider()
                 usageRow(
                     title: "AI 问答",
-                    value: manager.selectedChatEngine?.name ?? "未选择",
-                    subtitle: providerLine(for: manager.selectedChatEngine)
+                    value: line(for: manager.selectedChatEngine).value,
+                    subtitle: line(for: manager.selectedChatEngine).subtitle
                 ) {
                     ForEach(manager.engineGroups(chatOnly: true)) { group in
                         Section(group.providerName) {
@@ -53,8 +53,10 @@ struct ModelUsageCard: View {
                 SettingsRowDivider()
                 usageRow(
                     title: "AI 整理话术",
-                    value: manager.voiceCleanupEngine?.name ?? "未选择",
-                    subtitle: manager.voiceCleanupEngineId == nil ? "跟随 AI 问答的模型" : providerLine(for: manager.voiceCleanupEngine)
+                    value: line(for: manager.voiceCleanupEngine).value,
+                    subtitle: manager.voiceCleanupEngineId == nil
+                        ? "跟随 AI 问答的模型"
+                        : line(for: manager.voiceCleanupEngine).subtitle
                 ) {
                     Section {
                         Button("跟随 AI 问答的模型") { manager.selectVoiceCleanupEngine(id: nil) }
@@ -82,9 +84,15 @@ struct ModelUsageCard: View {
         }
     }
 
-    private func providerLine(for engine: EngineConfig?) -> String? {
-        guard let engine, let provider = manager.provider(containingModel: engine.id) else { return nil }
-        return provider.isBuiltIn ? "\(provider.name) · 免配置" : provider.name
+    /// 内置服务只显示「KoK 内置」，不把上游模型名摆给用户；自己配的才显示模型名 + 服务商。
+    private func line(for engine: EngineConfig?) -> (value: String, subtitle: String?) {
+        guard let engine else { return ("未选择", nil) }
+        let provider = manager.provider(containingModel: engine.id)
+        return ModelSummary.engineLine(
+            name: engine.name,
+            providerName: provider?.name,
+            isBuiltIn: provider?.isBuiltIn ?? false
+        )
     }
 
     private func usageRow<Content: View>(
@@ -152,13 +160,13 @@ struct LLMProvidersCard: View {
 
 // MARK: - 语言配置
 
-/// 识别语言：只影响「系统（本机）」识别；混元 ASR 会自己判断语种。
+/// 识别语言：只影响「系统（本机）」识别；云端识别会自己判断语种。
 struct LanguageCard: View {
     @AppStorage("voice_locale") private var voiceLocale = VoiceLocale.chinese.rawValue
 
     var body: some View {
         SettingsCard {
-            SettingsRow("识别语言", subtitle: "系统（本机）识别用；混元 ASR 会自动判断语种") {
+            SettingsRow("识别语言", subtitle: "系统（本机）识别用；云端识别会自动判断语种") {
                 Picker("", selection: $voiceLocale) {
                     ForEach(VoiceLocale.allCases) { locale in
                         Text(locale.title).tag(locale.rawValue)
@@ -256,7 +264,7 @@ struct VoiceModelCard: View {
                 SettingsNote("免配置：音频直接发到腾讯云语音识别；中转只负责签名和每日限额。")
             }
             if usingCloudHyASR {
-                SettingsNote("选混元 ASR 后，录音会发送到腾讯云；不想上传时切回「系统（本机）」。")
+                SettingsNote("选云端识别后，录音会发送到腾讯云；不想上传时切回「系统（本机）」。")
             }
         }
         .onAppear { loadTencentCredentials() }

@@ -40,6 +40,26 @@ final class SettingsStructureTests: XCTestCase {
         XCTAssertFalse(ModelSummary.voiceRecognitionName(.builtinHyASR).contains("engine_model_type"))
     }
 
+    func testBuiltInNeverExposesUpstreamModelName() {
+        // 内置服务的上游模型名（DeepSeek Flash / 混元 ASR）不该出现在界面上。
+        let asr = ModelSummary.voiceRecognitionName(.builtinHyASR)
+        XCTAssertEqual(asr, "KoK 内置")
+        XCTAssertFalse(asr.contains("混元"))
+        XCTAssertFalse(asr.contains("ASR"))
+
+        let engine = ModelSummary.engineLine(name: "deepseek-flash", providerName: "DeepSeek", isBuiltIn: true)
+        XCTAssertEqual(engine.value, "KoK 内置")
+        XCTAssertFalse(engine.value.contains("deepseek"))
+        XCTAssertFalse(engine.value.contains("DeepSeek"))
+        XCTAssertTrue(engine.subtitle?.contains("可更换") == true)
+    }
+
+    func testCustomProviderStillShowsItsOwnName() {
+        let engine = ModelSummary.engineLine(name: "deepseek-flash", providerName: "DeepSeek", isBuiltIn: false)
+        XCTAssertEqual(engine.value, "deepseek-flash")
+        XCTAssertEqual(engine.subtitle, "DeepSeek")
+    }
+
     private func engine(_ name: String) -> EngineConfig {
         EngineConfig(
             id: UUID(),

@@ -147,7 +147,7 @@ struct PermissionSettingsSection: View {
                     }
                 }
             }
-            SettingsNote("录音在混元 ASR 下会发送到腾讯云；开启 AI 整理时，转写会发给当前对话服务。屏幕录制授权后需要重新打开 KoK。")
+            SettingsNote("用云端语音识别时，录音会发送到腾讯云；开启 AI 整理时，转写会发给当前对话服务。屏幕录制授权后需要重新打开 KoK。")
         }
         .onAppear { refresh() }
         // 去系统设置勾完权限回来，状态要立刻变绿：不能只在 onAppear 刷一次
@@ -247,12 +247,19 @@ struct AutomaticUpdateRow: View {
 
 /// 把「当前用的是什么」翻译成人话。纯函数，方便单测。
 enum ModelSummary {
+    /// 内置服务不暴露上游模型名：用户只需要知道「这是 KoK 内置的默认配置」。
     static func voiceRecognitionName(_ backend: VoiceRecognitionBackend) -> String {
         switch backend {
-        case .builtinHyASR: return "混元 ASR 3.0（内置，免配置）"
-        case .tencentHyASR: return "混元 ASR 3.0（你的腾讯云账号）"
+        case .builtinHyASR: return "KoK 内置"
+        case .tencentHyASR: return "腾讯云语音识别（你的账号）"
         case .system: return "系统本机识别（不上传）"
         }
+    }
+
+    /// 大语言模型那一行：内置服务只说「KoK 内置」；用户自己配的才显示模型名和服务商。
+    static func engineLine(name: String, providerName: String?, isBuiltIn: Bool) -> (value: String, subtitle: String?) {
+        if isBuiltIn { return ("KoK 内置", "默认配置，可更换") }
+        return (name, providerName)
     }
 
     /// 三个用途都用同一个模型时只报一个名字；否则逐个说清楚。

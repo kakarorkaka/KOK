@@ -28,8 +28,8 @@ enum VoiceRecognitionBackend: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .system: return "系统（本机）"
-        case .builtinHyASR: return "混元 ASR 3.0（KoK 内置）"
-        case .tencentHyASR: return "混元 ASR 3.0（腾讯云）"
+        case .builtinHyASR: return "KoK 内置"
+        case .tencentHyASR: return "腾讯云语音识别（你的账号）"
         }
     }
 
@@ -97,9 +97,9 @@ enum TencentHyASRError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingConfiguration:
-            return "还没有配置腾讯云混元 ASR：请在「设置 ▸ 高级 ▸ 语音识别」填写 AppID、SecretID 和 SecretKey"
+            return "还没有配置腾讯云语音识别：请在「设置 ▸ 模型配置 ▸ 语音配置」填写 AppID、SecretID 和 SecretKey"
         case .invalidConfiguration:
-            return "腾讯云混元 ASR 配置不完整，请检查 AppID、SecretID 和 SecretKey"
+            return "腾讯云语音识别配置不完整，请检查 AppID、SecretID 和 SecretKey"
         case .connectionFailed(let detail):
             return "连不上腾讯云语音识别：\(detail)"
         case .handshake(let code, let message):
@@ -121,7 +121,7 @@ enum TencentHyASRError: LocalizedError {
     static func handshakeMessage(code: Int, message: String) -> String {
         // 腾讯云换引擎名期间会短暂拒绝某个 engine_model_type，这句话对用户没有意义。
         if message.lowercased().contains("engine_model_type") {
-            return "腾讯云拒绝了这次连接：混元识别引擎只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 高级 ▸ 语音识别」切到「系统（本机）」"
+            return "腾讯云拒绝了这次连接：云端语音识别只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 模型配置 ▸ 语音配置」切到「系统（本机）」"
         }
         switch code {
         case 4001:
@@ -250,7 +250,7 @@ enum TencentHyASRBuiltinSigner {
         engine: String = TencentHyASRSigner.engineModel
     ) async throws -> URL {
         guard let endpoint = URL(string: KOKBuiltinService.asrSignEndpoint) else {
-            throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 的签名地址无效")
+            throw TencentHyASRError.builtinSign("KoK 内置语音识别的签名地址无效")
         }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -268,12 +268,12 @@ enum TencentHyASRBuiltinSigner {
         do {
             let (data, response) = try await TencentHyASRNetwork.session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 签名失败：没有收到响应")
+                throw TencentHyASRError.builtinSign("KoK 内置语音识别签名失败：没有收到响应")
             }
             guard (200..<300).contains(http.statusCode) else {
                 let detail = try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error.message
                 throw TencentHyASRError.builtinSign(
-                    detail ?? "KoK 内置混元 ASR 暂时不可用（\(http.statusCode)）"
+                    detail ?? "KoK 内置语音识别暂时不可用（\(http.statusCode)）"
                 )
             }
             guard let decoded = try? JSONDecoder().decode(Response.self, from: data),
@@ -281,13 +281,13 @@ enum TencentHyASRBuiltinSigner {
                   url.scheme == "wss",
                   url.host == TencentHyASRSigner.host
             else {
-                throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 返回的签名地址无效")
+                throw TencentHyASRError.builtinSign("KoK 内置语音识别返回的签名地址无效")
             }
             return url
         } catch let error as TencentHyASRError {
             throw error
         } catch {
-            throw TencentHyASRError.builtinSign("KoK 内置混元 ASR 连不上：\(error.localizedDescription)")
+            throw TencentHyASRError.builtinSign("KoK 内置语音识别连不上：\(error.localizedDescription)")
         }
     }
 }

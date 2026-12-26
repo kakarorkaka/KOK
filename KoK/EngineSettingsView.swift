@@ -800,7 +800,7 @@ private struct ModelEditorSheet: View {
             SettingsCard {
                 VStack(spacing: 0) {
                     SettingsFieldRow("显示名") {
-                        SettingsTextField(placeholder: "如：混元 T1", text: $name)
+                        SettingsTextField(placeholder: "给你的模型起个名字", text: $name)
                             .accessibilityLabel("显示名")
                     }
                     SettingsRowDivider()

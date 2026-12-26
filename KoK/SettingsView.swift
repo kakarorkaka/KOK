@@ -14,14 +14,12 @@ import ApplicationServices
 
 /// 设置窗口的两层：默认只显示「设置」这一页（极简），打开「显示全部设置」后才是原来五个入口。
 enum SettingsTab: String, Hashable, CaseIterable {
-    case simple, general, voice, engine, profile, advanced
+    case simple, model, profile, advanced
 
     var title: String {
         switch self {
         case .simple: return "设置"
-        case .general: return "通用"
-        case .voice: return "语音"
-        case .engine: return "服务"
+        case .model: return "模型"
         case .profile: return "个人"
         case .advanced: return "高级"
         }
@@ -30,26 +28,22 @@ enum SettingsTab: String, Hashable, CaseIterable {
     var iconName: String {
         switch self {
         case .simple: return "gearshape"
-        case .general: return "slider.horizontal.3"
-        case .voice: return "waveform"
-        case .engine: return "server.rack"
+        case .model: return "cpu"
         case .profile: return "person.crop.circle"
         case .advanced: return "ellipsis.circle"
         }
     }
 
-    /// 极简模式只有一页；全部设置模式保留原来的五个入口，一个都不删。
+    /// 极简模式只有一页；全部设置模式按「模型 / 我的数据 / 高级」分三页。
     static func visibleTabs(showAll: Bool) -> [SettingsTab] {
-        showAll ? [.general, .voice, .engine, .profile, .advanced] : [.simple]
+        showAll ? [.model, .profile, .advanced] : [.simple]
     }
 }
 
 /// 设置窗口要落在哪个页签：引导卡、面板错误条里的「打开设置」都可能指定
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
-    @Published var tab: SettingsTab = .general
-    /// 「高级」里的分段选择。
-    @Published var advancedSection: AdvancedSettingsSection = .voice
+    @Published var tab: SettingsTab = .simple
 }
 
 struct SettingsView: View {
@@ -84,12 +78,8 @@ struct SettingsView: View {
                     switch selection {
                     case .simple:
                         SimpleSettingsView(onOpenFull: { openFull($0) })
-                    case .general:
-                        GeneralSettingsTab()
-                    case .voice:
-                        VoiceSettingsTab()
-                    case .engine:
-                        EngineSettingsTab()
+                    case .model:
+                        ModelSettingsView()
                     case .profile:
                         PersonalSettingsTab()
                     case .advanced:
@@ -140,7 +130,7 @@ struct SettingsView: View {
         sessionFull = newValue
         showAllPersisted = newValue
         if newValue {
-            if selection == .simple { selection = .general }
+            if selection == .simple { selection = .model }
         } else {
             selection = .simple
         }
@@ -172,24 +162,9 @@ private struct SettingsSidebar: View {
             .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(spacing: 4) {
-                ForEach(tabs.filter { $0 != .advanced }, id: \.self) { tab in
+                ForEach(tabs, id: \.self) { tab in
                     SettingsSidebarItem(
                         tab: tab,
-                        tabs: tabs,
-                        selection: $selection,
-                        focusedTab: $focusedTab
-                    )
-                }
-
-                if tabs.contains(.advanced) {
-                    Rectangle()
-                        .fill(KOKColor.chromeHairline)
-                        .frame(height: 1)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-
-                    SettingsSidebarItem(
-                        tab: .advanced,
                         tabs: tabs,
                         selection: $selection,
                         focusedTab: $focusedTab
@@ -309,7 +284,10 @@ private struct SettingsSidebarItem: View {
 
 // MARK: - Tab 1: 通用设置
 
-struct GeneralSettingsTab: View {
+/// 更新：自动检查 + 立即检查 + 当前版本。
+struct UpdateSettingsSection: View {
+    @AppStorage(UpdaterBridge.automaticChecksKey) private var mirror = true
+
     private var appVersion: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
@@ -317,15 +295,8 @@ struct GeneralSettingsTab: View {
     }
 
     var body: some View {
-        SettingsPage("通用", subtitle: "快捷键、权限与启动行为") {
-            // 快捷键 / 权限 / 开机自启 / 自动更新与极简页共用同一批部件，避免两套实现走偏。
-            ShortcutSettingsSection()
-
-            PermissionSettingsSection()
-
-            HealthCenterSection()
-
-            SettingsSectionHeader("更新", hint: "自动检查已\(UpdaterBridge.automaticChecksEnabled ? "开启" : "关闭")")
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSectionHeader("更新", hint: mirror ? "自动检查已开启" : "自动检查已关闭")
             SettingsCard {
                 VStack(spacing: 0) {
                     AutomaticUpdateRow()
@@ -346,7 +317,20 @@ struct GeneralSettingsTab: View {
                     }
                 }
             }
+        }
+    }
+}
 
+/// 关于：版本、ICP 备案号、官网。
+struct AboutSettingsSection: View {
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return build.isEmpty ? version : "\(version) (\(build))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader("关于")
             SettingsCard {
                 VStack(spacing: 0) {
@@ -375,19 +359,6 @@ struct GeneralSettingsTab: View {
                     }
                 }
             }
-
-            SettingsSectionHeader("启动")
-            SettingsCard {
-                VStack(spacing: 0) {
-                    LaunchAtLoginRow()
-                }
-            }
-        }
-        .onAppear {
-            VoiceShortcutManager.shared.ensureRunning()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            VoiceShortcutManager.shared.ensureRunning()
         }
     }
 }

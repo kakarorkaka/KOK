@@ -15,162 +15,36 @@ import SwiftUI
 
 // MARK: - Tab: 引擎
 
-struct EngineSettingsTab: View {
+/// 服务商与凭据管理：左列服务商、右列详情。
+/// 「模型」页用一个 sheet 打开它——它是管理任务，不该占掉主页面。
+struct ProviderManagerView: View {
+    let onClose: () -> Void
+
     @ObservedObject var manager = EngineManager.shared
     @State private var selectedProviderId: UUID? = EngineManager.shared.providers.first?.id
     @State private var showingAdd = false
     @State private var providerToDelete: Provider?
-    @State private var showingProviderManager = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    
+
     private var selectedProvider: Provider? {
         guard let id = selectedProviderId else { return nil }
         return manager.providers.first { $0.id == id }
     }
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsPageHeader(title: "服务", subtitle: "翻译和对话用哪个服务")
-                .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
-                .padding(.top, 38)
-                .padding(.bottom, 4)
-                .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
-
-            if showingProviderManager {
-                providerManagerView
-            } else {
-                serviceOverview
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.clear)
-        .kokAnimation(KOKMotion.state, value: showingProviderManager)
-        .onAppear {
-            if selectedProviderId == nil { selectProvider(manager.providers.first?.id) }
-        }
-        .onChange(of: manager.providers.count) { _, _ in
-            if selectedProvider == nil { selectProvider(manager.providers.first?.id) }
-        }
-        .sheet(isPresented: $showingAdd) {
-            AddProviderSheet { provider in
-                manager.addProvider(provider)
-                selectProvider(provider.id)
-            }
-        }
-        .alert(
-            "删除服务商「\(providerToDelete?.name ?? "")」？",
-            isPresented: Binding(get: { providerToDelete != nil }, set: { if !$0 { providerToDelete = nil } }),
-            presenting: providerToDelete
-        ) { provider in
-            Button("删除", role: .destructive) {
-                manager.deleteProvider(id: provider.id)
-                selectProvider(manager.providers.first?.id)
-            }
-            Button("取消", role: .cancel) {}
-        } message: { provider in
-            Text("会连同 \(provider.models.count) 个模型一起移除，且不可撤销；正在使用它的用途会改用其它可用模型。")
-        }
-    }
-
-    // MARK: 默认首页：只回答「现在用哪个服务」
-
-    private var serviceOverview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                BuiltinQuotaBanner { showingProviderManager = true }
-
-                SettingsSectionHeader("当前使用", hint: "大多数情况下不用改")
-                SettingsCard {
-                    VStack(spacing: 0) {
-                        serviceRow("翻译", engine: manager.selectedEngine, chatOnly: false)
-                        SettingsRowDivider()
-                        serviceRow("对话", engine: manager.selectedChatEngine, chatOnly: true)
-                    }
-                }
-                SettingsNote("KoK 内置服务已经可用，不需要额外配置。只有要换用自己的服务时，才需要继续管理。")
-
-                SettingsSectionHeader("其他服务", hint: "可选")
-                SettingsCard {
-                    SettingsRow("管理其他服务", subtitle: "添加或管理自定义服务") {
-                        Button("管理…") { showingProviderManager = true }
-                            .buttonStyle(KOKSubtleButtonStyle())
-                            .accessibilityLabel("管理其他服务")
-                    }
-                }
-            }
-            .padding(.horizontal, KOKSettings.pagePadding)
-            .padding(.top, 8)
-            .padding(.bottom, 30)
-            .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .environment(\.kokSettingsFlat, true)
-        }
-        .transition(.opacity)
-    }
-
-    private func serviceRow(_ title: String, engine: EngineConfig?, chatOnly: Bool) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                Text(engine?.name ?? "未选择")
-                    .font(KOKType.control)
-                    .foregroundStyle(engine == nil ? KOKColor.inkMuted : KOKColor.ink)
-                if let engine, let provider = manager.provider(containingModel: engine.id) {
-                    Text(provider.isBuiltIn ? "\(provider.name) · 免配置" : provider.name)
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 12)
-
-            Menu("更换") {
-                ForEach(manager.engineGroups(chatOnly: chatOnly)) { group in
-                    Section(group.providerName) {
-                        ForEach(group.engines) { option in
-                            Button {
-                                if chatOnly {
-                                    manager.selectChatEngine(id: option.id)
-                                } else {
-                                    manager.selectEngine(id: option.id)
-                                }
-                            } label: {
-                                Text(option.name)
-                            }
-                        }
-                    }
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .tint(KOKAccent.strong)
-            .fixedSize()
-            .help("选择用于\(title)的服务")
-            .accessibilityLabel("更换\(title)服务")
-        }
-        .padding(.horizontal, KOKSettings.rowPaddingH)
-        .padding(.vertical, KOKSettings.rowPaddingV)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: 低频：管理服务商与凭据
-
-    private var providerManagerView: some View {
-        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button {
-                    showingProviderManager = false
-                } label: {
-                    Label("返回当前服务", systemImage: "chevron.left")
-                }
-                .buttonStyle(KOKLinkButtonStyle())
+                Text("服务商与凭据")
+                    .font(KOKType.title)
+                    .foregroundStyle(KOKColor.ink)
                 Spacer()
+                Button("完成") { onClose() }
+                    .buttonStyle(KOKSubtleButtonStyle())
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
-            .padding(.top, 10)
+            .padding(.top, 18)
+            .padding(.bottom, 6)
 
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -214,11 +88,35 @@ struct EngineSettingsTab: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .environment(\.kokSettingsFlat, true)
-        .transition(.opacity)
+        .onAppear {
+            if selectedProviderId == nil { selectProvider(manager.providers.first?.id) }
+        }
+        .onChange(of: manager.providers.count) { _, _ in
+            if selectedProvider == nil { selectProvider(manager.providers.first?.id) }
+        }
+        .sheet(isPresented: $showingAdd) {
+            AddProviderSheet { provider in
+                manager.addProvider(provider)
+                selectProvider(provider.id)
+            }
+        }
+        .alert(
+            "删除服务商「\(providerToDelete?.name ?? "")」？",
+            isPresented: Binding(get: { providerToDelete != nil }, set: { if !$0 { providerToDelete = nil } }),
+            presenting: providerToDelete
+        ) { provider in
+            Button("删除", role: .destructive) {
+                manager.deleteProvider(id: provider.id)
+                selectProvider(manager.providers.first?.id)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { provider in
+            Text("会连同 \(provider.models.count) 个模型一起移除，且不可撤销；正在使用它的用途会改用其它可用模型。")
+        }
     }
-    
+
     // MARK: 左侧：服务商列表
-    
+
     private var providerList: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -257,7 +155,7 @@ struct EngineSettingsTab: View {
                 .buttonStyle(IconButtonStyle())
                 .help("添加服务商")
                 .accessibilityLabel("添加服务商")
-                
+
                 Button {
                     providerToDelete = selectedProvider
                 } label: {
@@ -270,7 +168,7 @@ struct EngineSettingsTab: View {
                 .opacity((selectedProvider == nil || selectedProvider?.isBuiltIn == true) ? 0.4 : 1)
                 .help("删除服务商")
                 .accessibilityLabel("删除服务商")
-                
+
                 Spacer()
             }
             .padding(.horizontal, 8)
@@ -291,7 +189,7 @@ struct EngineSettingsTab: View {
             selectedProviderId = id
         }
     }
-    
+
     private var emptyDetail: some View {
         VStack(spacing: 12) {
             Spacer(minLength: 70)

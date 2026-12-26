@@ -416,7 +416,7 @@ final class ChatViewModel: ObservableObject {
     
     /// 空态里的「打开设置」
     func requestOpenEngineSettings() {
-        onOpenSettings?(.engine)
+        onOpenSettings?(.model)
     }
     
     /// 面板上最后一条可见的助手消息（卡片或回答）
@@ -490,9 +490,9 @@ final class ChatViewModel: ObservableObject {
         case .retry:
             retry()
         case .openEngineSettings:
-            onOpenSettings?(.engine)
+            onOpenSettings?(.model)
         case .openGeneralSettings:
-            onOpenSettings?(.general)
+            onOpenSettings?(.simple)
         case .grantAccessibility:
             Permissions.grantAccessibility()
         case .none:

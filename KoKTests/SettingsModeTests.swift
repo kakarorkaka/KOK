@@ -2,7 +2,7 @@
 //  SettingsModeTests.swift
 //  KoKTests
 //
-//  设置的两层结构：极简只显示一页；全部设置保留原来五个入口，一个都不删。
+//  设置的两层结构：极简只显示一页；全部设置按「模型 / 我的数据 / 高级」分三页。
 //
 
 import XCTest
@@ -13,12 +13,19 @@ final class SettingsModeTests: XCTestCase {
         XCTAssertEqual(SettingsTab.visibleTabs(showAll: false), [.simple])
     }
 
-    func testFullModeKeepsAllFiveEntries() {
+    func testFullModeKeepsModelProfileAdvanced() {
         XCTAssertEqual(
             SettingsTab.visibleTabs(showAll: true),
-            [.general, .voice, .engine, .profile, .advanced],
-            "全部设置模式不能少任何一个入口，否则老用户会找不到东西"
+            [.model, .profile, .advanced],
+            "全部设置按「模型 / 我的数据 / 高级」分三页，一个入口都不能少"
         )
+    }
+
+    func testModelPageIsTheOnlyPlaceForModels() {
+        // 模型只有两类：大语言模型和语音模型，都收在「模型」页；
+        // 通用 / 语音 / 服务三个旧入口已经不存在，避免同一件事散在多处。
+        XCTAssertEqual(SettingsTab.allCases, [.simple, .model, .profile, .advanced])
+        XCTAssertEqual(SettingsTab.model.title, "模型")
     }
 
     func testEveryTabHasTitleAndIcon() {

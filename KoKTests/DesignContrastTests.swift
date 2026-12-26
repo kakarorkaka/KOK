@@ -164,9 +164,8 @@ final class DesignContrastTests: XCTestCase {
 
     func testSettingsTabsRenderWithoutCrashing() throws {
         let tabs: [(String, AnyView)] = [
-            ("通用", AnyView(GeneralSettingsTab())),
-            ("语音", AnyView(VoiceSettingsTab())),
-            ("服务", AnyView(EngineSettingsTab())),
+            ("极简", AnyView(SimpleSettingsView(onOpenFull: { _ in }))),
+            ("模型", AnyView(ModelSettingsView())),
             ("个人", AnyView(PersonalSettingsTab())),
             ("高级", AnyView(AdvancedSettingsTab())),
         ]

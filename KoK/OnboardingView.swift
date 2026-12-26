@@ -151,7 +151,7 @@ struct OnboardingView: View {
                 subtitle: "读取选中的文字、注册全局快捷键",
                 granted: accessibilityGranted
             ) {
-                onOpenSettings(.general)
+                onOpenSettings(.simple)
             }
             Divider()
             permissionRow(
@@ -159,7 +159,7 @@ struct OnboardingView: View {
                 subtitle: "语音提问和说话落字",
                 granted: voiceGranted
             ) {
-                onOpenSettings(.general)
+                onOpenSettings(.simple)
             }
             Divider()
             permissionRow(
@@ -168,7 +168,7 @@ struct OnboardingView: View {
                 granted: Permissions.screenRecordingGranted,
                 isOptional: true
             ) {
-                onOpenSettings(.general)
+                onOpenSettings(.simple)
             }
         }
         .background(
@@ -363,7 +363,7 @@ struct OnboardingView: View {
                 Button("上一步") { goBack() }
                     .buttonStyle(KOKSubtleButtonStyle())
             } else {
-                Button("打开设置") { onOpenSettings(.general) }
+                Button("打开设置") { onOpenSettings(.simple) }
                     .buttonStyle(KOKSubtleButtonStyle())
             }
 
@@ -386,7 +386,7 @@ struct OnboardingView: View {
                     .buttonStyle(KOKSubtleButtonStyle())
             case .done:
                 if needsEngine {
-                    Button("去添加服务商") { onOpenSettings(.engine) }
+                    Button("去添加服务商") { onOpenSettings(.model) }
                         .buttonStyle(KOKPrimaryButtonStyle())
                 } else {
                     Button("开始使用") { onDismiss() }

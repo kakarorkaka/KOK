@@ -24,25 +24,13 @@ enum DebugPreviewRenderer {
                 to: "/tmp/kok-preview-settings-\(tab.rawValue).png"
             )
         }
-        SettingsRouter.shared.tab = .general
+        // 「模型」页很长：额外出一张长图，方便一次看完所有分组。
+        SettingsRouter.shared.tab = .model
         renderInWindow(
-            SettingsPage("提示词", subtitle: "系统提示词通常不用改") {
-                PromptSettingsContent()
-            }
-            .frame(width: settingsSize.width, height: settingsSize.height),
-            size: settingsSize,
-            to: "/tmp/kok-preview-settings-advanced-prompts.png"
+            SettingsView().frame(width: settingsSize.width, height: 2400),
+            size: NSSize(width: settingsSize.width, height: 2400),
+            to: "/tmp/kok-preview-settings-model-tall.png"
         )
-        // 「高级」分段连同上方的分段选择器一起看，单独页面看不出导航是否对齐。
-        for section in AdvancedSettingsSection.allCases {
-            SettingsRouter.shared.advancedSection = section
-            SettingsRouter.shared.tab = .advanced
-            renderInWindow(
-                SettingsView().frame(width: settingsSize.width, height: settingsSize.height),
-                size: settingsSize,
-                to: "/tmp/kok-preview-settings-advanced-\(section.rawValue)-nav.png"
-            )
-        }
         SettingsRouter.shared.tab = .profile
         let narrowSize = NSSize(
             width: KOKSettingsWindow.minWidth,
@@ -59,8 +47,7 @@ enum DebugPreviewRenderer {
             size: tallProfileSize,
             to: "/tmp/kok-preview-settings-profile-tall.png"
         )
-        SettingsRouter.shared.advancedSection = .voice
-        SettingsRouter.shared.tab = .general
+        SettingsRouter.shared.tab = .simple
 
         // 截图标注工具条：独立浮层，强制浅色。
         let toolbar = ScreenshotToolbarView(model: ScreenshotToolbarModel())

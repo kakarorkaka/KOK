@@ -307,7 +307,7 @@ struct ModelSummaryCard: View {
                         Text(ModelSummary.voiceRecognitionName(VoiceRecognitionSettings.backend))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(KOKColor.inkSecondary)
-                        Button("更换") { onOpenFull(.advanced) }
+                        Button("更换") { onOpenFull(.model) }
                             .buttonStyle(KOKSubtleButtonStyle())
                             .accessibilityLabel("更换语音识别引擎")
                     }
@@ -318,7 +318,7 @@ struct ModelSummaryCard: View {
                         Text(ai.value)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(KOKColor.inkSecondary)
-                        Button(manager.selectedChatEngine == nil ? "去添加" : "更换") { onOpenFull(.engine) }
+                        Button(manager.selectedChatEngine == nil ? "去添加" : "更换") { onOpenFull(.model) }
                             .buttonStyle(KOKSubtleButtonStyle())
                             .accessibilityLabel("更换 AI 模型")
                     }

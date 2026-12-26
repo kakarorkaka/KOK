@@ -264,7 +264,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             statusItem?.menu = nil
         } else {
             // 左键 → 打开设置；打开提问仍在右键菜单和全局快捷键里
-            showSettings(tab: .general)
+            showSettings(tab: .simple)
         }
     }
     
@@ -362,11 +362,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     }
 
     @objc func openSettings() {
-        showSettings(tab: .general)
+        showSettings(tab: .simple)
     }
 
     @objc func openVoiceSettings() {
-        showSettings(tab: .voice)
+        showSettings(tab: .model)
     }
     
     /// 打开设置窗口；指定 tab 时切到对应页签（引导卡与面板错误条的「去设置」用）

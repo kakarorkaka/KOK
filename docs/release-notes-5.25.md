@@ -11,7 +11,14 @@ Sparkle 的默认行为会在后台弹窗，用户很可能完全看不到。这
 - 用户主动点「检查更新…」时行为不变，仍然立即弹窗。
 - 自动检查开关仍在「设置 ▸ 通用 ▸ 更新」。
 
+## 公证
+
+- 5.25 的 DMG 已通过 Apple 公证并 staple（`spctl` 判定 `Notarized Developer ID`），
+  下载后直接双击即可打开，不再需要右键「打开」。
+- 5.24 及更早的 DMG 仍是未公证版本。
+
 ## 验证
 
 - macOS 单元测试 247 项通过（2 项 live relay 跳过）。
-- 本机安装 5.25 (64)。
+- 本机安装 5.25 (64)，`spctl --assess` 结果为 `accepted / Notarized Developer ID`。
+- 线上 DMG 与本地构建哈希一致，Sparkle 签名与 appcast 一致（`sign_update --verify` 通过）。

@@ -5,12 +5,19 @@
 # 默认使用本机已有的 Developer ID 证书签名；没有证书时退化为 ad-hoc，
 # 但 ad-hoc 包在别人机器上会被 Gatekeeper 拦下，只适合本地测试。
 #
+# 嵌套代码（Sparkle.framework、它的 XPC 服务和 Autoupdate helper）必须先于
+# App 本体签名，且用同一个身份：只签外层会让签名无效，公证也会直接拒绝。
+#
 # 公证（可选）：
 #   xcrun notarytool store-credentials KoKNotary \
 #     --apple-id "you@example.com" \
 #     --team-id "KXWXY96P85" \
 #     --password "<app-specific-password>"
 #   NOTARY_PROFILE=KoKNotary ./scripts/build-dmg.sh
+#
+# 自动更新（可选）：设置 SPARKLE_TOOLS 指向 Sparkle 发布包里的 bin/，
+# 脚本会给 DMG 生成 ed25519 签名并写出 appcast 片段（build/release/appcast.xml）。
+# 私钥默认取钥匙串里 generate_keys 生成的那把；也可以用 SPARKLE_SIGNING_KEY 指定文件。
 #
 # 产物：build/release/KoK-<version>.dmg（build/ 已在 .gitignore）
 #
@@ -61,8 +68,46 @@ test -d "$APP"
 echo "==> Architectures"
 lipo -info "$APP/Contents/MacOS/KoK"
 
+HAS_IDENTITY=0
 if security find-identity -v -p codesigning | grep -Fq "$IDENTITY"; then
-  echo "==> Signing with: $IDENTITY"
+  HAS_IDENTITY=1
+fi
+
+sign_bundle() {
+  local target="$1"
+  if [ "$HAS_IDENTITY" -eq 1 ]; then
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$target"
+  else
+    codesign --force --options runtime --sign - "$target"
+  fi
+}
+
+# 由内到外签名：先签嵌套的 framework / XPC / helper，再签 App 本体。
+echo "==> Signing nested code (inside-out)"
+NESTED_COUNT=0
+while IFS= read -r nested; do
+  [ -z "$nested" ] && continue
+  echo "    signing $nested"
+  sign_bundle "$nested"
+  NESTED_COUNT=$((NESTED_COUNT + 1))
+done < <(
+  find "$APP/Contents/Frameworks" "$APP/Contents/XPCServices" "$APP/Contents/PlugIns" \
+    -type d \( -name "*.framework" -o -name "*.xpc" -o -name "*.app" \) 2>/dev/null | sort -r
+)
+# Sparkle 的 Autoupdate / Updater.app 也是可执行 bundle，名字不带扩展名时单独兜底。
+while IFS= read -r helper; do
+  [ -z "$helper" ] && continue
+  if [ -x "$helper" ] && file "$helper" | grep -q "Mach-O"; then
+    echo "    signing helper $helper"
+    sign_bundle "$helper"
+    NESTED_COUNT=$((NESTED_COUNT + 1))
+  fi
+done < <(find "$APP/Contents/Frameworks" -type f -perm -u+x 2>/dev/null | sort -r)
+echo "    nested items signed: $NESTED_COUNT"
+
+echo "==> Signing app bundle"
+if [ "$HAS_IDENTITY" -eq 1 ]; then
+  echo "    identity: $IDENTITY"
   codesign \
     --force \
     --options runtime \
@@ -104,7 +149,7 @@ hdiutil create \
   "$DMG"
 
 # DMG 本身也签名，便于后续公证 / staple。
-if security find-identity -v -p codesigning | grep -Fq "$IDENTITY"; then
+if [ "$HAS_IDENTITY" -eq 1 ]; then
   codesign --force --sign "$IDENTITY" "$DMG"
 fi
 
@@ -116,6 +161,43 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
 else
   echo "!! NOTARY_PROFILE not set: DMG is signed but NOT notarized."
   echo "!! Users may need to right-click the app and choose Open."
+fi
+
+# 自动更新：给 DMG 生成 ed25519 签名，并写出 appcast 片段。
+# SPARKLE_TOOLS 指向 Sparkle 发布包里的 bin/（含 sign_update）。
+# 默认用钥匙串里的私钥；SPARKLE_SIGNING_KEY 给了私钥文件时改用文件。
+if [ -n "${SPARKLE_TOOLS:-}" ] && [ -x "$SPARKLE_TOOLS/sign_update" ]; then
+  echo "==> Signing DMG for Sparkle"
+  if [ -n "${SPARKLE_SIGNING_KEY:-}" ]; then
+    SIGNATURE="$("$SPARKLE_TOOLS/sign_update" "$DMG" -f "$SPARKLE_SIGNING_KEY" | tr '\n' ' ')"
+  else
+    SIGNATURE="$("$SPARKLE_TOOLS/sign_update" "$DMG" | tr '\n' ' ')"
+  fi
+  LENGTH="$(stat -f%z "$DMG")"
+  cat > "$OUT_DIR/appcast.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>KoK</title>
+    <item>
+      <title>KoK $VERSION</title>
+      <pubDate>$(date -u +"%a, %d %b %Y %H:%M:%S +0000")</pubDate>
+      <sparkle:version>$BUILD</sparkle:version>
+      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/kakarorkaka/KOK/releases/download/v$VERSION/KoK-$VERSION.dmg"
+                 sparkle:version="$BUILD"
+                 sparkle:shortVersionString="$VERSION"
+                 length="$LENGTH"
+                 type="application/octet-stream"
+                 $SIGNATURE />
+    </item>
+  </channel>
+</rss>
+XML
+  echo "    appcast: $OUT_DIR/appcast.xml"
+else
+  echo "!! SPARKLE_TOOLS not set: no appcast generated (no Sparkle signature)."
 fi
 
 echo "==> Done"

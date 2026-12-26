@@ -1,0 +1,203 @@
+//
+//  DesignContrastTests.swift
+//  KoKTests
+//
+//  Quiet Instrument 的两条硬约束：
+//  1. chrome 上的固定浅色文字，在**最亮的桌面**下也必须达到 WCAG AA；
+//  2. 任何靠玻璃的表面都必须自带不透明底，不能让壁纸决定正文对比度。
+//
+//  第一条用纯数值断言；第二条用离屏渲染后在纯白背景上取中心像素，
+//  像素仍然够暗才算通过（这条正是之前「浅色桌面整块变中灰」的回归护栏）。
+//
+
+import XCTest
+import SwiftUI
+import AppKit
+
+@MainActor
+final class DesignContrastTests: XCTestCase {
+
+    // MARK: - 数值对比度
+
+    private func luminance(_ color: NSColor) -> CGFloat {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        func linear(_ v: CGFloat) -> CGFloat {
+            v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(c.redComponent)
+            + 0.7152 * linear(c.greenComponent)
+            + 0.0722 * linear(c.blueComponent)
+    }
+
+    private func contrast(_ a: NSColor, _ b: NSColor) -> CGFloat {
+        let la = luminance(a), lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    private func hex(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
+
+    /// 把半透明前景压在底色上。
+    private func blend(_ foreground: NSColor, over background: NSColor) -> NSColor {
+        let f = foreground.usingColorSpace(.sRGB) ?? foreground
+        let b = background.usingColorSpace(.sRGB) ?? background
+        let alpha = f.alphaComponent
+        return NSColor(
+            srgbRed: f.redComponent * alpha + b.redComponent * (1 - alpha),
+            green: f.greenComponent * alpha + b.greenComponent * (1 - alpha),
+            blue: f.blueComponent * alpha + b.blueComponent * (1 - alpha),
+            alpha: 1
+        )
+    }
+
+    /// chrome 玻璃现在的底：石墨渐变的两端。
+    private let chromeBaseTop = NSColor(srgbRed: 0x25 / 255, green: 0x28 / 255, blue: 0x2E / 255, alpha: 1)
+    private let chromeBaseBottom = NSColor(srgbRed: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255, alpha: 1)
+
+    func testChromeTextMeetsAAOnBothEndsOfTheGraphiteBase() {
+        for base in [chromeBaseTop, chromeBaseBottom] {
+            let text = blend(NSColor.white.withAlphaComponent(0.94), over: base)
+            XCTAssertGreaterThanOrEqual(contrast(text, base), 4.5, "chrome 正文在石墨底上必须达到 AA")
+        }
+    }
+
+    func testChromeSecondaryAndMutedTextMeetAA() {
+        for base in [chromeBaseTop, chromeBaseBottom] {
+            let secondary = blend(NSColor.white.withAlphaComponent(0.62), over: base)
+            let muted = blend(NSColor.white.withAlphaComponent(0.50), over: base)
+            XCTAssertGreaterThanOrEqual(contrast(secondary, base), 4.5)
+            XCTAssertGreaterThanOrEqual(contrast(muted, base), 4.5)
+        }
+    }
+
+    func testFocusRingIsVisibleAgainstFieldBackground() {
+        // 设置输入框的焦点环：必须 ≥ 3:1，否则键盘用户看不到焦点在哪。
+        let field = hex(0xF3F0EB) // surfaceSubtle（浅色外观）
+        let ring = hex(0x1C1A18)  // 强调色 strong 的深色一端
+        XCTAssertGreaterThanOrEqual(contrast(ring, field), 3.0)
+    }
+
+    func testPaperInkMeetsAAOnPaper() {
+        let ink = hex(0x1C1A18)
+        for paper in [hex(0xFBFAF8), hex(0xF4F1EC)] {
+            XCTAssertGreaterThanOrEqual(contrast(ink, paper), 4.5)
+        }
+    }
+
+    // MARK: - 离屏渲染：玻璃必须自带不透明底
+
+    private func centerLuminance<V: View>(
+        of view: V,
+        size: CGSize = CGSize(width: 320, height: 200),
+        backdrop: Color = .white
+    ) throws -> CGFloat {
+        let content = ZStack {
+            backdrop
+            view
+        }
+        .frame(width: size.width, height: size.height)
+
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 2
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff)
+        else {
+            XCTFail("离屏渲染失败")
+            return 1
+        }
+        let center = CGPoint(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)
+        guard let color = rep.colorAt(x: Int(center.x), y: Int(center.y))?.usingColorSpace(.sRGB) else {
+            XCTFail("取不到中心像素")
+            return 1
+        }
+        return luminance(color)
+    }
+
+    func testChromeGlassStaysDarkOverAWhiteDesktop() throws {
+        let value = try centerLuminance(of: KOKChromeGlassBackground())
+        XCTAssertLessThan(value, 0.10, "chrome 玻璃在纯白桌面上也必须保持深色，否则白字会失去对比")
+    }
+
+    func testChatPanelStaysDarkOverAWhiteDesktop() throws {
+        let value = try centerLuminance(of: KOKChatPanelBackground())
+        XCTAssertLessThan(value, 0.10, "对话面板必须自带暖石墨底，不能让壁纸决定正文对比度")
+    }
+
+    func testWarmGlassHUDStaysDarkInDarkAppearance() throws {
+        let value = try centerLuminance(
+            of: KOKWarmGlassBackground().environment(\.colorScheme, .dark)
+        )
+        XCTAssertLessThan(value, 0.12, "HUD 在深色外观下必须自带深底，浅色桌面不能把文字洗掉")
+    }
+
+    func testWarmGlassHUDStaysLightInLightAppearance() throws {
+        let value = try centerLuminance(
+            of: KOKWarmGlassBackground().environment(\.colorScheme, .light),
+            backdrop: .black
+        )
+        XCTAssertGreaterThan(value, 0.55, "HUD 在浅色外观下应该保持暖白纸面")
+    }
+
+    // MARK: - 渲染冒烟：关键界面不能崩
+
+    /// Swift 6.3 的 isolated deinit 在 XCTest 下会释放崩溃，
+    /// 所以承载视图的 NSHostingView 一律留着不释放，等进程退出时一起回收。
+    private static var retainedHosts: [NSView] = []
+
+    @discardableResult
+    private func renderHosted<V: View>(_ view: V, size: CGSize) -> NSBitmapImageRep? {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        Self.retainedHosts.append(host)
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep
+    }
+
+    func testSettingsTabsRenderWithoutCrashing() throws {
+        let tabs: [(String, AnyView)] = [
+            ("通用", AnyView(GeneralSettingsTab())),
+            ("语音", AnyView(VoiceSettingsTab())),
+            ("服务", AnyView(EngineSettingsTab())),
+            ("个人", AnyView(PersonalSettingsTab())),
+            ("高级", AnyView(AdvancedSettingsTab())),
+        ]
+        for (name, view) in tabs {
+            let rep = renderHosted(view, size: CGSize(width: 900, height: 700))
+            XCTAssertNotNil(rep, "\(name) 页渲染失败")
+            XCTAssertGreaterThan(rep?.pixelsWide ?? 0, 0, "\(name) 页没有像素")
+        }
+    }
+
+    func testOnboardingRendersWithoutCrashing() throws {
+        let view = OnboardingView(
+            onOpenSettings: { _ in },
+            onDismiss: {},
+            onTrySample: {}
+        )
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        XCTAssertNotNil(renderer.nsImage)
+    }
+
+    // MARK: - 性能基线（宽松护栏：只拦病态退化）
+
+    func testSettingsTabRenderStaysWithinBaseline() throws {
+        let view = PersonalSettingsTab()
+
+        let start = Date()
+        _ = renderHosted(view, size: CGSize(width: 900, height: 700))
+        let elapsed = Date().timeIntervalSince(start)
+
+        // 实测在 0.1–0.4s；留足余量，只为拦住「渲染路径里做了同步网络 / 大文件读写」这类退化。
+        XCTAssertLessThan(elapsed, 3.0, "个人页离屏渲染耗时 \(elapsed)s，超出基线")
+    }
+}

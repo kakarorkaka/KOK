@@ -876,7 +876,9 @@ private struct ModelRow: View {
         }
         .buttonStyle(.plain)
         .help(help)
-        .accessibilityLabel(help)
+        // 选中态只靠底色表达，读屏听不出哪个是当前默认：补上 isSelected 和「当前」。
+        .accessibilityLabel(active ? "\(help)，当前" : help)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -895,6 +897,7 @@ private struct ModelEditorSheet: View {
             Text(model == nil ? "添加模型" : "编辑模型")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(KOKColor.ink)
+                .accessibilityAddTraits(.isHeader)
             
             SettingsCard {
                 VStack(spacing: 0) {
@@ -998,6 +1001,7 @@ struct AddProviderSheet: View {
                 Text("添加服务商")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(KOKColor.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Text("选一个预设模板，填好 Key 后测试连接。")
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.inkSecondary)
@@ -1389,6 +1393,7 @@ struct FetchModelsSheet: View {
             Text("获取模型 · \(provider.name)")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(KOKColor.ink)
+                .accessibilityAddTraits(.isHeader)
             
             switch state {
             case .loading:

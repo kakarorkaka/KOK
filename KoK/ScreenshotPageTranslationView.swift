@@ -201,6 +201,8 @@ struct ScreenshotPageTranslationView: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        // 按钮标题会变成「已复制」，但读屏不一定会读出来；补一条播报。
+        KOKAccessibility.announce("已复制")
 
         copied = target
         copiedResetTask?.cancel()

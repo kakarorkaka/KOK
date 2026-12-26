@@ -267,6 +267,8 @@ struct BuiltinProviderDetailView: View {
         }
         .buttonStyle(.plain)
         .help(help)
-        .accessibilityLabel(help)
+        // 选中态只靠底色表达，读屏听不出哪个是当前默认：补上 isSelected 和「当前」。
+        .accessibilityLabel(active ? "\(help)，当前" : help)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

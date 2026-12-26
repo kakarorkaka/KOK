@@ -51,6 +51,9 @@ final class StatusToast {
         // 截图时 KoK 不在前台，.transient 会被系统立刻收掉，所以自己管关闭
         popover.behavior = .applicationDefined
         popover.animates = !KOKWindowMotion.prefersReducedMotion
+        // 这条提示的底和字都跟随系统（popover 材质 + 自适应前景色），
+        // 钉死深色外观，和 App 其余的深色 chrome 一致，避免浅色外观下配色对不上。
+        popover.appearance = NSAppearance(named: .darkAqua)
 
         let view = StatusToastView(
             message: message,
@@ -118,6 +121,8 @@ private struct StatusToastView: View {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: systemImage)
                     .foregroundColor(tint)
+                    // 纯装饰：信息量都在下面的文字里，别让读屏多念一遍符号名。
+                    .accessibilityHidden(true)
                 Text(message)
                     .font(.system(size: 12))
                     .fixedSize(horizontal: false, vertical: true)

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		333B827D2EE054AF00C7607A /* HotKey in Frameworks */ = {isa = PBXBuildFile; productRef = 333B827C2EE054AF00C7607A /* HotKey */; };
+		7A11C0DE2EE054AF00C7607A /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 7A11C0DD2EE054AF00C7607A /* Sparkle */; };
 		A11CE00B2EE054AF00C7607A /* HotKey in Frameworks */ = {isa = PBXBuildFile; productRef = 333B827C2EE054AF00C7607A /* HotKey */; };
 /* End PBXBuildFile section */
 
@@ -57,6 +58,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				333B827D2EE054AF00C7607A /* HotKey in Frameworks */,
+				7A11C0DE2EE054AF00C7607A /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -134,6 +136,7 @@
 			name = KoK;
 			packageProductDependencies = (
 				333B827C2EE054AF00C7607A /* HotKey */,
+				7A11C0DD2EE054AF00C7607A /* Sparkle */,
 			);
 			productName = KoK;
 			productReference = 333B826D2EE0548500C7607A /* KoK.app */;
@@ -165,6 +168,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				333B827B2EE054AF00C7607A /* XCRemoteSwiftPackageReference "HotKey" */,
+				7A11C0DC2EE054AF00C7607A /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 333B826E2EE0548500C7607A /* Products */;
@@ -363,7 +367,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = Config/KoK.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = KXWXY96P85;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
@@ -375,7 +379,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 5.23;
+				MARKETING_VERSION = 5.24;
 				PRODUCT_BUNDLE_IDENTIFIER = "Translator-App.KoK";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -421,7 +425,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = Config/KoK.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = KXWXY96P85;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
@@ -434,7 +438,7 @@
 					"@executable_path/../Frameworks",
 				);
 				ENABLE_HARDENED_RUNTIME = YES;
-				MARKETING_VERSION = 5.23;
+				MARKETING_VERSION = 5.24;
 				PRODUCT_BUNDLE_IDENTIFIER = "Translator-App.KoK";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -488,6 +492,14 @@
 				version = 0.2.1;
 			};
 		};
+		7A11C0DC2EE054AF00C7607A /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -495,6 +507,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 333B827B2EE054AF00C7607A /* XCRemoteSwiftPackageReference "HotKey" */;
 			productName = HotKey;
+		};
+		7A11C0DD2EE054AF00C7607A /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7A11C0DC2EE054AF00C7607A /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

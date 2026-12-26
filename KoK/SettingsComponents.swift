@@ -157,6 +157,8 @@ struct SettingsSectionHeader: View {
             Text(title)
                 .font(KOKType.label.weight(.semibold))
                 .foregroundStyle(KOKColor.inkSecondary)
+                // 分组标题：让读屏能按标题跳读，而不是当成一串普通文字。
+                .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 8)
 

@@ -258,6 +258,19 @@ struct GeneralSettingsTab: View {
     @State private var axTrusted = false
     @State private var screenRecordingNeedsRestart = false
 
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return build.isEmpty ? version : "\(version) (\(build))"
+    }
+
+    private var automaticUpdateBinding: Binding<Bool> {
+        Binding(
+            get: { UpdaterBridge.automaticChecksEnabled },
+            set: { UpdaterBridge.automaticChecksEnabled = $0 }
+        )
+    }
+
     private var voicePermissionTitle: String {
         VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风"
     }
@@ -327,6 +340,32 @@ struct GeneralSettingsTab: View {
             SettingsNote("录音在混元 ASR 下会发送到腾讯云；开启 AI 整理时，转写会发给当前对话服务。屏幕录制授权后需要重新打开 KoK。")
 
             HealthCenterSection()
+
+            SettingsSectionHeader("更新", hint: "自动检查已\(UpdaterBridge.automaticChecksEnabled ? "开启" : "关闭")")
+            SettingsCard {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        "自动检查更新",
+                        subtitle: "每天检查一次；有新版本时在状态栏提示",
+                        isOn: automaticUpdateBinding
+                    )
+                    SettingsRowDivider()
+                    SettingsRawRow(verticalPadding: 8) {
+                        HStack(spacing: 10) {
+                            Button {
+                                UpdaterBridge.requestCheck()
+                            } label: {
+                                Label("立即检查更新", systemImage: "arrow.down.circle")
+                            }
+                            .buttonStyle(KOKLinkButtonStyle())
+                            Spacer(minLength: 0)
+                            Text("当前版本 \(appVersion)")
+                                .font(KOKType.caption)
+                                .foregroundStyle(KOKColor.inkMuted)
+                        }
+                    }
+                }
+            }
 
             SettingsSectionHeader("启动")
             SettingsCard {

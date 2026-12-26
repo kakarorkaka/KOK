@@ -557,7 +557,8 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
         field.backgroundColor = editorBackground(for: activeInk)
         field.textColor = activeInk.nsColor
         field.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
-        field.focusRingType = .none
+        // 保留系统焦点环：这是遮罩里唯一的文字输入，去掉之后键盘用户看不出焦点落在哪。
+        field.focusRingType = .default
         field.placeholderString = "输入文字"
         field.lineBreakMode = .byClipping
         field.cell?.usesSingleLineMode = true

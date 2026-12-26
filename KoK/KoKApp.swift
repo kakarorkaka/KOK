@@ -7,6 +7,7 @@
 
 import SwiftUI
 import HotKey
+import Sparkle
 import ServiceManagement
 import ApplicationServices
 import Darwin
@@ -39,6 +40,13 @@ struct KoKApp: App {
 class AppDelegate: NSObject, NSApplicationDelegate {
     
     var statusItem: NSStatusItem?
+    /// Sparkle 更新器：负责后台检查、下载、验签和安装。
+    private let updaterController = SPUStandardUpdaterController(
+        startingUpdater: true,
+        updaterDelegate: nil,
+        userDriverDelegate: nil
+    )
+    private var updaterObservers: [NSObjectProtocol] = []
     /// 主线程心跳（见 Diagnostics.heartbeat）：界面冻住时它会停止更新
     private var heartbeatTimer: Timer?
     private var settingsWindow: NSWindow?
@@ -116,6 +124,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.showSettings(tab: tab)
         }
         
+        // 2.8 自动更新：把「设置」里的开关同步给 Sparkle，并接上「检查更新」请求。
+        updaterController.updater.automaticallyChecksForUpdates = UpdaterBridge.automaticChecksEnabled
+        updaterObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: UpdaterBridge.checkRequested,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.updaterController.checkForUpdates(nil)
+            }
+        )
+        updaterObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: UpdaterBridge.automaticChecksChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.updaterController.updater.automaticallyChecksForUpdates =
+                    UpdaterBridge.automaticChecksEnabled
+            }
+        )
+
         // 3. 初始化状态栏
         setupStatusBar()
 
@@ -154,6 +184,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // 退出时把还在撤销窗口里的清空落地，否则那批图片文件会永久残留
         ResultStore.shared.finalizePendingClear()
+        updaterObservers.forEach(NotificationCenter.default.removeObserver)
     }
     
     func setupStatusBar() {
@@ -209,6 +240,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             launchItem.state = isLaunchAtLoginEnabled() ? .on : .off
             menu.addItem(launchItem)
             
+            let updateItem = NSMenuItem(
+                title: "检查更新…",
+                action: #selector(checkForUpdates),
+                keyEquivalent: ""
+            )
+            menu.addItem(updateItem)
+
             menu.addItem(NSMenuItem.separator())
             menu.addItem(NSMenuItem(title: "退出", action: #selector(quitApp), keyEquivalent: "q"))
             statusItem?.menu = menu
@@ -273,6 +311,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ChatPanelController.shared.restoreScreenshotClipboard()
     }
     
+    @objc func checkForUpdates() {
+        updaterController.checkForUpdates(nil)
+    }
+
     @objc func openSettings() {
         showSettings(tab: .general)
     }

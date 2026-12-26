@@ -9,6 +9,18 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// 浮在深色面板上的胶囊 / 卡片底色。
+/// 刻意不用 `.regularMaterial`：材质会把桌面透上来，浅色外观下上面的浅色文字会被冲淡；
+/// 固定石墨底才能保证 chrome 上的文字在任何外观下都可读。
+private let kokChatChromeFill = Color(
+    nsColor: NSColor(
+        srgbRed: 0x1B / 255,
+        green: 0x1D / 255,
+        blue: 0x21 / 255,
+        alpha: 1
+    )
+)
+
 struct ChatView: View {
     @ObservedObject var viewModel: ChatViewModel
     var onDismiss: (() -> Void)?
@@ -150,7 +162,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(kokChatChromeFill, in: Capsule())
                     .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
                     .padding(.top, 52)
                     .transition(toastTransition)
@@ -182,7 +194,7 @@ struct ChatView: View {
             .font(KOKType.label)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.regularMaterial, in: Capsule())
+            .background(kokChatChromeFill, in: Capsule())
             .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
             .padding(.top, 52)
             .transition(toastTransition)
@@ -1108,6 +1120,9 @@ struct MessageRow: View {
             case .assistant:
                 if message.transformSource != nil {
                     transformCard
+                        // 变换卡片和其他消息体一样坐在深色面板上：
+                        // 浅色外观下必须钉死深色，否则会刷出一张白卡片。
+                        .environment(\.colorScheme, .dark)
                 } else {
                     assistantRow
                         .environment(\.colorScheme, .dark)
@@ -1570,7 +1585,8 @@ struct ImagePreviewOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.45)
+            // 和面板其他深色玻璃遮罩用同一个 token，避免各处浓度不一致。
+            KOKColor.chromeScrim
                 .contentShape(Rectangle())
                 .onTapGesture { onClose() }
 
@@ -1624,7 +1640,7 @@ struct ImagePreviewOverlay: View {
             }
             .padding(12)
             .background(
-                .regularMaterial,
+                kokChatChromeFill,
                 in: RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
             )
             .overlay(
@@ -1908,41 +1924,46 @@ struct HistoryRow: View {
                 .frame(width: 16)
                 .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(record.sourceText.isEmpty ? "（无原文）" : record.sourceText)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
-                    .foregroundStyle(KOKColor.ink)
-
-                if record.isImage {
-                    Text("点击预览 · 右键可在访达中显示")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                } else {
-                    Text(record.outputText)
-                        .font(KOKType.caption)
-                        .lineLimit(1)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-
-                HStack(spacing: 6) {
-                    Text(record.kind.title)
-                        .font(KOKType.caption.weight(.medium))
-                        .foregroundStyle(KOKColor.inkSecondary)
-                    Text(record.engineName)
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(record.timestamp, style: .relative)
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
+            // 整行点开详情：做成真正的 Button，而不是 onTapGesture ——
+            // 后者键盘和 VoiceOver 都够不着，只能靠鼠标点。
+            Button {
                 openRecord()
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(record.sourceText.isEmpty ? "（无原文）" : record.sourceText)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                        .foregroundStyle(KOKColor.ink)
+
+                    if record.isImage {
+                        Text("点击预览 · 右键可在访达中显示")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    } else {
+                        Text(record.outputText)
+                            .font(KOKType.caption)
+                            .lineLimit(1)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(record.kind.title)
+                            .font(KOKType.caption.weight(.medium))
+                            .foregroundStyle(KOKColor.inkSecondary)
+                        Text(record.engineName)
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(record.timestamp, style: .relative)
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             Button {
                 guard KOKClipboard.copy(copyText) else { return }

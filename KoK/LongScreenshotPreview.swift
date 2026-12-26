@@ -65,6 +65,8 @@ struct LongScreenshotPreviewView: View {
                     Image(nsImage: model.previewImage)
                         .interpolation(.high)
                         .frame(maxWidth: .infinity)
+                        // 读屏只知道这是张图；给它一个能听懂的说明。
+                        .accessibilityLabel("长截图预览")
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)
@@ -228,6 +230,8 @@ final class LongScreenshotPreviewWindowController: NSObject, NSWindowDelegate {
             let result = try ScreenshotCapture.writeToPasteboard(output, label: "长截图")
             ChatPanelController.shared.recordScreenshotCopy(result)
             model.feedback = "已复制到剪贴板"
+            // 反馈文字在窗口底部的小字里，读屏不一定读到；成功才播报。
+            KOKAccessibility.announce("已复制")
         } catch {
             model.feedback = "复制失败：\(error.localizedDescription)"
         }

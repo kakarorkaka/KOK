@@ -12,12 +12,13 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置窗口只把每天会改的东西放在前面；其余全部收进「高级」。
+/// 设置窗口的两层：默认只显示「设置」这一页（极简），打开「显示全部设置」后才是原来五个入口。
 enum SettingsTab: String, Hashable, CaseIterable {
-    case general, voice, engine, profile, advanced
+    case simple, general, voice, engine, profile, advanced
 
     var title: String {
         switch self {
+        case .simple: return "设置"
         case .general: return "通用"
         case .voice: return "语音"
         case .engine: return "服务"
@@ -28,12 +29,18 @@ enum SettingsTab: String, Hashable, CaseIterable {
 
     var iconName: String {
         switch self {
+        case .simple: return "gearshape"
         case .general: return "slider.horizontal.3"
         case .voice: return "waveform"
         case .engine: return "server.rack"
         case .profile: return "person.crop.circle"
         case .advanced: return "ellipsis.circle"
         }
+    }
+
+    /// 极简模式只有一页；全部设置模式保留原来的五个入口，一个都不删。
+    static func visibleTabs(showAll: Bool) -> [SettingsTab] {
+        showAll ? [.general, .voice, .engine, .profile, .advanced] : [.simple]
     }
 }
 
@@ -47,11 +54,23 @@ final class SettingsRouter: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
+    /// 侧栏底部的「显示全部设置」；默认关掉，普通用户只看到极简页。
+    /// 只有用户亲手拨开关才写进偏好；深链（面板「去设置」）和极简页的「更换」只在本次打开期间临时展开，
+    /// 否则点一次错误条就会被永久锁在复杂视图里。
+    @AppStorage("settings_show_all") private var showAllPersisted = false
+    @State private var sessionFull = false
     @State private var selection: SettingsTab = SettingsRouter.shared.tab
+
+    private var showAll: Bool { showAllPersisted || sessionFull }
+    private var visibleTabs: [SettingsTab] { SettingsTab.visibleTabs(showAll: showAll) }
 
     var body: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(selection: $selection)
+            SettingsSidebar(
+                selection: $selection,
+                tabs: visibleTabs,
+                showAll: Binding(get: { showAll }, set: { setShowAll($0) })
+            )
 
             ZStack {
                 LinearGradient(
@@ -63,6 +82,8 @@ struct SettingsView: View {
 
                 Group {
                     switch selection {
+                    case .simple:
+                        SimpleSettingsView(onOpenFull: { openFull($0) })
                     case .general:
                         GeneralSettingsTab()
                     case .voice:
@@ -85,12 +106,8 @@ struct SettingsView: View {
         .background(Color.clear)
         .ignoresSafeArea()
         .tint(KOKAccent.base)
-        .onAppear {
-            if selection != router.tab { selection = router.tab }
-        }
-        .onChange(of: router.tab) { _, newValue in
-            if selection != newValue { selection = newValue }
-        }
+        .onAppear { land(on: router.tab) }
+        .onChange(of: router.tab) { _, newValue in land(on: newValue) }
         // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
         // 面板里的「去设置」就切不到目标页签了
         .onChange(of: selection) { oldValue, newValue in
@@ -99,10 +116,42 @@ struct SettingsView: View {
             if oldValue != newValue { KOKAccessibility.announce(newValue.title) }
         }
     }
+
+    /// 落到指定页签：极简模式下被要求去某个详细页（面板错误条、引导卡）时，
+    /// 临时展开全部设置，否则用户点了「去设置」却什么也看不到。
+    private func land(on tab: SettingsTab) {
+        if tab == .simple {
+            if selection != .simple { selection = .simple }
+            return
+        }
+        if !showAll { sessionFull = true }
+        if selection != tab { selection = tab }
+    }
+
+    /// 极简页上的「更换 / 去设置 / 查看」：临时展开全部设置并落在对应页。
+    private func openFull(_ tab: SettingsTab) {
+        sessionFull = true
+        selection = tab
+    }
+
+    /// 侧栏开关：这是唯一会写进偏好的入口——用户明确表了态。
+    /// 关掉时回到极简页；打开时如果还停在极简页，就落到「通用」。
+    private func setShowAll(_ newValue: Bool) {
+        sessionFull = newValue
+        showAllPersisted = newValue
+        if newValue {
+            if selection == .simple { selection = .general }
+        } else {
+            selection = .simple
+        }
+        KOKAccessibility.announce(newValue ? "已显示全部设置" : "已切换到极简设置")
+    }
 }
 
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsTab
+    let tabs: [SettingsTab]
+    @Binding var showAll: Bool
     @FocusState private var focusedTab: SettingsTab?
 
     private var version: String {
@@ -123,30 +172,47 @@ private struct SettingsSidebar: View {
             .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(spacing: 4) {
-                ForEach(SettingsTab.allCases.filter { $0 != .advanced }, id: \.self) { tab in
+                ForEach(tabs.filter { $0 != .advanced }, id: \.self) { tab in
                     SettingsSidebarItem(
                         tab: tab,
+                        tabs: tabs,
                         selection: $selection,
                         focusedTab: $focusedTab
                     )
                 }
 
-                Rectangle()
-                    .fill(KOKColor.chromeHairline)
-                    .frame(height: 1)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
+                if tabs.contains(.advanced) {
+                    Rectangle()
+                        .fill(KOKColor.chromeHairline)
+                        .frame(height: 1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
 
-                SettingsSidebarItem(
-                    tab: .advanced,
-                    selection: $selection,
-                    focusedTab: $focusedTab
-                )
+                    SettingsSidebarItem(
+                        tab: .advanced,
+                        tabs: tabs,
+                        selection: $selection,
+                        focusedTab: $focusedTab
+                    )
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 28)
 
             Spacer(minLength: 12)
+
+            // 两层结构的入口：默认关掉，普通用户只看到极简页。
+            Toggle(isOn: $showAll) {
+                Text("显示全部设置")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(KOKColor.chromeTextSecondary)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+            .accessibilityLabel("显示全部设置")
+            .accessibilityHint("打开后显示通用、语音、服务、个人、高级五个入口")
 
             Text("v\(version)")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
@@ -167,6 +233,7 @@ private struct SettingsSidebar: View {
 
 private struct SettingsSidebarItem: View {
     let tab: SettingsTab
+    let tabs: [SettingsTab]
     @Binding var selection: SettingsTab
     @FocusState.Binding var focusedTab: SettingsTab?
 
@@ -231,7 +298,6 @@ private struct SettingsSidebarItem: View {
 
     /// 原生 List 的上下键选择是键盘用户的主要路径；换成自定义按钮后把它补回来。
     private func moveSelection(by offset: Int) {
-        let tabs = SettingsTab.allCases
         guard let current = tabs.firstIndex(of: tab) else { return }
         let nextIndex = current + offset
         guard tabs.indices.contains(nextIndex) else { return }
@@ -244,111 +310,25 @@ private struct SettingsSidebarItem: View {
 // MARK: - Tab 1: 通用设置
 
 struct GeneralSettingsTab: View {
-    @ObservedObject private var hotKeys = HotKeyManager.shared
-    
-    @State private var launchAtLogin: Bool = {
-        if #available(macOS 13.0, *) {
-            return SMAppService.mainApp.status == .enabled
-        }
-        return false
-    }()
-    
-    @State private var voiceAuthorized = false
-    @State private var screenRecordingAuthorized = false
-    @State private var axTrusted = false
-    @State private var screenRecordingNeedsRestart = false
-
     private var appVersion: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         return build.isEmpty ? version : "\(version) (\(build))"
     }
 
-    private var automaticUpdateBinding: Binding<Bool> {
-        Binding(
-            get: { UpdaterBridge.automaticChecksEnabled },
-            set: { UpdaterBridge.automaticChecksEnabled = $0 }
-        )
-    }
-
-    private var voicePermissionTitle: String {
-        VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风"
-    }
-    
     var body: some View {
         SettingsPage("通用", subtitle: "快捷键、权限与启动行为") {
-            SettingsSectionHeader("快捷键", hint: "修改后立即生效")
-            SettingsCard {
-                VStack(spacing: 0) {
-                    shortcutRow(.translate)
-                    SettingsRowDivider()
-                    shortcutRow(.chat)
-                    SettingsRowDivider()
-                    voiceShortcutRow
-                    SettingsRowDivider()
-                    shortcutRow(.screenshot)
-                    SettingsRowDivider()
-                    shortcutRow(.speak)
-                }
-            }
+            // 快捷键 / 权限 / 开机自启 / 自动更新与极简页共用同一批部件，避免两套实现走偏。
+            ShortcutSettingsSection()
 
-            SettingsSectionHeader("权限", hint: allPermissionsGranted ? "已就绪" : "还差 \(missingPermissionCount) 项")
-            SettingsCard {
-                VStack(spacing: 0) {
-                    if allPermissionsGranted {
-                        permissionSummaryRow
-                    } else {
-                        if !voiceAuthorized {
-                            permissionRow(voicePermissionTitle, granted: false) {
-                                Task {
-                                    await Permissions.grantVoice()
-                                    refreshPermissions()
-                                }
-                            }
-                        }
-                        if !voiceAuthorized && (!screenRecordingAuthorized || !axTrusted) {
-                            SettingsRowDivider()
-                        }
-                        if !screenRecordingAuthorized {
-                            SettingsPermissionRow(
-                                title: screenshotPermissionTitle,
-                                granted: false,
-                                actionTitle: screenRecordingNeedsRestart ? "重新打开" : "去授权",
-                                action: {
-                                    if screenRecordingNeedsRestart {
-                                        AppRelauncher.relaunch()
-                                    } else {
-                                        Permissions.grantScreenRecording()
-                                        screenRecordingNeedsRestart = true
-                                        refreshPermissions()
-                                    }
-                                }
-                            )
-                        }
-                        if !screenRecordingAuthorized && !axTrusted {
-                            SettingsRowDivider()
-                        }
-                        if !axTrusted {
-                            permissionRow("读选区和自动填入", granted: false) {
-                                Permissions.grantAccessibility()
-                                refreshPermissions()
-                            }
-                        }
-                    }
-                }
-            }
-            SettingsNote("录音在混元 ASR 下会发送到腾讯云；开启 AI 整理时，转写会发给当前对话服务。屏幕录制授权后需要重新打开 KoK。")
+            PermissionSettingsSection()
 
             HealthCenterSection()
 
             SettingsSectionHeader("更新", hint: "自动检查已\(UpdaterBridge.automaticChecksEnabled ? "开启" : "关闭")")
             SettingsCard {
                 VStack(spacing: 0) {
-                    SettingsToggleRow(
-                        "自动检查更新",
-                        subtitle: "每天检查一次；有新版本时在状态栏提示",
-                        isOn: automaticUpdateBinding
-                    )
+                    AutomaticUpdateRow()
                     SettingsRowDivider()
                     SettingsRawRow(verticalPadding: 8) {
                         HStack(spacing: 10) {
@@ -399,124 +379,16 @@ struct GeneralSettingsTab: View {
             SettingsSectionHeader("启动")
             SettingsCard {
                 VStack(spacing: 0) {
-                    SettingsToggleRow(
-                        "开机自动启动",
-                        subtitle: "登录后自动启动 KoK",
-                        isOn: $launchAtLogin
-                    )
-                    .onChange(of: launchAtLogin) { _, newValue in
-                        if #available(macOS 13.0, *) {
-                            do {
-                                if newValue {
-                                    try SMAppService.mainApp.register()
-                                } else {
-                                    try SMAppService.mainApp.unregister()
-                                }
-                            } catch {
-                                print("开机自启动设置失败: \(error)")
-                                launchAtLogin = !newValue
-                            }
-                        }
-                    }
+                    LaunchAtLoginRow()
                 }
             }
         }
         .onAppear {
-            refreshPermissions()
             VoiceShortcutManager.shared.ensureRunning()
         }
-        // 去系统设置勾完权限回来，状态要立刻变绿：不能只在 onAppear 刷一次
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshPermissions()
             VoiceShortcutManager.shared.ensureRunning()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            refreshPermissions()
-        }
-    }
-
-    // MARK: - 通用页布局
-
-    private func shortcutRow(_ action: HotKeyAction) -> some View {
-        SettingsRow(shortcutTitle(action), subtitle: shortcutHint(action)) {
-            ShortcutRecorder(action: action)
-        }
-    }
-
-    private func shortcutTitle(_ action: HotKeyAction) -> String {
-        switch action {
-        case .translate: return "翻译选中内容"
-        case .chat: return "语音提问"
-        case .screenshot: return "截图"
-        case .speak: return "朗读选中内容"
-        }
-    }
-
-    private func shortcutHint(_ action: HotKeyAction) -> String {
-        switch action {
-        case .translate: return "选中任意文字后按下快捷键"
-        case .chat: return "点按打开面板，按住说话提问"
-        case .screenshot: return "框选屏幕区域，标注后可复制或保存"
-        case .speak: return "听选中单词 / 文字的发音，再按一次停止"
-        }
-    }
-
-    private var allPermissionsGranted: Bool {
-        voiceAuthorized && screenRecordingAuthorized && axTrusted
-    }
-
-    private var missingPermissionCount: Int {
-        (!voiceAuthorized ? 1 : 0) + (!screenRecordingAuthorized ? 1 : 0) + (!axTrusted ? 1 : 0)
-    }
-
-    private var screenshotPermissionTitle: String {
-        guard let shortcut = hotKeys.shortcut(for: .screenshot)?.displayString else { return "截图" }
-        return "截图（\(shortcut)）"
-    }
-
-    private var permissionSummaryRow: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(KOKColor.success)
-                .frame(width: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("权限已就绪")
-                    .font(KOKType.control)
-                    .foregroundStyle(KOKColor.ink)
-                Text("语音、截图和文字读写都已授权")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            }
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, KOKSettings.rowPaddingH)
-        .padding(.vertical, KOKSettings.rowPaddingV)
-        .frame(minHeight: 42)
-    }
-
-    private var voiceShortcutRow: some View {
-        let mode = VoiceTypingController.FnMode(rawValue: VoiceTypingController.storedModeRawValue) ?? .toggle
-        return SettingsRow(
-            "语音输入",
-            subtitle: mode == .hold
-                ? "按住说话，松开后直接落入当前光标"
-                : "点按开始，再按一次结束；文字直接落入当前光标"
-        ) {
-            VoiceShortcutRecorder()
-        }
-    }
-
-    /// 已授权显示绿勾；没授权显示橙色警告 + 「去授权」（按状态分流，见 Permissions）
-    private func permissionRow(_ title: String, granted: Bool, request: @escaping () -> Void) -> some View {
-        SettingsPermissionRow(title: title, granted: granted, action: request)
-    }
-    
-    private func refreshPermissions() {
-        voiceAuthorized = Permissions.voicePermissionSatisfied
-        screenRecordingAuthorized = Permissions.screenRecordingGranted
-        if screenRecordingAuthorized { screenRecordingNeedsRestart = false }
-        axTrusted = Permissions.accessibilityTrusted
     }
 }
 

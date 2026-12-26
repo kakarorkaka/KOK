@@ -54,6 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     /// 主线程心跳（见 Diagnostics.heartbeat）：界面冻住时它会停止更新
     private var heartbeatTimer: Timer?
     private var settingsWindow: NSWindow?
+    private var settingsCloseObserver: NSObjectProtocol?
     private var onboardingPopover: NSPopover?
     #if DEBUG
     private var debugRenderObserver: NSObjectProtocol?
@@ -189,6 +190,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         // 退出时把还在撤销窗口里的清空落地，否则那批图片文件会永久残留
         ResultStore.shared.finalizePendingClear()
         updaterObservers.forEach(NotificationCenter.default.removeObserver)
+        if let observer = settingsCloseObserver {
+            NotificationCenter.default.removeObserver(observer)
+            settingsCloseObserver = nil
+        }
     }
     
     func setupStatusBar() {
@@ -367,13 +372,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     /// 打开设置窗口；指定 tab 时切到对应页签（引导卡与面板错误条的「去设置」用）
     func showSettings(tab: SettingsTab?) {
         if let tab { SettingsRouter.shared.tab = tab }
-        
+
         if let window = settingsWindow, window.isVisible {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            bringSettingsToFront(window)
             return
         }
-        
+
         let window = NSWindow(
             contentRect: NSRect(
                 x: 0,
@@ -400,10 +405,38 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         window.center()
         window.contentView = NSHostingView(rootView: SettingsView())
         window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        
         settingsWindow = window
+
+        // 关掉设置后把激活策略恢复成菜单栏形态（否则 Dock 图标会一直留着）
+        if let observer = settingsCloseObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        settingsCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            NSApp.setActivationPolicy(.accessory)
+            self?.settingsWindow = nil
+            if let observer = self?.settingsCloseObserver {
+                NotificationCenter.default.removeObserver(observer)
+                self?.settingsCloseObserver = nil
+            }
+        }
+
+        bringSettingsToFront(window)
+    }
+
+    /// 把设置窗口真正带到最前。
+    ///
+    /// KoK 是菜单栏 App（LSUIElement），没有 Dock 图标时 `NSApp.activate()` 不保证把窗口
+    /// 压到当前前台 App 之上——表现就是「点了状态栏图标没反应」，窗口其实开在了别人后面。
+    /// 所以设置打开期间临时切到 `.regular`（有 Dock 图标和主菜单），关闭后再恢复 `.accessory`。
+    private func bringSettingsToFront(_ window: NSWindow) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
     }
     
     // #12: 开机自启动

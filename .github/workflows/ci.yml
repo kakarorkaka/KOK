@@ -70,8 +70,12 @@ jobs:
   build-and-test-retry:
     name: macOS build & test (capacity retry)
     needs: build-and-test
-    # 只在 attempt 1 失败时排队；attempt 1 成功或被取消都不占用第二个 runner。
-    if: ${{ failure() && !cancelled() }}
+    # attempt 1 没成功（失败或被取消）时才排这个 job；成功就跳过。
+    # 不能只写 failure()：runner 排队 15 分钟拿不到机器时，GitHub 会把 job
+    # 直接标成 cancelled —— failure() 是 false，重试就永远轮不到（2026-12-28 实测）。
+    # 真·编译失败不会白重试：下面的 probe 看到 attempt 1 执行过 step，会立刻 exit 1。
+    # 手动取消整个 workflow 时 cancelled() 为 true，这里也会跳过。
+    if: ${{ !cancelled() && needs.build-and-test.result != 'success' }}
     runs-on: macos-latest
     timeout-minutes: 25
     steps:

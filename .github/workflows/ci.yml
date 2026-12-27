@@ -28,6 +28,20 @@ permissions:
   actions: read
 
 jobs:
+  secret-scan:
+    name: secret scan
+    # 最便宜的一道闸：几秒钟就能拦住「把真实 Key 提交进仓库」。
+    # 2026-05-26 的首个提交就带着两个真实 Key，2026-09-24 才从工作区删掉；
+    # 公开仓库的 git 历史里它们仍在，所以这两个 Key 必须视为已泄露并作废。
+    # 这里只防第二次：命中时只打印位置和前几位，不把完整密钥打进公开日志。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail on committed API keys
+        run: bash scripts/check-secrets.sh
+
   build-and-test:
     name: macOS build & test (attempt 1)
     # 工程使用 Xcode 26 的工程格式（objectVersion 77），需要带 Xcode 26 的 macOS runner。

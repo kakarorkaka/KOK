@@ -480,6 +480,8 @@ struct ChatView: View {
                             onCopy: { viewModel.copyToPasteboard($0) },
                             onPreview: { viewModel.preview($0) },
                             onReplace: { viewModel.replaceSelection(cardId: message.id) },
+                            onApply: { viewModel.applyAnswer(messageId: message.id) },
+                            onAskFollowUp: { viewModel.askAboutCurrentCard() },
                             onRetranslate: { viewModel.retranslate(cardId: message.id) },
                             onSpeakSource: {
                                 viewModel.presentPronunciationOutcome(viewModel.pronounceSource(of: message))
@@ -1037,6 +1039,10 @@ struct MessageRow: View {
     let onCopy: (String) -> Bool
     let onPreview: (ImageAttachment) -> Void
     let onReplace: () -> Void
+    /// 把这条回答插回来源 App 的光标处
+    let onApply: () -> Void
+    /// 带着原文与译文继续提问
+    let onAskFollowUp: () -> Void
     let onRetranslate: () -> Void
     let onSpeakSource: () -> Void
     let onSpeakResult: () -> Void
@@ -1206,6 +1212,13 @@ struct MessageRow: View {
             && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// 当前这张完整卡片才能「继续问」：历史卡片不是这一轮的上下文。
+    private var canAskFollowUp: Bool {
+        isCurrentTransform
+            && message.transformState == nil
+            && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var transformCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
@@ -1323,6 +1336,21 @@ struct MessageRow: View {
                             resultPronunciationButton
                         }
 
+                        // 「继续问」只给当前这张完整卡片：它把原文和译文一起带进提问，
+                        // 用户不用自己再复制一遍上下文。
+                        if canAskFollowUp {
+                            Button { onAskFollowUp() } label: {
+                                Label("继续问", systemImage: "bubble.left.and.text.bubble.right")
+                                    .font(KOKType.caption)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 2)
+                            }
+                            .buttonStyle(IconButtonStyle())
+                            .foregroundStyle(KOKColor.inkSecondary)
+                            .help("带着原文和译文继续提问")
+                            .accessibilityLabel("继续提问")
+                        }
+
                         Spacer(minLength: 0)
                     }
                 }
@@ -1356,7 +1384,25 @@ struct MessageRow: View {
                     }
 
                     if !isStreaming && message.canCopyContent {
-                        copyButton(message.content)
+                        HStack(spacing: 8) {
+                            // 这一轮没有选区时，回答可以插回来源 App 的光标处：
+                            // 粘贴不会覆盖任何东西，所以敢做成主动作。
+                            if message.canApplyReply {
+                                Button { onApply() } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "text.cursor")
+                                            .font(.system(size: 10, weight: .semibold))
+                                        Text("插入光标")
+                                        KOKKeyCap(text: "⌘↩")
+                                    }
+                                }
+                                .buttonStyle(KOKPrimaryButtonStyle(height: 26))
+                                .help("插回来源 App 的光标处（⌘↩）；可在原 App 按 ⌘Z 撤销")
+                                .accessibilityLabel("插入光标")
+                            }
+                            copyButton(message.content)
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
 

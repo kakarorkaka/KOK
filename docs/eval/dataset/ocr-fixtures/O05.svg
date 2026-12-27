@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="164" viewBox="0 0 860 164">
+  <rect width="100%" height="100%" fill="#ededed"/>
+  <g font-family="PingFang SC, SF Pro Text, sans-serif" font-size="14" fill="#111111" xml:space="preserve" style="white-space: pre">
+    <text x="28" y="34">张三 10:24</text>
+    <text x="28" y="62">那个 API Key 我放环境变量里了，别写进 JSON 文件</text>
+    <text x="28" y="90">王小明 10:25</text>
+    <text x="28" y="118">收到 👍</text>
+  </g>
+</svg>

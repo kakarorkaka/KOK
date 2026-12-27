@@ -15,6 +15,15 @@ struct BuiltinProviderDetailView: View {
 
     @State private var testState: TestState = .idle
     @State private var usageState: UsageState = .loading
+    @State private var redeemCode = ""
+    @State private var redeemState: RedeemState = .idle
+
+    private enum RedeemState: Equatable {
+        case idle
+        case running
+        case success(String)
+        case failed(String)
+    }
 
     private enum TestState: Equatable {
         case idle
@@ -65,8 +74,14 @@ struct BuiltinProviderDetailView: View {
 
                     SettingsRowDivider()
 
-                    SettingsRow("今日额度") {
+                    SettingsRow(quotaRowTitle) {
                         usageView
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsRawRow {
+                        redeemRow
                     }
 
                     SettingsRowDivider()
@@ -79,7 +94,7 @@ struct BuiltinProviderDetailView: View {
                         }
                         .buttonStyle(KOKSubtleButtonStyle())
                         .disabled(testState == .running || model == nil)
-                        .help("发一条测试请求，会占用一次今日额度")
+                         .help("发一条测试请求，会占用一次额度")
                     }
 
                     if testState != .idle {
@@ -119,6 +134,66 @@ struct BuiltinProviderDetailView: View {
 
     // MARK: - 额度和测试状态
 
+    /// Pro 走「本月额度」，免费走「今日额度」——标题要跟着变，不能让人以为还是每天重置。
+    private var quotaRowTitle: String {
+        if case .loaded(let usage) = usageState, usage.isPro { return "本月额度" }
+        return "今日额度"
+    }
+
+    /// 兑换码：现阶段不接支付，用人工发的码开通 Pro。
+    private var redeemRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("兑换码", text: $redeemCode)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(redeemState == .running)
+                Button("兑换") { redeem() }
+                    .buttonStyle(KOKSubtleButtonStyle())
+                    .disabled(
+                        redeemCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || redeemState == .running
+                    )
+            }
+            switch redeemState {
+            case .idle:
+                EmptyView()
+            case .running:
+                Text("正在兑换…")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+            case .success(let message):
+                Label(message, systemImage: "checkmark.circle.fill")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.success)
+            case .failed(let message):
+                Text(message)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func redeem() {
+        let code = redeemCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, redeemState != .running else { return }
+        redeemState = .running
+        Task {
+            do {
+                let result = try await BuiltinServiceClient.redeem(code: code)
+                if let proUntil = result.proUntil, !proUntil.isEmpty {
+                    redeemState = .success("已开通 Pro，有效期到 \(proUntil)")
+                } else {
+                    redeemState = .success("已开通 Pro")
+                }
+                redeemCode = ""
+                refreshUsage()
+            } catch {
+                redeemState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     @ViewBuilder
     private var usageView: some View {
         switch usageState {
@@ -131,12 +206,64 @@ struct BuiltinProviderDetailView: View {
                     .foregroundStyle(KOKColor.inkSecondary)
             }
         case .loaded(let usage):
-            quotaText(usage.install)
-                .help("每日按北京时间重置；额度由服务端管理")
+            VStack(alignment: .trailing, spacing: 3) {
+                if usage.isPro, let credits = usage.credits {
+                    quotaCount(remaining: credits.chat.remaining, limit: credits.chat.limit)
+                    if let until = usage.proUntil, !until.isEmpty {
+                        Text("Pro · 到 \(until)")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkMuted)
+                    }
+                } else {
+                    quotaText(usage.install)
+                        .help("每日按北京时间重置；额度由服务端管理")
+                }
+                if let warning = quotaWarning(usage) {
+                    Text(warning)
+                        .font(KOKType.caption)
+                        .foregroundStyle(usage.isPro && creditsExhausted(usage) ? KOKColor.danger : KOKColor.warning)
+                }
+            }
         case .failed:
             Text("额度由服务端管理")
                 .font(KOKType.caption)
                 .foregroundStyle(KOKColor.inkMuted)
+        }
+    }
+
+    /// 额度紧张 / 用完时说一句能照做的话。
+    private func quotaWarning(_ usage: BuiltinServiceUsage) -> String? {
+        if usage.isPro, let credits = usage.credits {
+            if credits.chat.remaining <= 0 { return "本月额度已用完，可在左侧添加自己的服务商" }
+            if credits.chat.limit > 0, Double(credits.chat.remaining) / Double(credits.chat.limit) < 0.1 {
+                return "本月额度快用完了"
+            }
+            return nil
+        }
+        if let remaining = usage.install.remaining {
+            if remaining <= 0 { return "今日额度已用完，明天恢复；也可以添加自己的服务商" }
+            if usage.install.limit > 0, Double(remaining) / Double(usage.install.limit) < 0.2 {
+                return "今日额度快用完了"
+            }
+        }
+        return nil
+    }
+
+    private func creditsExhausted(_ usage: BuiltinServiceUsage) -> Bool {
+        (usage.credits?.chat.remaining ?? 1) <= 0
+    }
+
+    @ViewBuilder
+    private func quotaCount(remaining: Int, limit: Int) -> some View {
+        if limit <= 0 {
+            Text("不限")
+                .font(KOKType.caption)
+                .foregroundStyle(KOKColor.inkSecondary)
+        } else {
+            Text("剩余 \(remaining) / \(limit) 次")
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(remaining <= 0 ? KOKColor.danger : KOKColor.ink)
         }
     }
 

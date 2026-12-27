@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>你的工作内容， 只发给你选的那一家。｜KoK</title>
+<meta name="description" content="用内置服务时，文本经 api.openvoice.top 转发给模型服务商，服务端不保存请求正文。不想经过我们，随时换成自己的 API Key，内容直接发给你选的那一家。">
+<meta name="color-scheme" content="light dark">
+<style>
+  :root {
+    --bg: #fbfaf8;
+    --surface: #ffffff;
+    --ink: #1d1d1b;
+    --ink-2: #55534d;
+    --ink-3: #8a877f;
+    --line: #e6e2da;
+    --accent: #d93a30;
+    --accent-soft: #fbeeeb;
+    --radius: 14px;
+    --maxw: 760px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413;
+      --surface: #1c1c1a;
+      --ink: #f2f0ec;
+      --ink-2: #b9b5ad;
+      --ink-3: #8a877f;
+      --line: #2c2b28;
+      --accent: #ff6a5e;
+      --accent-soft: #2a1c1a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+  a { color: inherit; }
+  kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .9em;
+    display: inline-block;
+    padding: 1px 7px;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: var(--surface);
+    white-space: nowrap;
+  }
+
+  header { padding: 20px 0; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: .01em; }
+  .mark {
+    width: 26px; height: 26px; border-radius: 7px;
+    background: #22221f; color: #fff;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 15px;
+  }
+  nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  nav a { color: var(--ink-2); text-decoration: none; font-size: 14px; }
+  nav a:hover { color: var(--ink); }
+
+  .hero { padding: 56px 0 36px; }
+  .eyebrow { color: var(--accent); font-size: 13px; font-weight: 650; letter-spacing: .06em; }
+  h1 { font-size: clamp(30px, 6vw, 48px); line-height: 1.16; letter-spacing: -.02em; margin: 14px 0 18px; font-weight: 700; }
+  .lede { font-size: clamp(17px, 2.2vw, 19px); color: var(--ink-2); margin: 0 0 28px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn {
+    display: inline-block; padding: 12px 22px; border-radius: 999px;
+    background: var(--ink); color: var(--bg); text-decoration: none; font-weight: 600;
+  }
+  .btn:hover { opacity: .88; }
+  .note { color: var(--ink-3); font-size: 13px; margin-top: 14px; }
+
+  section { padding: 40px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 24px; letter-spacing: -.01em; margin: 0 0 20px; }
+  h3 { font-size: 16px; margin: 22px 0 6px; }
+  p { margin: 0 0 12px; color: var(--ink-2); }
+
+  .grid { display: grid; gap: 14px; grid-template-columns: 1fr; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  .card .num { color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .06em; }
+  .card h3 { margin: 4px 0 6px; font-size: 17px; }
+  .card p { margin: 0; font-size: 15px; }
+  .audience { margin: 20px 0 0; font-size: 14.5px; }
+  .audience strong, .privacy strong { color: var(--ink); }
+
+  .wrong {
+    background: var(--accent-soft);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    color: var(--ink);
+    margin: 0;
+  }
+  .privacy { font-size: 14.5px; margin: 18px 0 0; }
+
+  footer { padding: 32px 0 56px; color: var(--ink-3); font-size: 13px; border-top: 1px solid var(--line); }
+  footer a { color: var(--ink-2); }
+  footer p { color: var(--ink-3); margin: 0 0 6px; }
+
+  @media (max-width: 480px) {
+    .wrap { padding: 0 18px; }
+    .hero { padding: 40px 0 28px; }
+    section { padding: 32px 0; }
+    .btn { width: 100%; text-align: center; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="brand"><span class="mark">K</span> KoK</div>
+    <nav>
+      <a href="../index.html">官网首页</a>
+      <a href="https://github.com/kakarorkaka/KOK">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="hero">
+    <div class="eyebrow">给对内容去向敏感的人</div>
+    <h1>你的工作内容，<br>只发给你选的那一家。</h1>
+    <p class="lede">用内置服务时，文本经 api.openvoice.top 转发给模型服务商，服务端不保存请求正文。不想经过我们，随时换成自己的 API Key，内容直接发给你选的那一家。</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/kakarorkaka/KOK/releases/latest">下载 KoK，先看隐私说明再决定</a>
+    </div>
+    <p class="note">需要 macOS 15.7 及以上，支持 Apple 芯片与 Intel。</p>
+  </div>
+
+  <section id="points">
+    <h2>三个支撑点</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="num">01</div>
+        <h3>本机存什么，说清楚</h3>
+        <p>选中的文字、截图、语音历史和个人词典都只存在你的 Mac 上，可导出、可删除；对话记录默认不保存。</p>
+      </div>
+      <div class="card">
+        <div class="num">02</div>
+        <h3>云端存什么，也说清楚</h3>
+        <p>用内置服务时服务端不保存请求正文，日志里只有计数；语音识别由你的 Mac 直连识别服务，服务器只签发临时地址。</p>
+      </div>
+      <div class="card">
+        <div class="num">03</div>
+        <h3>换 Key 就换边界</h3>
+        <p>在设置里换成 DeepSeek、OpenAI、Gemini、DeepL 等自己的服务商后，内容直接发给你选的那一家，不经过我们。</p>
+      </div>
+    </div>
+    <p class="audience"><strong>适合谁：</strong>咨询、投研、市场、法务等外文材料密度高、对保密有要求的用户；以及本来就有模型账号、想自己管成本的人。</p>
+  </section>
+
+  <section id="honest">
+    <h2>这条主张在什么情况下是错的</h2>
+    <p class="wrong">只要用了在线模型，内容就一定会离开你的 Mac，KoK 做不到完全离线。如果你要的是完全不出网，这条主张对你不成立；只有朗读（<kbd>⌥L</kbd>，用本机系统语音）不发给模型。</p>
+    <h3>怎么自己验证</h3>
+    <p>打开「设置 ▸ 高级 ▸ 导出诊断信息…」看它包含什么；再换上一个自己的 Key 翻译一次，到那家服务商的用量记录里核对请求确实来自你自己。</p>
+    <h3>为什么还值得试</h3>
+    <p>隐私承诺通常是「我们不保存」，但真正能自己验证的是「换个 Key 试试」；这条主张值得一试，因为它把边界交到你手里，而不是只交给我们一句声明。</p>
+  </section>
+
+  <section id="get">
+    <h2>开始用</h2>
+    <div class="cta">
+      <a class="btn" href="https://github.com/kakarorkaka/KOK/releases/latest">下载 KoK，先看隐私说明再决定</a>
+    </div>
+    <p class="privacy"><strong>隐私：</strong>选中的文字、截图、语音历史和个人词典只存在你的 Mac 上；用内置服务时，文本经 api.openvoice.top 转发给模型服务商，服务端不保存请求正文；随时可以换成自己的 API Key，内容直接发给你选的那一家。</p>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>KoK · <a href="https://github.com/kakarorkaka/KOK">GitHub</a> · <a href="https://github.com/kakarorkaka/KOK/releases/latest">下载</a></p>
+    <p>粤ICP备2026216163号-1</p>
+  </div>
+</footer>
+
+</body>
+</html>

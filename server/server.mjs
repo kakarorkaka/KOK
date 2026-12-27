@@ -56,6 +56,19 @@ const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';
 const INSTALL_ID_PATTERN =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+// MARK: - 额度（credits）
+//
+// 免费用户仍然走上面的「三层日限额」。
+// 拿到兑换码的 Pro 用户改走「本月额度」：不占日限额，扣完为止，下个月自动重置。
+// 账号只按「哈希后的安装 ID」记，文件里没有任何明文标识，更没有任何正文。
+
+const MONTHLY_PRO_CHAT_CREDITS = intEnv('MONTHLY_PRO_CHAT_CREDITS', 3000);
+const MONTHLY_PRO_ASR_CREDITS = intEnv('MONTHLY_PRO_ASR_CREDITS', 600);
+const ACCOUNTS_FILE =
+  process.env.ACCOUNTS_FILE || path.join(path.dirname(USAGE_FILE), 'accounts.json');
+const REDEEM_CODES_FILE =
+  process.env.REDEEM_CODES_FILE || path.join(path.dirname(USAGE_FILE), 'redeem-codes.json');
+
 if (!UPSTREAM_API_KEY) {
   console.error('UPSTREAM_API_KEY is required');
   process.exit(1);
@@ -199,6 +212,25 @@ function hashed(value) {
 }
 
 function reserveQuota(installId, ip) {
+  const account = accountFor(installId);
+  if (account.plan === 'pro') {
+    if (sanitizeCount(account.chatLeft) <= 0) {
+      return {
+        ok: false,
+        reason: 'credits',
+        message: '本月的内置额度已用完！下个月 1 日会重置；也可以添加自己的服务商继续使用。',
+      };
+    }
+    account.chatLeft = sanitizeCount(account.chatLeft) - 1;
+    scheduleAccountsSave();
+    return {
+      ok: true,
+      mode: 'credits',
+      creditsRemaining: account.chatLeft,
+      creditsLimit: account.chatLimit,
+    };
+  }
+
   const today = currentUsage();
   const installKey = hashed(installId);
   const ipKey = hashed(ip);
@@ -234,6 +266,7 @@ function reserveQuota(installId, ip) {
 
   return {
     ok: true,
+    mode: 'daily',
     installRemaining: DAILY_LIMIT_INSTALL > 0
       ? Math.max(0, DAILY_LIMIT_INSTALL - today.installs[installKey])
       : null,
@@ -245,6 +278,25 @@ function reserveQuota(installId, ip) {
 }
 
 function reserveASRQuota(installId, ip) {
+  const account = accountFor(installId);
+  if (account.plan === 'pro') {
+    if (sanitizeCount(account.asrLeft) <= 0) {
+      return {
+        ok: false,
+        reason: 'credits',
+        message: '本月的内置语音识别额度已用完；下个月会自动重置，也可以在「设置 ▸ 语音」里切回系统识别。',
+      };
+    }
+    account.asrLeft = sanitizeCount(account.asrLeft) - 1;
+    scheduleAccountsSave();
+    return {
+      ok: true,
+      mode: 'credits',
+      creditsRemaining: account.asrLeft,
+      creditsLimit: account.asrLimit,
+    };
+  }
+
   const today = currentUsage();
   const installKey = hashed(installId);
   const ipKey = hashed(ip);
@@ -280,6 +332,7 @@ function reserveASRQuota(installId, ip) {
 
   return {
     ok: true,
+    mode: 'daily',
     installRemaining: ASR_DAILY_LIMIT_INSTALL > 0
       ? Math.max(0, ASR_DAILY_LIMIT_INSTALL - today.asrInstalls[installKey])
       : null,
@@ -291,9 +344,17 @@ function usageForRequest(installId, ip) {
   const today = currentUsage();
   const installUsed = today.installs[hashed(installId)] || 0;
   const ipUsed = today.ips[hashed(ip)] || 0;
+  const account = accountFor(installId);
   return {
     day: today.day,
     model: PUBLIC_MODEL_ID,
+    month: accountsState.month,
+    plan: account.plan,
+    proUntil: account.proUntil,
+    credits: {
+      chat: creditAmount(account.chatLeft, account.chatLimit),
+      asr: creditAmount(account.asrLeft, account.asrLimit),
+    },
     install: {
       limit: DAILY_LIMIT_INSTALL,
       used: installUsed,
@@ -314,6 +375,250 @@ function usageForRequest(installId, ip) {
         : null,
     },
   };
+}
+
+function creditAmount(remaining, limit) {
+  return {
+    limit: sanitizeCount(limit),
+    remaining: sanitizeCount(remaining),
+  };
+}
+
+// MARK: - 账号额度（credits）与兑换码
+//
+// 两种额度模式：
+// - 免费：继续走上面的「三层日限额」，不需要账号文件；
+// - Pro（兑换码开通）：走「本月额度」——不占日限额，扣完为止，每月 1 日重置。
+//
+// 账号只按哈希后的安装 ID 记；兑换码只存哈希，明文码只在发码的人和用户手里。
+// 文件夹里没有任何明文标识，更没有请求正文。
+//
+// accounts.json:
+//   { "month": "2026-12", "accounts": { "<hash>": { plan, chatLeft, chatLimit,
+//     asrLeft, asrLimit, proUntil } } }
+//
+// redeem-codes.json:
+//   { "codes": [ { "hash": "<hash>", "label": "内测 01", "chatCredits": 3000,
+//     "asrCredits": 600, "proDays": 30, "usedBy": null, "usedAt": null } ] }
+
+function monthKey(date = new Date()) {
+  return quotaDay(date).slice(0, 7);
+}
+
+let accountsState = loadAccounts();
+let accountsSaveTimer = null;
+
+function loadAccounts() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
+    if (parsed && parsed.accounts && typeof parsed.accounts === 'object' && !Array.isArray(parsed.accounts)) {
+      return { month: typeof parsed.month === 'string' ? parsed.month : monthKey(), accounts: parsed.accounts };
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.error(`[accounts] 读取失败：${error.message}`);
+    }
+  }
+  return { month: monthKey(), accounts: Object.create(null) };
+}
+
+function persistAccounts() {
+  try {
+    const directory = path.dirname(ACCOUNTS_FILE);
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const temporary = `${ACCOUNTS_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(accountsState), { mode: 0o600 });
+    fs.renameSync(temporary, ACCOUNTS_FILE);
+  } catch (error) {
+    console.error(`[accounts] 写入失败：${error.message}`);
+  }
+}
+
+function scheduleAccountsSave() {
+  if (accountsSaveTimer) return;
+  accountsSaveTimer = setTimeout(() => {
+    accountsSaveTimer = null;
+    persistAccounts();
+  }, 500);
+  accountsSaveTimer.unref?.();
+}
+
+function newAccount(plan) {
+  return {
+    plan,
+    chatLeft: 0,
+    chatLimit: 0,
+    asrLeft: 0,
+    asrLimit: 0,
+    proUntil: null,
+  };
+}
+
+/** Pro 到期自动降级成免费；月度切换时把额度重置成当月额度。 */
+function refreshAccounts() {
+  const today = quotaDay();
+  const nowMonth = monthKey();
+  let changed = false;
+
+  for (const [key, account] of Object.entries(accountsState.accounts)) {
+    if (!account || typeof account !== 'object') {
+      delete accountsState.accounts[key];
+      changed = true;
+      continue;
+    }
+    if (account.plan === 'pro' && (!account.proUntil || account.proUntil < today)) {
+      account.plan = 'free';
+      account.proUntil = null;
+      changed = true;
+    }
+    if (accountsState.month !== nowMonth) {
+      if (account.plan === 'pro') {
+        account.chatLeft = account.chatLimit = MONTHLY_PRO_CHAT_CREDITS;
+        account.asrLeft = account.asrLimit = MONTHLY_PRO_ASR_CREDITS;
+      }
+      changed = true;
+    }
+  }
+  if (accountsState.month !== nowMonth) {
+    accountsState.month = nowMonth;
+    changed = true;
+  }
+  if (changed) scheduleAccountsSave();
+}
+
+function accountFor(installId) {
+  refreshAccounts();
+  const key = hashed(installId);
+  let account = accountsState.accounts[key];
+  if (!account) {
+    account = newAccount('free');
+    accountsState.accounts[key] = account;
+    scheduleAccountsSave();
+  }
+  return account;
+}
+
+/** 写回额度：上游失败 / 超时 / 没开始返回就把预扣的那一次退回去。 */
+function refundQuota(installId, ip, quota, kind) {
+  if (!quota || quota.ok !== true) return;
+  if (quota.mode === 'credits') {
+    const account = accountsState.accounts[hashed(installId)];
+    if (!account) return;
+    if (kind === 'chat') {
+      account.chatLeft = Math.min(account.chatLimit, sanitizeCount(account.chatLeft) + 1);
+    } else {
+      account.asrLeft = Math.min(account.asrLimit, sanitizeCount(account.asrLeft) + 1);
+    }
+    scheduleAccountsSave();
+    return;
+  }
+  const today = currentUsage();
+  const installKey = hashed(installId);
+  const ipKey = hashed(ip);
+  if (kind === 'chat') {
+    today.installs[installKey] = Math.max(0, (today.installs[installKey] || 0) - 1);
+    today.ips[ipKey] = Math.max(0, (today.ips[ipKey] || 0) - 1);
+    today.global = Math.max(0, today.global - 1);
+  } else {
+    today.asrInstalls[installKey] = Math.max(0, (today.asrInstalls[installKey] || 0) - 1);
+    today.asrIps[ipKey] = Math.max(0, (today.asrIps[ipKey] || 0) - 1);
+    today.asrGlobal = Math.max(0, today.asrGlobal - 1);
+  }
+  scheduleUsageSave();
+}
+
+function loadRedeemCodes() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(REDEEM_CODES_FILE, 'utf8'));
+    if (parsed && Array.isArray(parsed.codes)) return parsed;
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.error(`[redeem] 读取兑换码文件失败：${error.message}`);
+    }
+  }
+  return { codes: [] };
+}
+
+function persistRedeemCodes(data) {
+  const directory = path.dirname(REDEEM_CODES_FILE);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const temporary = `${REDEEM_CODES_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(data, null, 2), { mode: 0o600 });
+  fs.renameSync(temporary, REDEEM_CODES_FILE);
+}
+
+function addDays(day, days) {
+  const base = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(base.getTime())) return quotaDay();
+  base.setUTCDate(base.getUTCDate() + Math.max(0, days));
+  return base.toISOString().slice(0, 10);
+}
+
+async function handleRedeem(req, res) {
+  if (req.method !== 'POST') {
+    return sendError(res, 405, 'kok_method_not_allowed', '只支持 POST 请求。');
+  }
+  const id = installId(req);
+  if (!id) {
+    return sendError(res, 401, 'kok_install_required', '缺少设备标识，请更新 KoK 后重试。');
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (error) {
+    return sendError(res, 400, 'kok_invalid_request', '请求格式不正确。');
+  }
+  if (!body || typeof body !== 'object' || typeof body.code !== 'string') {
+    return sendError(res, 400, 'kok_invalid_request', '请填写兑换码。');
+  }
+
+  const code = body.code.trim().toUpperCase();
+  if (code.length < 8 || code.length > 128) {
+    return sendError(res, 400, 'kok_invalid_code', '兑换码格式不正确。');
+  }
+
+  const data = loadRedeemCodes();
+  const codeHash = hashed(code);
+  const entry = data.codes.find((item) => item && item.hash === codeHash);
+  if (!entry) {
+    return sendError(res, 404, 'kok_invalid_code', '兑换码无效，请检查是否输入完整。');
+  }
+  if (entry.usedBy) {
+    return sendError(res, 409, 'kok_code_used', '这个兑换码已经被使用过了。');
+  }
+
+  const account = accountFor(id);
+  const days = sanitizeCount(entry.proDays) || 30;
+  const chatCredits = sanitizeCount(entry.chatCredits);
+  const asrCredits = sanitizeCount(entry.asrCredits);
+  const today = quotaDay();
+  const baseDay = account.plan === 'pro' && account.proUntil && account.proUntil >= today
+    ? account.proUntil
+    : today;
+
+  account.plan = 'pro';
+  account.proUntil = addDays(baseDay, days);
+  account.chatLeft = sanitizeCount(account.chatLeft) + chatCredits;
+  account.chatLimit = sanitizeCount(account.chatLimit) + chatCredits;
+  account.asrLeft = sanitizeCount(account.asrLeft) + asrCredits;
+  account.asrLimit = sanitizeCount(account.asrLimit) + asrCredits;
+
+  entry.usedBy = hashed(id);
+  entry.usedAt = new Date().toISOString();
+  persistRedeemCodes(data);
+  persistAccounts();
+
+  return sendJson(res, 200, {
+    ok: true,
+    plan: account.plan,
+    proUntil: account.proUntil,
+    label: typeof entry.label === 'string' ? entry.label : '',
+    credits: {
+      chat: creditAmount(account.chatLeft, account.chatLimit),
+      asr: creditAmount(account.asrLeft, account.asrLimit),
+    },
+  });
 }
 
 // MARK: - HTTP 小工具
@@ -582,10 +887,14 @@ async function handleChat(req, res) {
   } catch (error) {
     clearTimeout(timeout);
     if (timedOut) {
+      // 超时：上游没有正常返回，预扣的这一次退回去
+      refundQuota(id, ip, quota, 'chat');
       return sendError(res, 504, 'kok_upstream_timeout', '内置服务响应超时，请稍后重试。');
     }
+    // 用户自己关掉/取消了请求：上游可能已经开始处理，不退
     if (res.writableEnded || res.destroyed) return;
     console.error(`[upstream] 请求失败：${error.message}`);
+    refundQuota(id, ip, quota, 'chat');
     return sendError(res, 503, 'kok_upstream_unavailable', '内置服务暂时不可用，请稍后重试。');
   }
 
@@ -594,6 +903,8 @@ async function handleChat(req, res) {
     clearTimeout(timeout);
     console.error(`[upstream] HTTP ${upstreamResponse.status}`);
     const mapped = upstreamError(upstreamResponse.status, detail);
+    // 上游明确报错：这次不算用户用的，退回去
+    refundQuota(id, ip, quota, 'chat');
     return sendError(res, mapped.status, mapped.code, mapped.message);
   }
 
@@ -604,6 +915,10 @@ async function handleChat(req, res) {
   if (quota.installLimit > 0) {
     headers['X-KoK-Quota-Limit'] = String(quota.installLimit);
     headers['X-KoK-Quota-Remaining'] = String(quota.installRemaining);
+  }
+  if (quota.mode === 'credits') {
+    headers['X-KoK-Credits-Limit'] = String(quota.creditsLimit);
+    headers['X-KoK-Credits-Remaining'] = String(quota.creditsRemaining);
   }
 
   if (!isStream) {
@@ -620,6 +935,7 @@ async function handleChat(req, res) {
 
   if (!upstreamResponse.body) {
     clearTimeout(timeout);
+    refundQuota(id, ip, quota, 'chat');
     return sendError(res, 503, 'kok_upstream_unavailable', '内置服务没有返回内容。');
   }
 
@@ -812,6 +1128,10 @@ async function handleRequest(req, res) {
       return await handleASRSign(req, res);
     }
 
+    if (pathname === '/v1/redeem' || pathname === '/kok/v1/redeem') {
+      return await handleRedeem(req, res);
+    }
+
     return sendError(res, 404, 'kok_not_found', '接口不存在。');
   } catch (error) {
     console.error(`[relay] 未处理错误：${error.stack || error.message}`);
@@ -826,7 +1146,10 @@ async function handleRequest(req, res) {
 const server = http.createServer(handleRequest);
 
 server.listen(PORT, HOST, () => {
-  console.log(`KoK relay listening on http://${HOST}:${PORT}`);
+  // PORT=0 时由系统挑端口：日志里必须写真实端口，部署脚本和测试都靠它
+  const address = server.address();
+  const actualPort = address && typeof address === 'object' ? address.port : PORT;
+  console.log(`KoK relay listening on http://${HOST}:${actualPort}`);
   console.log(`public model: ${PUBLIC_MODEL_ID} -> upstream: ${UPSTREAM_MODEL}`);
   console.log(
     `limits/day: install=${DAILY_LIMIT_INSTALL} ip=${DAILY_LIMIT_IP} global=${DAILY_LIMIT_GLOBAL}`
@@ -843,7 +1166,12 @@ function shutdown() {
     clearTimeout(usageSaveTimer);
     usageSaveTimer = null;
   }
+  if (accountsSaveTimer) {
+    clearTimeout(accountsSaveTimer);
+    accountsSaveTimer = null;
+  }
   persistUsage();
+  persistAccounts();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }

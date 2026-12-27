@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="182" viewBox="0 0 860 182">
+  <rect width="100%" height="100%" fill="#f5f5f7"/>
+  <g font-family="SF Pro Text, Helvetica, sans-serif" font-size="13" fill="#1d1d1f" xml:space="preserve" style="white-space: pre">
+    <text x="28" y="34">Settings &gt; Privacy &amp; Security &gt; Accessibility</text>
+    <text x="28" y="60">Allow KoK to control your computer</text>
+    <text x="28" y="86">[x] Enable KoK</text>
+    <text x="28" y="112">[ ] Show in menu bar</text>
+    <text x="28" y="138">[Cancel] [OK]</text>
+  </g>
+</svg>

@@ -26,10 +26,13 @@ struct OnboardingView: View {
 
     @ObservedObject private var engineManager = EngineManager.shared
     @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
+    @ObservedObject private var hotKeys = HotKeyManager.shared
     @AppStorage("voice_typing_fn_mode") private var fnModeRaw = VoiceTypingController.FnMode.toggle.rawValue
 
     @State private var step: Step = .permissions
     @State private var permissionTick = 0
+    /// 被占用的快捷键对应的可用替代组合（探测系统要花时间，只在需要时算一次）
+    @State private var alternatives: [HotKeyAction: HotKeyManager.Shortcut] = [:]
 
     private enum Step: Int, CaseIterable {
         case permissions, shortcuts, tryIt, done
@@ -95,6 +98,8 @@ struct OnboardingView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             permissionTick += 1
         }
+        .onAppear { refreshAlternatives() }
+        .onChange(of: hotKeys.conflictedActions) { _, _ in refreshAlternatives() }
     }
 
     // MARK: - 头部与进度
@@ -136,7 +141,12 @@ struct OnboardingView: View {
         case .permissions:
             permissionList
         case .shortcuts:
-            commandList
+            VStack(alignment: .leading, spacing: 10) {
+                commandList
+                if !hotKeys.conflictedActions.isEmpty {
+                    shortcutConflictCallout
+                }
+            }
         case .tryIt:
             tryItCard
         case .done:
@@ -311,6 +321,49 @@ struct OnboardingView: View {
         .accessibilityLabel("\(title)，\(subtitle)，快捷键 \(shortcut)")
     }
 
+    /// 快捷键被别的 App 占用时的提示。
+    ///
+    /// 「按了完全没反应」是第一次使用最容易卡住的地方，而注册动作本身不会报错——
+    /// 所以这里把探测结果直接说出来，并给一个一键换键。
+    private var shortcutConflictCallout: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(HotKeyAction.allCases.filter { hotKeys.conflictedActions.contains($0) }) { action in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(KOKColor.warning)
+                    Text("\(ShortcutSettingsSection.title(action)) 的 \(shortcut(for: action)) 已被别的 App 占用，按了不会有反应。")
+                        .font(KOKType.caption)
+                        .foregroundStyle(KOKColor.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if let alternative = alternatives[action] {
+                        Button("换成 \(alternative.displayString)") {
+                            hotKeys.applySuggestedAlternative(for: action)
+                        }
+                        .buttonStyle(KOKLinkButtonStyle())
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KOKColor.warning.opacity(0.08))
+        .overlay(
+            RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
+                .stroke(KOKColor.warning.opacity(0.16), lineWidth: 1)
+        )
+    }
+
+    private func refreshAlternatives() {
+        var result: [HotKeyAction: HotKeyManager.Shortcut] = [:]
+        for action in hotKeys.conflictedActions {
+            if let alternative = hotKeys.suggestedAlternative(for: action) {
+                result[action] = alternative
+            }
+        }
+        alternatives = result
+    }
+
     private var tryItCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("打开面板，里面已经放好一句示例。")
@@ -335,13 +388,23 @@ struct OnboardingView: View {
 
     private var doneCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("所需权限齐全", systemImage: "checkmark.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(KOKColor.success)
-            Text("随时可以在状态栏图标上点右键，打开设置、提问或截图。")
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if missingRequiredPermissions.isEmpty {
+                Label("所需权限齐全", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KOKColor.success)
+                Text("随时可以在状态栏图标上点右键，打开设置、提问或截图。")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Label("还差 \(missingRequiredPermissions.count) 项权限", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KOKColor.warning)
+                Text("缺的是 \(missingRequiredPermissions.joined(separator: "、"))。现在就能用翻译和文字提问；用到对应功能时再补授权即可。")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -371,6 +434,11 @@ struct OnboardingView: View {
 
             switch step {
             case .permissions:
+                // 权限不是使用的前提：先试一次也能立刻看到价值，之后再回来补授权。
+                if !missingRequiredPermissions.isEmpty {
+                    Button("先试一次") { step = .tryIt }
+                        .buttonStyle(KOKSubtleButtonStyle())
+                }
                 Button(missingRequiredPermissions.isEmpty ? "下一步" : "先跳过") { advance() }
                     .buttonStyle(KOKPrimaryButtonStyle())
             case .shortcuts:
@@ -399,6 +467,17 @@ struct OnboardingView: View {
     private func advance() {
         guard let next = Step(rawValue: step.rawValue + 1) else { return }
         step = next
+        if next == .done {
+            // 引导走完：记一次「完成」，并把此刻的权限状态补记上
+            // （权限通常是在引导过程中才授权的，启动时那次看不到）。
+            let usage = UsageMetricsStore.shared
+            usage.record(.onboardingCompleted)
+            usage.notePermissionStates(
+                accessibility: Permissions.accessibilityTrusted,
+                microphone: Permissions.microphoneGranted,
+                screenRecording: Permissions.screenRecordingGranted
+            )
+        }
     }
 
     private func goBack() {

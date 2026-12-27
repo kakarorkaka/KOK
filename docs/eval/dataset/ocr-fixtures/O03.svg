@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="208" viewBox="0 0 860 208">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <g font-family="SF Pro Text, Helvetica, sans-serif" font-size="14" fill="#222222" xml:space="preserve" style="white-space: pre">
+    <text x="28" y="34">INVOICE #INV-2026-0417</text>
+    <text x="28" y="60">Date: 2026-04-17</text>
+    <text x="28" y="86">Due: 30 days</text>
+    <text x="28" y="112">Description: Speech recognition service, Q3</text>
+    <text x="28" y="138">Amount due: $1,280.00</text>
+    <text x="28" y="164">付款期限：30 天</text>
+  </g>
+</svg>

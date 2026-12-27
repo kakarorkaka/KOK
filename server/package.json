@@ -4,7 +4,8 @@
   "type": "module",
   "description": "KoK 内置服务的 OpenAI 兼容中转",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs"
   },
   "engines": {
     "node": ">=18"

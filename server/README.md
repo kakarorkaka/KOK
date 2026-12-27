@@ -11,6 +11,7 @@ OpenAI 兼容接口。
 | `POST` | `/v1/chat/completions` | OpenAI 兼容对话/翻译，支持 SSE 流式 |
 | `POST` | `/v1/asr/hy/sign` | 签发混元 ASR 3.0 实时 WebSocket URL（不中转音频） |
 | `GET` | `/v1/usage` | 当前设备今日剩余额度（需 `Authorization: Bearer <安装 UUID>`） |
+| `POST` | `/v1/redeem` | 用兑换码开通 Pro / 充值本月额度 |
 | `GET` | `/v1/models` | 公开模型 id |
 | `GET` | `/healthz` | 健康检查 |
 
@@ -131,12 +132,36 @@ sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
 > 再试成功率更高。hook 会在创建 TXT 后等待它出现在所有权威 NS 上；多域名订单
 > 某个域名失败时，已通过域名的有效授权可能被复用，只需重新验证失败的那个。
 
+## 额度与兑换码（Pro）
+
+现阶段不接支付：用**人工发的兑换码**开通 Pro，验证有人愿意付费。
+
+- 免费账号仍走原来的「三层日限额」（`DAILY_LIMIT_*` / `ASR_DAILY_LIMIT_*`）。
+- 兑换码开通的 Pro 账号改走**本月额度**（`MONTHLY_PRO_CHAT_CREDITS` / `MONTHLY_PRO_ASR_CREDITS`）：
+  不占日限额，**每月 1 日重置**，到期（`proDays`）自动回落成免费。
+- 额度按「安装 UUID 的哈希」记在 `accounts.json`；**不存明文 UUID、不存正文**。
+- 兑换码只存哈希（`redeem-codes.json`）；明文码只在生成时打印一次。
+- 兑换入口：客户端「设置 ▸ 模型配置 ▸ KoK 内置 ▸ 兑换码」，或直接
+  `POST /v1/redeem`（`Authorization: Bearer <安装 UUID>`，body `{"code":"..."}`）。
+- 一个码只能用一次；重复使用返回 409，无效码返回 404，错误里带中文说明。
+
+发码（在服务端目录执行；需要与服务端相同的 salt）：
+
+```bash
+node server/make-redeem-codes.mjs --count 10 --label 内测第一批 --chat 3000 --asr 600 --days 30
+```
+
+**现在没退的只有一种情况**：请求已经正常开始返回（HTTP 200 已发出）之后断流。
+在它之前的所有失败（上游 4xx/5xx、网络错误、超时、空响应）都会把预扣的那一次退回去——
+上游失败不应该算用户用掉的额度。
+
 ## 限额、日志与隐私
 
 - 默认每个安装 UUID 每天 50 次、每个 IP 每天 150 次、全局每天 2000 次；
   用 `.env` 调整，`0` 表示不限。
 - 单次请求正文上限 2 MB，单次输出上限 2048 tokens（服务端强制）。
 - 请求正文不落盘、不写日志；用量文件只保存哈希后的安装 ID / IP 和当日计数。
+- `accounts.json` / `redeem-codes.json` 同样只存哈希和计数，文件权限 0600。
 - 服务端只把 `messages`、`stream`、`thinking`、`temperature`、`top_p` 和限制后的
   `max_tokens` 转给上游。
 - 上游错误只返回通用提示，不泄露上游账号/余额信息。

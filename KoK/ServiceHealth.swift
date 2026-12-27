@@ -18,9 +18,14 @@ enum BuiltinQuotaLevel: Equatable {
 
     static func classify(_ amount: BuiltinServiceUsage.Amount) -> BuiltinQuotaLevel {
         let remaining = amount.remaining ?? max(0, amount.limit - amount.used)
+        return classify(remaining: remaining, limit: amount.limit)
+    }
+
+    /// Pro 的「本月额度」也走这套分档
+    static func classify(remaining: Int, limit: Int) -> BuiltinQuotaLevel {
         if remaining <= 0 { return .exhausted }
         // 剩余不足两成算紧张：提前提醒，别等到用完才发现。
-        if amount.limit > 0, Double(remaining) / Double(amount.limit) < 0.2 { return .low }
+        if limit > 0, Double(remaining) / Double(limit) < 0.2 { return .low }
         return .healthy
     }
 }
@@ -31,6 +36,7 @@ struct BuiltinQuotaBanner: View {
 
     @State private var level: BuiltinQuotaLevel?
     @State private var remaining: Int?
+    @State private var isPro = false
 
     var body: some View {
         Group {
@@ -42,12 +48,15 @@ struct BuiltinQuotaBanner: View {
                         .padding(.top, 1)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(level == .exhausted ? "内置服务今日额度已用完" : "内置服务今日额度快用完了")
+                        Text(level == .exhausted
+                             ? (isPro ? "内置服务本月额度已用完" : "内置服务今日额度已用完")
+                             : (isPro ? "内置服务本月额度快用完了" : "内置服务今日额度快用完了"))
                             .font(KOKType.control)
                             .foregroundStyle(KOKColor.ink)
                         Text(level == .exhausted
-                             ? "明天会自动恢复；现在可以添加自己的服务继续用。"
-                             : "剩余 \(remaining ?? 0) 次；额度用完后需要等明天，或换用自己的服务。")
+                             ? (isPro ? "下个月 1 日会自动恢复；现在可以添加自己的服务继续用。"
+                                      : "明天会自动恢复；现在可以添加自己的服务继续用。")
+                             : "剩余 \(remaining ?? 0) 次；额度用完后需要等\(isPro ? "下个月" : "明天")，或换用自己的服务。")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -78,8 +87,14 @@ struct BuiltinQuotaBanner: View {
             level = nil
             return
         }
-        let amount = usage.install
-        level = BuiltinQuotaLevel.classify(amount)
-        remaining = amount.remaining ?? max(0, amount.limit - amount.used)
+        isPro = usage.isPro
+        if usage.isPro, let credits = usage.credits {
+            level = BuiltinQuotaLevel.classify(remaining: credits.chat.remaining, limit: credits.chat.limit)
+            remaining = credits.chat.remaining
+        } else {
+            let amount = usage.install
+            level = BuiltinQuotaLevel.classify(amount)
+            remaining = amount.remaining ?? max(0, amount.limit - amount.used)
+        }
     }
 }

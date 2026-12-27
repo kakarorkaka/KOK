@@ -15,6 +15,11 @@ import ApplicationServices
 
 /// 快捷键分组：五个动作，点一下重录。
 struct ShortcutSettingsSection: View {
+    @ObservedObject private var hotKeys = HotKeyManager.shared
+    /// 每个被占用的动作对应的可用替代组合。
+    /// 探测系统要花时间，所以只在动作集合变化时重算，不放进视图的每次求值里。
+    @State private var alternatives: [HotKeyAction: HotKeyManager.Shortcut] = [:]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader("快捷键", hint: "修改后立即生效")
@@ -32,12 +37,51 @@ struct ShortcutSettingsSection: View {
                 }
             }
         }
+        .onAppear { refreshAlternatives() }
+        .onChange(of: hotKeys.conflictedActions) { _, _ in refreshAlternatives() }
     }
 
     private func row(_ action: HotKeyAction) -> some View {
-        SettingsRow(Self.title(action), subtitle: Self.hint(action)) {
-            ShortcutRecorder(action: action)
+        VStack(spacing: 0) {
+            SettingsRow(Self.title(action), subtitle: Self.hint(action)) {
+                ShortcutRecorder(action: action)
+            }
+            if hotKeys.conflictedActions.contains(action) {
+                SettingsRowDivider()
+                conflictRow(action)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func conflictRow(_ action: HotKeyAction) -> some View {
+        SettingsRawRow(verticalPadding: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(KOKColor.warning)
+                Text("这个组合已被别的 App 占用，按了不会有反应。")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if let alternative = alternatives[action] {
+                    Button("换成 \(alternative.displayString)") {
+                        hotKeys.applySuggestedAlternative(for: action)
+                    }
+                    .buttonStyle(KOKLinkButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func refreshAlternatives() {
+        var result: [HotKeyAction: HotKeyManager.Shortcut] = [:]
+        for action in hotKeys.conflictedActions {
+            if let alternative = hotKeys.suggestedAlternative(for: action) {
+                result[action] = alternative
+            }
+        }
+        alternatives = result
     }
 
     static func title(_ action: HotKeyAction) -> String {

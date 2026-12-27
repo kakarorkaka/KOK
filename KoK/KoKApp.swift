@@ -92,6 +92,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         }
         #endif
         
+        // 1.5 使用数据：只记动作类型 / 耗时 / App 类别，只写本机、不上传。
+        //    先清掉保留期之外的历史，再记一次启动。设置里可以一键关闭并清空。
+        let usage = UsageMetricsStore.shared
+        usage.prune()
+        usage.record(.appLaunched)
+        usage.notePermissionStates(
+            accessibility: Permissions.accessibilityTrusted,
+            microphone: Permissions.microphoneGranted,
+            screenRecording: Permissions.screenRecordingGranted
+        )
+
         // 2. 注册全局快捷键（每个动作一个）
         //   ⌘2 = 抓取选中内容 → 按当前动作立即处理
         //   ⌘3 = 点按打开面板问答 / 按住说话

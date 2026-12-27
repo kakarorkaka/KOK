@@ -35,6 +35,9 @@ enum Permissions {
     static var microphoneStatus: AVAuthorizationStatus {
         AVCaptureDevice.authorizationStatus(for: .audio)
     }
+
+    /// 麦克风是否已授权（调用方不必自己 import AVFoundation）
+    static var microphoneGranted: Bool { microphoneStatus == .authorized }
     
     static var speechStatus: SFSpeechRecognizerAuthorizationStatus {
         SFSpeechRecognizer.authorizationStatus()

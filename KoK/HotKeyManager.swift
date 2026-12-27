@@ -28,12 +28,23 @@ extension HotKey: HotKeyHandle {}
 /// 创建全局热键的系统侧。
 protocol HotKeySystem: AnyObject {
     func makeHotKey(key: Key, modifiers: NSEvent.ModifierFlags) -> HotKeyHandle
+    /// 这个组合现在是否空闲（探测后不留任何注册）。
+    /// 默认实现一律返回 true：测试里的假系统不需要真的去探测系统。
+    func isCombinationUsable(key: Key, modifiers: NSEvent.ModifierFlags) -> Bool
+}
+
+extension HotKeySystem {
+    func isCombinationUsable(key: Key, modifiers: NSEvent.ModifierFlags) -> Bool { true }
 }
 
 /// 生产实现：包一层 soffes/HotKey（Carbon RegisterEventHotKey）。
 final class LiveHotKeySystem: HotKeySystem {
     func makeHotKey(key: Key, modifiers: NSEvent.ModifierFlags) -> HotKeyHandle {
         HotKey(key: key, modifiers: modifiers)
+    }
+
+    func isCombinationUsable(key: Key, modifiers: NSEvent.ModifierFlags) -> Bool {
+        HotKeyConflict.isUsable(key: key, modifiers: modifiers)
     }
 }
 
@@ -85,6 +96,22 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
         case .speak: return (.l, [.option])
         }
     }
+
+    /// 默认键被占用时依次尝试的替代组合，按「最不容易撞车」排序。
+    ///
+    /// 刻意避开两类组合：⌥ 单键（iShot 等截图工具常占）与 ⌘+数字（浏览器 / Xcode 切标签页）。
+    var alternativeShortcuts: [(key: Key, modifiers: NSEvent.ModifierFlags)] {
+        switch self {
+        case .translate:
+            return [(.one, [.control]), (.two, [.control]), (.one, [.command, .shift]), (.two, [.command, .option])]
+        case .chat:
+            return [(.three, [.control]), (.four, [.control]), (.three, [.command, .shift]), (.three, [.command, .option])]
+        case .screenshot:
+            return [(.c, [.command, .shift]), (.c, [.control]), (.x, [.control, .option])]
+        case .speak:
+            return [(.l, [.control]), (.l, [.command, .shift]), (.s, [.control])]
+        }
+    }
 }
 
 // MARK: - 快捷键管理
@@ -103,6 +130,10 @@ class HotKeyManager: ObservableObject {
     var releaseHandlers: [HotKeyAction: () -> Void] = [:]
     
     @Published private(set) var shortcuts: [HotKeyAction: Shortcut] = [:]
+
+    /// 眼下被别的 App（或系统热键）占着、KoK 抢不到的动作。
+    /// 表现就是「按了完全没反应」——注册动作本身不会报错，所以必须单独探测。
+    @Published private(set) var conflictedActions: Set<HotKeyAction> = []
     
     private let system: HotKeySystem
     private var hotKeys: [HotKeyAction: HotKeyHandle] = [:]
@@ -203,6 +234,9 @@ class HotKeyManager: ObservableObject {
     /// 注册（或替换）某个动作的快捷键。旧实例释放时会自动注销。
     func register(_ action: HotKeyAction, key: Key, modifiers: NSEvent.ModifierFlags) {
         let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+
+        // 先探一次：注册动作本身不会告诉我们「这个组合已经被别人占了」。
+        let usable = system.isCombinationUsable(key: key, modifiers: modifiers)
         
         let hotKey = system.makeHotKey(key: key, modifiers: modifiers)
         
@@ -218,6 +252,11 @@ class HotKeyManager: ObservableObject {
         hotKeys[action] = hotKey
         shortcuts[action] = Shortcut(key: key, modifiers: modifiers)
         save(action, key: key, modifiers: modifiers)
+        if usable {
+            conflictedActions.remove(action)
+        } else {
+            conflictedActions.insert(action)
+        }
         
         // 录制期间 pause() 把所有动作都注销了，这里只重建了当前动作。
         // 其余动作必须一起恢复，否则改完一个键，另外两个就再也不响应了。
@@ -284,6 +323,32 @@ class HotKeyManager: ObservableObject {
     
     func shortcut(for action: HotKeyAction) -> Shortcut? {
         shortcuts[action]
+    }
+
+    /// 这个动作被占用时，给一个现在就能用的替代组合；一个都没有就返回 nil。
+    ///
+    /// 每次调用都会真的去探测系统，所以只在界面上需要显示时才调，不要放进视图的每次求值里。
+    func suggestedAlternative(for action: HotKeyAction) -> Shortcut? {
+        for candidate in action.alternativeShortcuts {
+            let shortcut = Shortcut(key: candidate.key, modifiers: candidate.modifiers)
+            // 不能和 KoK 自己的其它动作撞
+            guard !shortcuts.contains(where: { $0.key != action && $0.value.isSame(as: shortcut) }) else {
+                continue
+            }
+            guard system.isCombinationUsable(key: candidate.key, modifiers: candidate.modifiers) else {
+                continue
+            }
+            return shortcut
+        }
+        return nil
+    }
+
+    /// 一键换掉被占用的组合。
+    @discardableResult
+    func applySuggestedAlternative(for action: HotKeyAction) -> Bool {
+        guard let alternative = suggestedAlternative(for: action) else { return false }
+        assignShortcut(action, key: alternative.key, modifiers: alternative.modifiers)
+        return true
     }
 
     enum ShortcutAssignment: Equatable {

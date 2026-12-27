@@ -189,6 +189,32 @@ final class ChatViewModel: ObservableObject {
     var onNeedsForeground: (() -> Void)?
     /// 「收起面板」的回调（替换选中文本时要把面板让开）
     var onRequestHide: (() -> Void)?
+
+    /// 把文字写回来源 App 的实现。生产路径走 `WriteBack`；单元测试注入假实现，
+    /// 不真的激活别的 App、不真的发 ⌘V、不真的动用户的剪贴板。
+    var writeBackProvider: (String, NSRunningApplication?, NSPasteboard) async -> WriteBack.Outcome = {
+        text, target, pasteboard in
+        await WriteBack.write(text, into: target, pasteboard: pasteboard)
+    }
+
+    /// 这个 App 能不能当写回目标。生产路径只排除 KoK 自己；
+    /// 单元测试注入固定答案（测试进程本身不是 KoK，但也不该被当成用户的目标 App）。
+    var isWritableTarget: (NSRunningApplication) -> Bool = { app in
+        app.bundleIdentifier != Bundle.main.bundleIdentifier
+    }
+
+    /// 使用数据记录。生产路径写本机（只记动作类型 / 耗时 / App 类别，不记任何内容）；
+    /// 单元测试注入空实现，不往用户真实的数据文件里添东西。
+    var usageRecorder: (UsageEventKind, TimeInterval?, NSRunningApplication?) -> Void = {
+        kind, duration, app in
+        UsageMetricsStore.shared.record(kind, duration: duration, app: app)
+    }
+
+    /// 记一条使用数据：只记动作类型、耗时与来源 App 类别，不记任何内容。
+    private func recordUsage(_ kind: UsageEventKind, since start: Date?) {
+        usageRecorder(kind, start.map { Date().timeIntervalSince($0) }, lastSourceApp)
+    }
+
     private var cancellables = Set<AnyCancellable>()
     
     /// 两个存储都可以注入（单元测试用临时目录）；不传就用生产环境的单例。
@@ -334,6 +360,23 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var currentTransformCardId: UUID?
     /// 最近一次抓取时的来源 App（「替换」时切回它再粘贴）
     private var lastSourceApp: NSRunningApplication?
+
+    /// 本轮抓取时，来源 App 里有没有选区。
+    ///
+    /// - `nil`：这一轮没有抓过（未知）
+    /// - `true`：抓到了选区
+    /// - `false`：抓过，确实没有选区
+    ///
+    /// 只有 `false` 才允许把回答插到那个 App 的光标处：粘到有选区的 App 会覆盖用户选中的内容，
+    /// 而我们分不清一条回答是「解释」还是「改写」——宁可少一个按钮，也不毁掉用户的东西。
+    private(set) var captureHadSelection: Bool?
+
+    /// 面板被重新打开、这一轮不打算抓选区时调用（⌘3 点按、状态栏入口）。
+    /// 上一轮留下的「没有选区」结论不能带到新一轮：用户可能已经选中别的东西了。
+    func noteRoundWithoutCapture() {
+        captureHadSelection = nil
+    }
+
     private let directionKey = "translation_direction"
     
     /// 可选的对话持久化（默认关；开关在「设置 ▸ 个人 ▸ 保存与清理」）
@@ -510,6 +553,7 @@ final class ChatViewModel: ObservableObject {
         currentTransformCardId = nil
         settleRunningChat()
         discardIncompleteTransformCards()
+        recordUsage(.captureFailed, since: nil)
         
         if !accessibilityTrusted {
             setError(
@@ -580,6 +624,7 @@ final class ChatViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             
             self.lastSourceApp = capture.sourceApp
+            self.captureHadSelection = capture.text?.isEmpty == false
             
             if let text = capture.text, !text.isEmpty {
                 self.runTransform(text: text, action: self.activeAction)
@@ -640,6 +685,7 @@ final class ChatViewModel: ObservableObject {
         lastStreamActivity = Date()
         let streamId = UUID()
         activeStreamId = streamId
+        let startedAt = Date()
         
         transformTask?.cancel()
         transformTask = Task { [weak self] in
@@ -662,6 +708,7 @@ final class ChatViewModel: ObservableObject {
                         action: .retry
                     )
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.timeout)
+                    self.recordUsage(.translateFailed, since: startedAt)
                     // 「重试」必须重试这次翻译：把失败记录留在这里。
                     // 不设的话 retry() 会退化成 regenerate()——删掉这张失败卡片、
                     // 改用对话引擎重发一次普通回答，甚至在只有 DeepL 时点了完全没反应。
@@ -706,6 +753,7 @@ final class ChatViewModel: ObservableObject {
                     let message = ServiceError.emptyResponse(config.name).localizedDescription
                     self.setError(message, action: .retry)
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.empty)
+                    self.recordUsage(.translateFailed, since: startedAt)
                     self.retryable = .transform(text: text, action: action)
                     self.runningTransformCardId = nil
                     return
@@ -726,6 +774,7 @@ final class ChatViewModel: ObservableObject {
                 // 被看门狗取消时保留它设下的 retryable：取消后的收尾不能把「重试」抹掉
                 if !Task.isCancelled { self.retryable = nil }
                 self.runningTransformCardId = nil
+                if !Task.isCancelled { self.recordUsage(.translateCompleted, since: startedAt) }
                 
                 // 成功收尾不会再改 messages，所以 $messages 的防抖不会自己落盘。
                 // 如果最后一段内容与「流真正结束」隔了超过 800ms，那次待落盘读到的还是
@@ -753,6 +802,7 @@ final class ChatViewModel: ObservableObject {
                     }
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.generic)
                     self.retryable = .transform(text: text, action: action)
+                    self.recordUsage(.translateFailed, since: startedAt)
                 }
             }
         }
@@ -893,64 +943,174 @@ final class ChatViewModel: ObservableObject {
         let result = card.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { return }
         
-        guard let sourceApp = lastSourceApp, !sourceApp.isTerminated else {
-            copy(result)
-            setError("来源 App 已关闭或找不到，译文已复制到剪贴板", action: nil)
+        let what = card.transformAction == .translate ? "译文" : "结果"
+        writeBack(result, to: lastSourceApp, what: what, appliedKind: .translateReplaced)
+    }
+
+    // MARK: - 写回来源 App（翻译卡 / 问答回答共用）
+
+    /// 把一段文字写回来源 App 的当前位置。
+    ///
+    /// 真正的粘贴交给 `WriteBack`：面板先让开，目标 App 回到前台之后才粘，
+    /// 剪贴板用完还回去。失败一律「文字留在剪贴板 + 一句能照做的提示」，
+    /// 绝不出现「界面说写回了，其实没写进去」。
+    private func writeBack(
+        _ text: String,
+        to target: NSRunningApplication?,
+        what: String,
+        appliedKind: UsageEventKind
+    ) {
+        guard let target, !target.isTerminated else {
+            copy(text)
+            setError("来源 App 已关闭或找不到，\(what)已复制到剪贴板", action: nil)
             return
         }
-        
-        let pasteboard = self.pasteboard
-        let snapshot = ClipboardSnapshot(pasteboard)
-        pasteboard.clearContents()
-        pasteboard.setString(result, forType: .string)
-        let resultChangeCount = pasteboard.changeCount
-        
+
         clearError()
-        Diagnostics.log("replace: 切回 \(sourceApp.localizedName ?? "?") 并粘贴  长度=\(result.count)")
-        
+        Diagnostics.log("writeback: 准备写回 \(target.localizedName ?? "?")  长度=\(text.count)")
+
         // 面板先让位，再激活来源 App；否则面板仍持有 key window，激活可能失败
         onRequestHide?()
-        sourceApp.activate()
-        pasteBack(to: sourceApp, snapshot: snapshot, resultChangeCount: resultChangeCount)
-    }
-    
-    /// 等来源 App 真正回到前台再粘贴；最多等约 0.6s。
-    /// 激活失败时不盲粘，保留结果并让面板带着错误提示回来。
-    private func pasteBack(
-        to sourceApp: NSRunningApplication,
-        snapshot: ClipboardSnapshot,
-        resultChangeCount: Int,
-        attempts: Int = 0
-    ) {
+
         let pasteboard = self.pasteboard
-        
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceApp.processIdentifier {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                SelectionProvider.simulatePaste()
-                
-                // 给目标 App 一点时间消费剪贴板，再恢复用户原来的内容；
-                // 若这期间用户又复制了别的东西，就不覆盖。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    snapshot.restoreIfUnchanged(expected: resultChangeCount, to: pasteboard)
-                }
-            }
-            return
-        }
-        
-        guard attempts < 6 else {
-            setError("来源 App 没有回到前台，译文已复制到剪贴板，请手动粘贴", action: nil)
-            onNeedsForeground?()
-            return
-        }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            self?.pasteBack(
-                to: sourceApp,
-                snapshot: snapshot,
-                resultChangeCount: resultChangeCount,
-                attempts: attempts + 1
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await writeBackProvider(text, target, pasteboard)
+            handleWriteBackOutcome(
+                outcome,
+                text: text,
+                target: target,
+                what: what,
+                appliedKind: appliedKind
             )
         }
+    }
+
+    /// 写回失败时统一兜底：文字已经复制到剪贴板，提示要说清为什么没写进去。
+    private func handleWriteBackOutcome(
+        _ outcome: WriteBack.Outcome,
+        text: String,
+        target: NSRunningApplication,
+        what: String,
+        appliedKind: UsageEventKind
+    ) {
+        switch outcome {
+        case .written:
+            Diagnostics.log("writeback: 已写入 \(target.localizedName ?? "?")")
+            usageRecorder(appliedKind, nil, target)
+            KOKAccessibility.announce("已写回原处")
+        case .noTarget:
+            copy(text)
+            setError("来源 App 已关闭或找不到，\(what)已复制到剪贴板", action: nil)
+            onNeedsForeground?()
+        case .needsAccessibility:
+            copy(text)
+            setError("写回原处需要「辅助功能」权限，\(what)已复制到剪贴板", action: .grantAccessibility)
+            onNeedsForeground?()
+        case .secureInput:
+            copy(text)
+            setError("\(target.localizedName ?? "当前 App") 开着安全输入，不能写回；\(what)已复制到剪贴板", action: nil)
+            onNeedsForeground?()
+        case .notActivated:
+            copy(text)
+            setError("来源 App 没有回到前台，\(what)已复制到剪贴板，请手动粘贴", action: nil)
+            onNeedsForeground?()
+        }
+    }
+
+    // MARK: - 问答回答写回原处
+
+    /// 这一轮的回答能不能写回、写到哪。
+    ///
+    /// 只在「确实抓过一次、而且那次没有选区」时给落点：粘到有选区的 App 会覆盖用户选中的内容，
+    /// 而我们分不清一条回答是「解释」还是「改写」——所以有选区时只给复制，不给写回。
+    private func makeReplyTarget() -> ChatMessage.ReplyTarget? {
+        guard captureHadSelection == false,
+              context?.text == nil,
+              let app = lastSourceApp,
+              !app.isTerminated,
+              isWritableTarget(app)
+        else { return nil }
+        return ChatMessage.ReplyTarget(app: app)
+    }
+
+    /// 面板上最后一条助手消息（变换卡片或问答回答）
+    private var lastDisplayedAssistant: ChatMessage? {
+        displayedMessages.last { $0.role == .assistant }
+    }
+
+    /// ⌘↩：把面板上最后一条助手消息送回原处。
+    ///
+    /// 只看最后一条：它能写回就写回，不能就直说。
+    /// 绝不退回去处理更早的那条——用户刚看完的不是它，替他写回去只会毁掉他的内容。
+    /// 这个键必须由 KoK 吃掉：否则它会顺着输入框变成「发送」，把用户的草稿发出去。
+    func applyLatestResult() {
+        guard !isStreaming else { return }
+
+        guard let last = lastDisplayedAssistant else {
+            showNotice("这次没有可以写回原处的内容")
+            return
+        }
+
+        if last.transformSource != nil {
+            // 变换卡片走「替换原处」；失败 / 中止 / 未完成的卡片由它自己给出提示
+            replaceSelection(cardId: last.id)
+            return
+        }
+
+        if last.canApplyReply {
+            applyAnswer(messageId: last.id)
+            return
+        }
+
+        showNotice("这条回答不能写回原处，可以按 ⌘C 复制")
+    }
+
+    /// 回答行上的「插入光标」按钮：把这一条回答写回它自己的来源 App。
+    func applyAnswer(messageId: UUID) {
+        guard !isStreaming else { return }
+        guard let message = messages.first(where: { $0.id == messageId }) else { return }
+        guard message.canApplyReply, let target = message.replyTarget else {
+            showNotice("这条回答没有可以写回的位置")
+            return
+        }
+        let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        writeBack(text, to: target.app, what: "回答", appliedKind: .answerApplied)
+    }
+
+    /// 翻译卡片上的「继续问」：把原文和译文一起带成上下文，切回提问形态。
+    /// 用户不用自己再复制一遍上下文，也不用重新解释「我刚才问的是哪一段」。
+    func askAboutCurrentCard() {
+        guard let card = currentTransformCard, let source = card.transformSource else {
+            showNotice("这次没有可以追问的结果")
+            return
+        }
+        guard card.transformState == nil,
+              !card.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showNotice("这次\(card.transformAction == .translate ? "翻译" : "处理")没有完成，不能追问")
+            return
+        }
+
+        let title = card.transformAction == .translate ? "译文" : "结果"
+        let result = card.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        var composed = "【原文】\n\(source)\n\n【\(title)】\n\(result)"
+        var truncated = false
+        if composed.count > SelectionProvider.maxTextLength {
+            composed = String(composed.prefix(SelectionProvider.maxTextLength))
+            truncated = true
+        }
+
+        context = SelectionProvider.Capture(
+            text: composed,
+            truncated: truncated,
+            label: truncated ? "原文与\(title)（已截断）" : "原文与\(title)"
+        )
+        // 这张卡片来自一次选区抓取，那个选区可能还留在来源 App 里；
+        // 这一轮的回答因此不给「写回原处」，只给复制。
+        captureHadSelection = nil
+        activeAction = .chat
+        requestFocus()
     }
     
     // MARK: - 结果历史（翻译 / 总结 / 润色 / 生图）
@@ -1182,9 +1342,11 @@ final class ChatViewModel: ObservableObject {
         pendingVoiceRound = nil
         input = ""
         clearError()
+        // 落点必须在清掉上下文之前算：这一轮带没带选区，决定了回答能不能写回原处
+        let replyTarget = makeReplyTarget()
         messages.append(userMessage(text: text, context: context))
         context = nil
-        startStreaming(using: config)
+        startStreaming(using: config, replyTarget: replyTarget)
         // 动作是临时形态：这条已经发出去了，下一条回到默认「问答」
         activeAction = .chat
         return true
@@ -1224,6 +1386,9 @@ final class ChatViewModel: ObservableObject {
         isListening = true
         voiceSecondsRemaining = VoiceCountdown.remainingSeconds(max: voiceMaxSeconds, elapsed: 0)
         wantsSelection = captureSelection
+        // 这一轮不抓选区（面板里的麦克风）：来源 App 里有没有选区是未知的，
+        // 上一轮留下的结论不能带过来
+        if !captureSelection { captureHadSelection = nil }
         
         Diagnostics.log("voice: 按下  录音权限(麦克风=\(VoiceInputService.microphoneAuthorized) 语音=\(VoiceInputService.speechAuthorized))")
         
@@ -1377,6 +1542,7 @@ final class ChatViewModel: ObservableObject {
         
         if let captured {
             lastSourceApp = captured.sourceApp
+            captureHadSelection = captured.text?.isEmpty == false
             if !captured.isEmpty {
                 context = captured
                 replacedContext = true
@@ -1384,6 +1550,9 @@ final class ChatViewModel: ObservableObject {
             } else {
                 Diagnostics.log("voice: 没有拿到上下文，只发语音指令")
             }
+        } else {
+            // 这一轮没有抓选区（面板里的麦克风）：来源 App 里有没有选区是未知的
+            captureHadSelection = nil
         }
         
         // 记下这一轮语音之前的输入 / 上下文：取消这一轮时原样还回去
@@ -1438,6 +1607,8 @@ final class ChatViewModel: ObservableObject {
     /// 截图工具栏直接把截图带回输入框：以这张图替换当前上下文。
     func attachScreenshot(_ image: ImageAttachment) {
         context = SelectionProvider.Capture(image: image, label: "截图")
+        // 截图不告诉我们来源 App 里有没有选区；上一轮的结论作废
+        captureHadSelection = nil
     }
     
     /// 只移除上下文里的图片（保留选中的文字）
@@ -1619,11 +1790,13 @@ final class ChatViewModel: ObservableObject {
     
     func regenerate() {
         guard !isStreaming, let config = engineManager.selectedChatEngine else { return }
+        // 重新生成的还是同一轮的回答：落点跟原来那条一样
+        let inheritedTarget = messages.last?.replyTarget
         if messages.last?.role == .assistant { messages.removeLast() }
         guard messages.contains(where: { $0.role == .user }) else { return }
         
         clearError()
-        startStreaming(using: config)
+        startStreaming(using: config, replyTarget: inheritedTarget)
     }
     
     // MARK: - 重试（按失败类型回到正确的入口，而不是一律走对话引擎）
@@ -1705,6 +1878,7 @@ final class ChatViewModel: ObservableObject {
         messages.removeAll()
         input = ""
         context = nil
+        captureHadSelection = nil
         currentTransformCardId = nil
         clearError()
         retryable = nil
@@ -1890,10 +2064,10 @@ final class ChatViewModel: ObservableObject {
     /// 最近一次收到流内容的时间
     private var lastStreamActivity = Date()
     
-    private func startStreaming(using config: EngineConfig) {
+    private func startStreaming(using config: EngineConfig, replyTarget: ChatMessage.ReplyTarget? = nil) {
         // 先组装请求再插入占位消息，否则空回答也会被发给模型
         let payload = buildPayload()
-        messages.append(ChatMessage(role: .assistant, content: ""))
+        messages.append(ChatMessage(role: .assistant, parts: [.text("")], replyTarget: replyTarget))
         let placeholderId = messages[messages.count - 1].id
         runningChatMessageId = placeholderId
         isStreaming = true
@@ -1901,6 +2075,7 @@ final class ChatViewModel: ObservableObject {
         lastStreamActivity = Date()
         let streamId = UUID()
         activeStreamId = streamId
+        let startedAt = Date()
         // 新的提问开始，上一轮失败留下的重试记录不再适用
         retryable = nil
 
@@ -1929,6 +2104,7 @@ final class ChatViewModel: ObservableObject {
                 }
                 // 「重试」要重试这次提问
                 self.retryable = .chat
+                self.recordUsage(.askFailed, since: startedAt)
                 self.streamTask?.cancel()
                 return
             }
@@ -2019,11 +2195,13 @@ final class ChatViewModel: ObservableObject {
                     self.setError(ServiceError.emptyResponse(config.name).localizedDescription, action: .retry)
                     self.retryable = .chat
                     self.discardEmptyPlaceholder(placeholderId)
+                    self.recordUsage(.askFailed, since: startedAt)
                 } else if !Task.isCancelled {
                     // 只有真正收到内容、正常完成的收尾才清掉重试记录。
                     // 空响应刚设的 .chat、看门狗取消时刚设的 .chat 都不能抹——
                     // 否则错误条上还写着「重试」，点下去却无重试可做（空按钮）。
                     self.retryable = nil
+                    self.recordUsage(.askCompleted, since: startedAt)
                 }
                 self.streamFinished = true
                 self.flushPendingIfReady()
@@ -2043,6 +2221,7 @@ final class ChatViewModel: ObservableObject {
                     self.retryable = .chat
                     // 已经出了一部分内容才断：这条回答不完整
                     if received { self.markChatIncomplete(placeholderId) }
+                    self.recordUsage(.askFailed, since: startedAt)
                 }
                 self.streamFinished = true
                 self.flushPendingIfReady()

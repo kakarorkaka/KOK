@@ -358,6 +358,22 @@ final class VoiceTypingController {
             let result = await self.insert(finalText, into: target)
             let insertLatency = Date().timeIntervalSince(insertStart)
 
+            // 使用数据只记「插进去了 / 没插进去」和耗时，不记任何文字。
+            switch result {
+            case .inserted:
+                UsageMetricsStore.shared.record(
+                    .dictationInserted,
+                    duration: Date().timeIntervalSince(releaseAt),
+                    app: target
+                )
+            case .noTarget, .needsAccessibility, .secureInput:
+                UsageMetricsStore.shared.record(
+                    .dictationFallback,
+                    duration: Date().timeIntervalSince(releaseAt),
+                    app: target
+                )
+            }
+
             let outcome: VoiceDictationOutcome
             let fallbackMessage: String?
             let needsAccessibility: Bool
@@ -470,39 +486,23 @@ final class VoiceTypingController {
         _ text: String,
         into target: NSRunningApplication?
     ) async -> InsertResult {
-        guard let target, !target.isTerminated else { return .noTarget }
-        guard Permissions.accessibilityTrusted else { return .needsAccessibility }
-        guard !IsSecureEventInputEnabled() else { return .secureInput }
-
-        // 权限弹窗 / HUD 都不应该改变目标；但万一焦点被挪走，插回去之前先确认一次。
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.processIdentifier {
-            target.activate()
-            var activated = false
-            for _ in 0..<8 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier {
-                    activated = true
-                    break
-                }
-            }
-            guard activated else { return .noTarget }
+        // 与翻译卡「替换原处」、问答「插入光标」共用同一条写回路径：
+        // 目标不在前台就不粘、剪贴板用完还回去、失败如实返回。
+        // 说话落字时 KoK 从不抢焦点，目标一直都在前台，所以不需要等它准备好。
+        switch await WriteBack.write(
+            text,
+            into: target,
+            environment: .targetAlreadyFocused
+        ) {
+        case .written:
+            return .inserted
+        case .noTarget, .notActivated:
+            return .noTarget
+        case .needsAccessibility:
+            return .needsAccessibility
+        case .secureInput:
+            return .secureInput
         }
-
-        let pasteboard = NSPasteboard.general
-        let snapshot = ClipboardSnapshot(pasteboard)
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        let changeCount = pasteboard.changeCount
-
-        SelectionProvider.simulatePaste()
-
-        // 给目标 App 一点时间消费 ⌘V，再把用户原来的剪贴板放回去。
-        // 不阻塞 HUD：文字已经粘贴，恢复剪贴板可以后台做；这样不会让「已插入」白等 1.2 秒。
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            snapshot.restoreIfUnchanged(expected: changeCount)
-        }
-        return .inserted
     }
 
     // MARK: - 失败与收尾

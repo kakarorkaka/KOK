@@ -38,3 +38,11 @@ server/.env
 server/data/
 server/node_modules/
 __pycache__/
+
+# 用户访谈笔记与录音：仓库是公开的，访谈记录绝不能进版本库
+docs/growth/notes/
+docs/growth/recordings/
+
+# 兑换码登记表：明文码只放在仓库之外
+docs/growth/codes*.md
+docs/growth/codes*.csv

@@ -1,0 +1,127 @@
+//
+//  WriteBack.swift
+//  KoK
+//
+//  把一段文字写回某个 App 的当前位置。
+//
+//  三条路径共用同一条路：翻译卡的「替换原处」、问答回答的「写回原处」、
+//  说话落字的「插入光标」。它们本来各写了一遍「借剪贴板 → 激活来源 App →
+//  确认它真的回到前台 → 模拟 ⌘V → 把用户原来的剪贴板还回去」，
+//  行为一旦有出入，用户就会在某个 App 里丢字。现在只有这一份。
+//
+//  三条铁律：
+//  1. 目标没回到前台就不粘——宁可把文字留在剪贴板并告诉用户，也不让它落进别的窗口。
+//  2. 剪贴板用完必须还回去，而且只在「还是我们写进去的那一版」时才还。
+//  3. 任何一步失败都要如实返回，由调用方决定说什么；这里不吞错、不假装成功。
+//
+
+import AppKit
+import Carbon
+
+@MainActor
+enum WriteBack {
+
+    /// 写回的结果。调用方据此决定提示文案与兜底动作。
+    enum Outcome: Equatable {
+        /// 已经粘贴进目标 App（用户可以在目标 App 里按 ⌘Z 撤销）
+        case written
+        /// 目标 App 不存在或已经退出
+        case noTarget
+        /// 没有「辅助功能」权限，模拟不了 ⌘V
+        case needsAccessibility
+        /// 目标 App 开着安全输入（密码框等），系统不允许模拟按键
+        case secureInput
+        /// 没能把目标 App 切回前台
+        case notActivated
+    }
+
+    /// 写回过程依赖的系统能力。抽出来是为了能在单元测试里跑完整条路径，
+    /// 而不去真的激活别的 App、真的发 ⌘V、真的动用户的剪贴板。
+    struct Environment {
+        var isAccessibilityTrusted: () -> Bool = { Permissions.accessibilityTrusted }
+        var isSecureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
+        var frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+        var activate: (NSRunningApplication) -> Void = { $0.activate() }
+        var paste: () -> Void = { SelectionProvider.simulatePaste() }
+        /// 等目标 App 回到前台的最长时间
+        var activationTimeout: TimeInterval = 0.8
+        /// 轮询前台 App 的间隔
+        var activationPollInterval: TimeInterval = 0.1
+        /// 确认目标在前台后、真正粘贴前再等一小会儿：
+        /// 窗口刚被激活时，有的 App 还没准备好接收 ⌘V
+        var settleDelay: TimeInterval = 0.12
+        /// 粘贴后多久把用户原来的剪贴板还回去
+        var clipboardRestoreDelay: TimeInterval = 1.2
+
+        static let live = Environment()
+
+        /// 目标 App 一直都在前台、KoK 从没抢过焦点（说话落字）：
+        /// 不需要再等它准备好接收 ⌘V，粘贴要尽量快。
+        static let targetAlreadyFocused = Environment(settleDelay: 0)
+    }
+
+    /// 把 `text` 写回 `target` 当前的焦点位置（目标里还有选区时即替换该选区）。
+    ///
+    /// 调用方负责在调用前把 KoK 自己的面板让开（否则激活目标 App 会失败）。
+    @discardableResult
+    static func write(
+        _ text: String,
+        into target: NSRunningApplication?,
+        pasteboard: NSPasteboard = .general,
+        environment: Environment = .live
+    ) async -> Outcome {
+        guard let target, !target.isTerminated else { return .noTarget }
+        guard environment.isAccessibilityTrusted() else { return .needsAccessibility }
+        guard !environment.isSecureInputEnabled() else { return .secureInput }
+
+        guard await bringToFront(target, environment: environment) else { return .notActivated }
+
+        if environment.settleDelay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(environment.settleDelay * 1_000_000_000))
+            // 等的这段时间里用户可能又切走了；再确认一次，粘之前必须是它在前台
+            guard environment.frontmost()?.processIdentifier == target.processIdentifier else {
+                return .notActivated
+            }
+        }
+
+        let snapshot = ClipboardSnapshot(pasteboard)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        let writtenChangeCount = pasteboard.changeCount
+
+        environment.paste()
+
+        // 文字已经出去了，恢复剪贴板不该让调用方再干等一秒多。
+        let restoreDelay = environment.clipboardRestoreDelay
+        let restorePasteboard = pasteboard
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(restoreDelay * 1_000_000_000))
+            snapshot.restoreIfUnchanged(expected: writtenChangeCount, to: restorePasteboard)
+        }
+
+        return .written
+    }
+
+    /// 目标不在前台就先激活它，并等它真的回到前台。
+    /// 「已经激活」不算数：有的 App 被 activate() 之后要过一会儿才真正接管焦点。
+    private static func bringToFront(
+        _ target: NSRunningApplication,
+        environment: Environment
+    ) async -> Bool {
+        let isTargetFrontmost = {
+            environment.frontmost()?.processIdentifier == target.processIdentifier
+        }
+        if isTargetFrontmost() { return true }
+
+        environment.activate(target)
+
+        let deadline = Date().addingTimeInterval(environment.activationTimeout)
+        while Date() < deadline {
+            try? await Task.sleep(
+                nanoseconds: UInt64(environment.activationPollInterval * 1_000_000_000)
+            )
+            if isTargetFrontmost() { return true }
+        }
+        return false
+    }
+}

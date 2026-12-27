@@ -234,6 +234,8 @@ enum ServiceError: LocalizedError {
 enum APIProblem {
     case insufficientBalance
     case builtinQuotaExceeded
+    /// Pro 的本月额度用完（下个月 1 日重置）——和每日额度要分开说
+    case builtinCreditsExceeded
     case invalidKey
     case modelNotFound
     case badRequest
@@ -245,7 +247,9 @@ enum APIProblem {
     init(detail: String) {
         let lower = detail.lowercased()
         
-        if lower.contains("kok_quota_exceeded") || detail.contains("今日内置额度") {
+        if detail.contains("本月的内置额度") || detail.contains("本月额度") {
+            self = .builtinCreditsExceeded
+        } else if lower.contains("kok_quota_exceeded") || detail.contains("今日内置额度") {
             self = .builtinQuotaExceeded
         } else if lower.contains("context_length_exceeded")
                     || lower.contains("kok_context_too_long")
@@ -281,6 +285,8 @@ enum APIProblem {
             return "账户余额不足，请到服务商后台充值，或换一个引擎"
         case .builtinQuotaExceeded:
             return "内置服务今日额度已用完，明天会自动恢复；也可以添加自己的引擎"
+        case .builtinCreditsExceeded:
+            return "内置服务本月额度已用完，下个月 1 日恢复；也可以添加自己的引擎"
         case .invalidKey:
             return "API Key 无效或已过期，请到设置里重新填写"
         case .modelNotFound:
@@ -301,7 +307,7 @@ enum APIProblem {
     /// 重试没用，得去设置里改配置
     var needsEngineSettings: Bool {
         switch self {
-        case .insufficientBalance, .builtinQuotaExceeded, .invalidKey, .modelNotFound, .badRequest:
+        case .insufficientBalance, .builtinQuotaExceeded, .builtinCreditsExceeded, .invalidKey, .modelNotFound, .badRequest:
             return true
         case .rateLimited, .contextTooLong, .serviceUnavailable, .unknown:
             return false

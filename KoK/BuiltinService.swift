@@ -40,6 +40,11 @@ enum KOKBuiltinService {
         endpoint.replacingOccurrences(of: "/chat/completions", with: "/asr/hy/sign")
     }
 
+    /// 兑换码（现阶段不接支付，用人工发的码开通 Pro）。
+    static var redeemEndpoint: String {
+        endpoint.replacingOccurrences(of: "/chat/completions", with: "/redeem")
+    }
+
     static func installID(defaults: UserDefaults = .standard) -> String {
         if let existing = defaults.string(forKey: installIDKey),
            !existing.isEmpty {
@@ -84,11 +89,47 @@ struct BuiltinServiceUsage: Decodable, Equatable {
         let remaining: Int?
     }
 
+    struct CreditAmount: Decodable, Equatable {
+        let limit: Int
+        let remaining: Int
+    }
+
+    struct Credits: Decodable, Equatable {
+        let chat: CreditAmount
+        let asr: CreditAmount
+    }
+
     let day: String
     let model: String
     let install: Amount
     let ip: Amount
     let global: Amount
+    /// 下面这些是加了「credits」之后服务端才返回的；老服务端没有，所以都可选。
+    let month: String?
+    let plan: String?
+    let proUntil: String?
+    let credits: Credits?
+
+    var isPro: Bool { plan == "pro" }
+}
+
+struct BuiltinRedeemResult: Decodable, Equatable {
+    let ok: Bool
+    let plan: String
+    let proUntil: String?
+    let label: String?
+    let credits: BuiltinServiceUsage.Credits?
+}
+
+/// 服务端的错误回应：{ "error": { "message": "...", "type": "...", "code": "..." } }
+private struct BuiltinServiceErrorEnvelope: Decodable {
+    struct Payload: Decodable { let message: String }
+    let error: Payload
+}
+
+struct BuiltinRedeemError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 enum BuiltinServiceClient {
@@ -110,5 +151,31 @@ enum BuiltinServiceClient {
             throw URLError(.badServerResponse)
         }
         return try JSONDecoder().decode(BuiltinServiceUsage.self, from: data)
+    }
+
+    static func redeem(code: String) async throws -> BuiltinRedeemResult {
+        guard let url = URL(string: KOKBuiltinService.redeemEndpoint) else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue(
+            "Bearer \(KOKBuiltinService.installID())",
+            forHTTPHeaderField: "Authorization"
+        )
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(["code": code])
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(BuiltinServiceErrorEnvelope.self, from: data))?.error.message
+            throw BuiltinRedeemError(message: message ?? "兑换没有成功（\(http.statusCode)）")
+        }
+        return try JSONDecoder().decode(BuiltinRedeemResult.self, from: data)
     }
 }

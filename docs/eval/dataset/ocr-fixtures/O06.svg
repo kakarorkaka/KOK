@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="172" viewBox="0 0 860 172">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <g font-family="Menlo, monospace" font-size="13" fill="#111111" xml:space="preserve" style="white-space: pre">
+    <text x="28" y="34">Segment | Q3 2026 | Q3 2025</text>
+    <text x="28" y="58">Revenue | 4,370 | 3,874</text>
+    <text x="28" y="82">Operating income | 795 | 742</text>
+    <text x="28" y="106">Operating margin | 18.2% | 19.2%</text>
+    <text x="28" y="130">Net income | (12.3) | 610</text>
+  </g>
+</svg>

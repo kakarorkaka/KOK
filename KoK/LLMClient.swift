@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import AppKit
 
 // MARK: - 消息
 
@@ -68,6 +69,22 @@ struct ChatMessage: Identifiable, Equatable {
     /// 这条回答不完整（流式中途退出 / 中断）。
     /// 独立于 transformState：transformState 只描述变换卡片，普通问答回答没有它。
     var incomplete: Bool = false
+
+    /// 这条回答可以写回哪个 App（写回 = 插到那个 App 的光标处）。
+    ///
+    /// 只有「这一轮确实抓过一次、而且那次没有选区」才有值：这样粘贴一定不会覆盖
+    /// 用户选中的任何东西。恢复出来的历史回答没有它——来源 App 早就不可靠了。
+    struct ReplyTarget: Equatable {
+        /// 写回时切回哪个 App
+        let app: NSRunningApplication
+
+        static func == (lhs: ReplyTarget, rhs: ReplyTarget) -> Bool {
+            lhs.app.processIdentifier == rhs.app.processIdentifier
+        }
+    }
+
+    /// 问答回答的写回落点；变换卡片用 transformSource + 来源 App，不走这里。
+    var replyTarget: ReplyTarget?
     
     var transformAction: ChatAction? {
         transformActionId.flatMap { ChatAction(rawValue: $0) }
@@ -87,6 +104,11 @@ struct ChatMessage: Identifiable, Equatable {
             && transformState != .interrupted
             && !incomplete
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 能不能把这条回答写回来源 App：必须有落点，而且内容是完整可用的。
+    var canApplyReply: Bool {
+        replyTarget != nil && canCopyContent
     }
     
     /// 纯文字部分拼起来（UI 展示、历史记录、提示词都读它）
@@ -121,7 +143,8 @@ struct ChatMessage: Identifiable, Equatable {
         transformSource: String? = nil,
         transformActionId: String? = nil,
         transformState: TransformState? = nil,
-        incomplete: Bool = false
+        incomplete: Bool = false,
+        replyTarget: ReplyTarget? = nil
     ) {
         self.id = id
         self.role = role
@@ -131,6 +154,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.transformActionId = transformActionId
         self.transformState = transformState
         self.incomplete = incomplete
+        self.replyTarget = replyTarget
     }
     
     /// 纯文本便捷构造（翻译、连通性测试、系统提示词都走这里）

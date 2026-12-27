@@ -268,10 +268,10 @@ final class ChatPanelController: PanelController {
         
         switch event.keyCode {
         case 36, 76: // Return / Enter
-            // 面板上有卡片就吃掉这个键：能替换就替换；不能替换（失败 / 中止 / 未完成）
-            // 时给一句提示，而不是让这次按键悄悄消失。
-            guard viewModel.hasTransformCard else { return false }
-            viewModel.replaceSelection()
+            // ⌘↩ 永远是「把结果送回原处」，由 viewModel 决定送哪一条：
+            // 翻译卡替换原文，可写回的回答插回光标，都不行就给一句提示。
+            // 这个键必须吃掉——否则它会顺着输入框变成「发送」，把草稿发出去。
+            viewModel.applyLatestResult()
             return true
         case 8: // C
             guard !hasTextSelection else { return false }
@@ -398,6 +398,9 @@ final class ChatPanelController: PanelController {
     /// 打开面板并聚焦输入框。已可见时只聚焦、不关闭——
     /// 否则「按住问完 → 点按追问」会变成把面板关了。
     func openChat() {
+        // 点按打开不做抓取：来源 App 里有没有选区是未知的，
+        // 上一轮留下的「没有选区」结论不能带进这一轮。
+        viewModel.noteRoundWithoutCapture()
         viewModel.activeAction = .chat
         resizeForConversation()
         if !isVisible {
@@ -497,6 +500,7 @@ final class ChatPanelController: PanelController {
         Task { @MainActor in
             do {
                 let outcome = try await ScreenshotCapture.captureWithEditor()
+                UsageMetricsStore.shared.record(.screenshotCaptured)
                 switch outcome {
                 case .copied(let result):
                     handleScreenshotCopied(result)
@@ -505,6 +509,7 @@ final class ChatPanelController: PanelController {
                 case .context(let output):
                     attachScreenshotContext(output)
                 case .translate(let output):
+                    UsageMetricsStore.shared.record(.ocrTranslated)
                     ScreenshotPageTranslationWindowController.shared.show(output)
                 case .longScreenshot(let selection):
                     LongScreenshotController.shared.start(selection: selection)

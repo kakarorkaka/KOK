@@ -2,7 +2,7 @@
 
 Translate selected text and dictate into Mac apps. Select a sentence, press **⌘2**, then ask a follow-up without copying the original.
 
-[Download KoK 5.29 · DMG 6.9 MB](https://api.openvoice.top/updates/downloads/KoK-5.29.dmg) · [GitHub mirror](https://github.com/kakarorkaka/KOK/releases/tag/v5.29) · [简体中文](README.md)
+[Download KoK 5.30 · DMG 7.3 MB](https://api.openvoice.top/updates/downloads/KoK-5.30.dmg) · [GitHub mirror](https://github.com/kakarorkaka/KOK/releases/tag/v5.30) · [简体中文](README.md)
 
 <img src="website/assets/translation.png" width="480" alt="Selected text and its translation in KoK">
 

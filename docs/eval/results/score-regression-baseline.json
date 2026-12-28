@@ -1,0 +1,82 @@
+{
+  "dataset": "docs/eval/dataset",
+  "description": "只用虚构示例验证 scripts/eval/score.py 的可复现性；其中的分数不是 KoK 或任何产品的质量分数。",
+  "error_paths": {
+    "unknown_id_default_exit": 3,
+    "unknown_id_skip_bad_no_scoreable_exit": 4
+  },
+  "example_results": "docs/eval/results/example.jsonl",
+  "expected": {
+    "canonical_report_sha256": "fff35bb75d2495d2db7fda1da60134c64ffe3898593e5c1bbfc70f1a33d5af52",
+    "categories": {
+      "听写": {
+        "average": "88.3",
+        "items": 20,
+        "scored_items": 20
+      },
+      "截图/OCR": {
+        "average": "93.6",
+        "items": 8,
+        "scored_items": 8
+      },
+      "翻译": {
+        "average": "84.1",
+        "items": 15,
+        "scored_items": 15
+      },
+      "追问": {
+        "average": "95.2",
+        "items": 7,
+        "scored_items": 7
+      }
+    },
+    "example_warning": true,
+    "fingerprint": "8d7b6c85",
+    "scored_items": 50,
+    "system_label": "示例数据（虚构，勿引用；不是真实评测结果）",
+    "total_items": 50,
+    "total_items_in_summary": 50,
+    "total_score": "90.3"
+  },
+  "golden_report": "docs/eval/results/score-regression-example-report.md",
+  "inputs": {
+    "docs/eval/dataset/dictation.csv": {
+      "bytes": 5785,
+      "sha256": "bff67baef138e24b433d0e980384a05b946cd0e2669325f085a30296dd63c759"
+    },
+    "docs/eval/dataset/followup.csv": {
+      "bytes": 5176,
+      "sha256": "8057a7617f674cd68b285cfa98f03807c942ee0cf037d4b40a8a97a0436e53ef"
+    },
+    "docs/eval/dataset/ocr.csv": {
+      "bytes": 5340,
+      "sha256": "9a9a9dcc8a271ef4010907a406dc19355b8eaa7a2fb842001a81dfa3ae07ff83"
+    },
+    "docs/eval/dataset/translation.csv": {
+      "bytes": 7348,
+      "sha256": "0af8961d03e30b2e80963cbc2bba4f1f6c004dfca1bdb03dfbd8cb33cedadaa7"
+    },
+    "docs/eval/results/example.jsonl": {
+      "all_records_isExample": true,
+      "bytes": 37806,
+      "records": 50,
+      "sha256": "44f830661f6010cc81f861f44ca38e0383271346b8e7ac9a35cb6898e8c555d6"
+    }
+  },
+  "is_product_quality_score": false,
+  "run": {
+    "args": [
+      "--dataset",
+      "dataset",
+      "--results",
+      "example.jsonl",
+      "--out",
+      "report.md"
+    ],
+    "normalization": "仅将唯一的“- 生成时间：…”行替换为占位符；其余报告文本逐字节比较。",
+    "python": "-I -S"
+  },
+  "schema": "kok-offline-scorer-regression-v1",
+  "scorer": "scripts/eval/score.py",
+  "uses_only_fictional_example": true
+}

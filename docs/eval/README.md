@@ -141,7 +141,7 @@ python3 scripts/eval/score.py --dataset docs/eval/dataset \
 `VoiceEvaluationRunner` 只处理听写，这三类没有离线跑批入口，所以按下面的步骤在 App 里操作、把结果填进模板：
 
 1. 生成模板：`python3 scripts/eval/prepare.py template --dataset docs/eval/dataset --system "KoK 5.29" --out /tmp/kok.jsonl`
-   （每行已经带好 `sourceText` / `selectedText` / `userQuestion` / `imageDesc` / `setupHint`，方便复制；模板本身就能被评分，全空＝全 0 分。）
+   （每行已经带好 `sourceText` / `selectedText` / `userQuestion` / `imageDesc` / `setupHint`，方便复制；评分前移除未跑的行，不要把空模板当成实测结果。见[离线回归与真实结果评测](results/score-regression.md)。）
 2. **翻译**（`T-*`）：把 `sourceText` 粘贴到任意可编辑 App → 选中 → 按 ⌘2 → 译文填 `finalText`。
 3. **OCR**（`O-*`）：先按 §6 自制图片 → ⌥C 截取该图 → 识别出的原文填 `ocrText`、译文填 `finalText`。
 4. **追问**（`A-*`）：粘贴 `selectedText` 并选中 → 按住 ⌘3 说出或输入 `userQuestion` → 回答填 `finalText`；如果回答里有一段可以直接写回的文本，把它单独填进 `writebackText`。
@@ -154,8 +154,8 @@ python3 scripts/eval/score.py --dataset docs/eval/dataset \
 
 - 同一批题、同一份图片、同一段台词、同一台机器、同一个房间；每条都记录**实际用的功能路径**。
 - 只记录你亲眼看到的结果。**不要凭印象补分数，不要编造某个工具没有的能力。**
-- 某条跑不了就在结果里**留空并在 `notes` 写原因**；不要填 0（0 表示“跑了但全错”）。
-- 竞品的功能入口以你本机安装版本的官方说明为准。`docs/competitive-analysis-2026-12-27.md` 里对 Typeless / Wispr Flow Command Mode / Bob 的记录只是当时的公开信息，不是本次实测结论。
+- 某条未跑就从评分输入中移除该行，另记原因并报告覆盖率。只有实际运行后返回空文本才保留空输出。
+- 竞品的功能入口以你本机安装版本的官方说明为准。请以本次实测为准。
 - 有条件的话每条两个人各跑一遍；至少对报告里「最差 5 条」人工复核。
 
 ### 5.1 听写（20 条）

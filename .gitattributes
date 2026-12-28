@@ -1,0 +1,3 @@
+# The offline scorer locks these fixtures by byte count and digest.
+/docs/eval/dataset/*.csv text eol=lf
+/docs/eval/results/example.jsonl text eol=lf

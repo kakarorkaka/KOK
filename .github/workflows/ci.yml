@@ -63,9 +63,20 @@ jobs:
           -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO build
 
       - name: Test (KoKTests)
-        run: >
-          xcodebuild -project KoK.xcodeproj -scheme KoK -configuration Debug
-          -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO test
+        env:
+          TEST_RUNNER_KOK_PREVIEW_DIR: ${{ github.workspace }}/build/panels
+        run: |
+          mkdir -p build/panels
+          xcodebuild -project KoK.xcodeproj -scheme KoK -configuration Debug \
+            -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO test
+
+      - name: Upload native panel previews
+        if: ${{ !cancelled() && hashFiles('build/panels/*.png') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: panels-${{ github.job }}-${{ github.run_attempt }}
+          path: build/panels/*.png
+          retention-days: 7
 
   build-and-test-retry:
     name: macOS build & test (capacity retry)
@@ -123,9 +134,20 @@ jobs:
           -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO build
 
       - name: Test (KoKTests)
-        run: >
-          xcodebuild -project KoK.xcodeproj -scheme KoK -configuration Debug
-          -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO test
+        env:
+          TEST_RUNNER_KOK_PREVIEW_DIR: ${{ github.workspace }}/build/panels
+        run: |
+          mkdir -p build/panels
+          xcodebuild -project KoK.xcodeproj -scheme KoK -configuration Debug \
+            -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO test
+
+      - name: Upload native panel previews
+        if: ${{ !cancelled() && hashFiles('build/panels/*.png') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: panels-${{ github.job }}-${{ github.run_attempt }}
+          path: build/panels/*.png
+          retention-days: 7
 
   macos-gate:
     name: macOS gate

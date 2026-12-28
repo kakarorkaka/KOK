@@ -43,20 +43,15 @@ struct BuiltinQuotaBanner: View {
             if let level, level != .healthy {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: level == .exhausted ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(level == .exhausted ? KOKColor.warning : KOKColor.inkSecondary)
                         .padding(.top, 1)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(level == .exhausted
-                             ? (isPro ? "内置服务本月额度已用完" : "内置服务今日额度已用完")
-                             : (isPro ? "内置服务本月额度快用完了" : "内置服务今日额度快用完了"))
+                        Text(level == .exhausted ? "内置服务额度已用完" : "内置服务剩余 \(remaining ?? 0) 次")
                             .font(KOKType.control)
                             .foregroundStyle(KOKColor.ink)
-                        Text(level == .exhausted
-                             ? (isPro ? "下个月 1 日会自动恢复；现在可以添加自己的服务继续用。"
-                                      : "明天会自动恢复；现在可以添加自己的服务继续用。")
-                             : "剩余 \(remaining ?? 0) 次；额度用完后需要等\(isPro ? "下个月" : "明天")，或换用自己的服务。")
+                        Text(isPro ? "下月 1 日重置" : "明天重置")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -64,7 +59,7 @@ struct BuiltinQuotaBanner: View {
 
                     Spacer(minLength: 8)
 
-                    Button("添加自己的服务") { onManageProviders() }
+                    Button("添加服务商…") { onManageProviders() }
                         .buttonStyle(KOKSubtleButtonStyle())
                         .fixedSize()
                 }

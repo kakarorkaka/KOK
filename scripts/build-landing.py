@@ -25,6 +25,8 @@ import re
 import sys
 from pathlib import Path
 
+from release_info import read_release
+
 ROOT = Path(__file__).resolve().parent.parent
 LANDING_DIR = ROOT / "website" / "landing"
 CLAIMS_PATH = LANDING_DIR / "claims.json"
@@ -51,10 +53,8 @@ FORBIDDEN_PATTERNS = (
 
 REQUIRED_SITE_KEYS = (
     "name",
-    "download_url",
     "repo_url",
     "home_url",
-    "requirement",
     "privacy_note",
     "icp",
 )
@@ -111,10 +111,10 @@ def validate_input(data: dict) -> tuple[dict, list[dict]]:
         raise BuildError("claims.json 缺少 site 对象")
     for key in REQUIRED_SITE_KEYS:
         check_text(site.get(key), f"site.{key}", errors)
-    for key in ("download_url", "repo_url"):
-        value = site.get(key)
-        if isinstance(value, str) and not value.startswith("https://"):
-            errors.append(f"site.{key} 必须是 https:// 链接（现在是 {value!r}）")
+    if not str(site.get("repo_url")).startswith("https://"):
+        errors.append("site.repo_url 必须是 https:// 链接")
+    if "download_url" in site or "requirement" in site:
+        errors.append("下载地址与系统要求由 appcast 自动提供，请移除对应字段")
 
     claims = data.get("claims")
     if not isinstance(claims, list) or not claims:
@@ -213,11 +213,11 @@ def validate_page(page: str, site: dict, claim: dict) -> list[str]:
         errors.append("<h1> 主标题为空")
 
     buttons = BTN_RE.findall(page)
-    if not buttons:
-        errors.append("没有找到下载按钮（<a class=\"btn\" href=\"…\">）")
+    if len(buttons) != 2 or f'<a href="{esc(site["download_url"])}" download>下载</a>' not in page:
+        errors.append("需要两个下载按钮和一个页脚下载直链")
     for href in buttons:
         if href != esc(site["download_url"]):
-            errors.append(f"下载按钮链接不是 site.download_url：{href}")
+            errors.append(f"下载按钮未直达正式版 DMG：{href}")
 
     if esc(site["icp"]) not in page:
         errors.append("页脚缺少备案号")
@@ -244,6 +244,9 @@ def validate_page(page: str, site: dict, claim: dict) -> list[str]:
 def build(check_only: bool = False, prune: bool = False) -> int:
     data = load_claims()
     site, claims = validate_input(data)
+    release = read_release()
+    site["download_url"] = release.url
+    site["requirement"] = release.requirement
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
 
     rendered: dict[str, str] = {}
@@ -269,7 +272,7 @@ def build(check_only: bool = False, prune: bool = False) -> int:
                 stale.append(f"  与输入不一致 {path.relative_to(ROOT)}")
         if stale:
             raise BuildError("--check 未通过：\n" + "\n".join(stale))
-        print(f"OK：{len(rendered)} 个落地页与 claims.json 一致")
+        print(f"OK：{len(rendered)} 个落地页与文案、模板和正式版信息一致")
         return 0
 
     LANDING_DIR.mkdir(parents=True, exist_ok=True)

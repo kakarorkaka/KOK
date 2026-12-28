@@ -16,10 +16,16 @@
 //
 
 import AppKit
+import ApplicationServices
 import Carbon
 
 @MainActor
 enum WriteBack {
+
+    enum Mode {
+        case replaceSelection
+        case insertAtCaret
+    }
 
     /// 写回的结果。调用方据此决定提示文案与兜底动作。
     enum Outcome: Equatable {
@@ -31,7 +37,7 @@ enum WriteBack {
         case needsAccessibility
         /// 目标 App 开着安全输入（密码框等），系统不允许模拟按键
         case secureInput
-        /// 没能把目标 App 切回前台
+        /// 目标未回到前台，或无法确认插入点
         case notActivated
     }
 
@@ -43,6 +49,11 @@ enum WriteBack {
         var frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
         var activate: (NSRunningApplication) -> Void = { $0.activate() }
         var paste: () -> Void = { SelectionProvider.simulatePaste() }
+        var hasInsertionPoint: (pid_t) -> Bool = { pid in
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+            return WriteBackTarget.capture(in: app, caretOnly: true)?.isCaret == true
+        }
+        var verifyOrigin: (WriteBackTarget) -> Bool = { $0.stillMatches() }
         /// 等目标 App 回到前台的最长时间
         var activationTimeout: TimeInterval = 0.8
         /// 轮询前台 App 的间隔
@@ -57,7 +68,8 @@ enum WriteBack {
 
         /// 目标 App 一直都在前台、KoK 从没抢过焦点（说话落字）：
         /// 不需要再等它准备好接收 ⌘V，粘贴要尽量快。
-        static let targetAlreadyFocused = Environment(settleDelay: 0)
+        var mayActivate = true
+        static let targetAlreadyFocused = Environment(settleDelay: 0, mayActivate: false)
     }
 
     /// 把 `text` 写回 `target` 当前的焦点位置（目标里还有选区时即替换该选区）。
@@ -67,10 +79,17 @@ enum WriteBack {
     static func write(
         _ text: String,
         into target: NSRunningApplication?,
+        mode: Mode = .insertAtCaret,
+        origin: WriteBackTarget? = nil,
         pasteboard: NSPasteboard = .general,
-        environment: Environment = .live
+        environment injected: Environment? = nil
     ) async -> Outcome {
+        let environment = injected ?? .live
+        guard !Task.isCancelled else { return .notActivated }
         guard let target, !target.isTerminated else { return .noTarget }
+        if let origin {
+            guard origin.app == target, origin.isCaret == (mode == .insertAtCaret) else { return .notActivated }
+        } else if mode == .replaceSelection { return .notActivated }
         guard environment.isAccessibilityTrusted() else { return .needsAccessibility }
         guard !environment.isSecureInputEnabled() else { return .secureInput }
 
@@ -85,8 +104,16 @@ enum WriteBack {
         }
 
         let snapshot = ClipboardSnapshot(pasteboard)
+        // 仅无界面抢焦点的听写允许现场确认光标。翻译与问答必须比对原控件和原选区。
+        let confirmed = origin.map(environment.verifyOrigin) ?? environment.hasInsertionPoint(target.processIdentifier)
+        guard confirmed, !Task.isCancelled, !target.isTerminated,
+              environment.frontmost()?.processIdentifier == target.processIdentifier else { return .notActivated }
+        guard !environment.isSecureInputEnabled() else { return .secureInput }
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        guard pasteboard.setString(text, forType: .string) else {
+            snapshot.restoreIfUnchanged(expected: pasteboard.changeCount, to: pasteboard)
+            return .notActivated
+        }
         let writtenChangeCount = pasteboard.changeCount
 
         environment.paste()
@@ -112,11 +139,12 @@ enum WriteBack {
             environment.frontmost()?.processIdentifier == target.processIdentifier
         }
         if isTargetFrontmost() { return true }
+        guard environment.mayActivate else { return false }
 
         environment.activate(target)
 
         let deadline = Date().addingTimeInterval(environment.activationTimeout)
-        while Date() < deadline {
+        while !Task.isCancelled, Date() < deadline {
             try? await Task.sleep(
                 nanoseconds: UInt64(environment.activationPollInterval * 1_000_000_000)
             )

@@ -80,6 +80,17 @@ struct ChatView: View {
             )
     }
 
+    private var isReading: Bool { viewModel.activeAction == .translate }
+
+    private func inlineFailure(for message: ChatMessage) -> TranslationCard.Failure? {
+        guard isReading, message.id == viewModel.currentTransformCardId,
+              message.transformState == .failed || message.transformState == .truncated,
+              let detail = viewModel.errorMessage else { return nil }
+        return TranslationCard.Failure(detail: detail, actionTitle: viewModel.errorAction?.title) {
+            viewModel.performErrorAction()
+        }
+    }
+
     var body: some View {
         Group {
             if isVoiceSurfaceActive {
@@ -98,7 +109,8 @@ struct ChatView: View {
                         transcript
                             .transition(.opacity)
                     }
-                    if let error = viewModel.errorMessage {
+                    if let error = viewModel.errorMessage,
+                       visibleMessages.last.flatMap({ inlineFailure(for: $0) }) == nil {
                         errorBanner(error)
                             .transition(bannerTransition)
                             .environment(\.colorScheme, .dark)
@@ -108,13 +120,18 @@ struct ChatView: View {
                             .transition(bannerTransition)
                             .environment(\.colorScheme, .dark)
                     }
-                    if viewModel.context != nil {
+                    if !isReading, viewModel.context != nil {
                         contextBar
                             .transition(bannerTransition)
                             .environment(\.colorScheme, .dark)
                     }
+                    // 使用同一个原生编辑器接收首键与输入法组字，切换时不重建或重放按键。
                     inputBar
                         .environment(\.colorScheme, .dark)
+                        .frame(height: isReading ? 1 : nil)
+                        .opacity(isReading ? 0 : 1)
+                        .allowsHitTesting(!isReading)
+                        .accessibilityHidden(isReading)
                 }
                 .transition(.opacity)
             }
@@ -138,8 +155,8 @@ struct ChatView: View {
         .onChange(of: viewModel.input) { _, newValue in
             // 开始打字 = 从「翻译」切到「提问」。翻译是主入口，
             // 但只要用户开始打字，就是在追问，不需要再点别的东西。
-            if !newValue.isEmpty, viewModel.activeAction != .chat {
-                viewModel.activeAction = .chat
+            if !newValue.isEmpty, isReading {
+                viewModel.beginTypedQuestion()
             }
         }
         .overlay {
@@ -179,6 +196,9 @@ struct ChatView: View {
         .kokAnimation(KOKMotion.state, value: viewModel.messages.count)
         .kokAnimation(KOKMotion.state, value: visibleMessages.isEmpty)
         .kokAnimation(KOKMotion.state, value: viewModel.activeAction)
+        .onChange(of: viewModel.displayedMessages.last?.transformState == .failed) { _, failed in
+            if failed { onTranscriptOverflowChange?(0) }
+        }
         .kokAnimation(KOKMotion.state, value: viewModel.errorMessage)
         .kokAnimation(KOKMotion.state, value: viewModel.voiceError)
         .kokAnimation(KOKMotion.state, value: viewModel.context != nil)
@@ -201,112 +221,20 @@ struct ChatView: View {
             .allowsHitTesting(false)
     }
 
-    // MARK: - 语音 HUD
-
-    /// 按住说话时，整个面板收成一张安静的「聆听卡」：
-    /// 真实音量条 + 实时转写，不显示输入框和工具栏。
     private var listeningView: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    if viewModel.isListening {
-                        Circle()
-                            .fill(KOKColor.recording)
-                            .frame(width: 7, height: 7)
-                            .shadow(color: KOKColor.recording.opacity(0.35), radius: 3)
-                            .transition(.opacity)
-                    } else {
-                        Circle()
-                            .fill(KOKColor.recording.opacity(0.55))
-                            .frame(width: 7, height: 7)
-                            .transition(.opacity)
-                    }
-                    Text(viewModel.isListening ? "正在听" : "正在整理")
-                        .font(KOKType.label.weight(.semibold))
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .contentTransition(.opacity)
-                }
-                Spacer()
-                Button {
-                    viewModel.cancelVoice()
-                    onDismiss?()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(IconButtonStyle())
-                .foregroundStyle(KOKColor.inkSecondary)
-                .help("取消这次语音（不发送）")
-                .accessibilityLabel("取消这次语音")
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-
-            VStack(spacing: 12) {
-                Spacer(minLength: 0)
-
-                KOKWaveform(
-                    level: viewModel.voice.audioLevel,
-                    bars: 7,
-                    barWidth: 4,
-                    maxHeight: 46,
-                    spacing: 4,
-                    color: KOKColor.recording
-                )
-                .frame(height: 54)
-                .opacity(viewModel.isListening ? 1 : 0.38)
-
-                Text(viewModel.voice.transcript.isEmpty
-                     ? (viewModel.isListening
-                        ? viewModel.voiceListeningPrompt
-                        : viewModel.voiceTranscribingPrompt)
-                     : viewModel.voice.transcript)
-                    .font(KOKType.display)
-                    .lineSpacing(4)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(4)
-                    .foregroundStyle(viewModel.voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
-                    .contentTransition(.opacity)
-
-                // 倒计时只在最后 10 秒出现；常驻计时会抢走转写的注意力。
-                if viewModel.isListening, let remaining = viewModel.voiceSecondsRemaining,
-                   VoiceCountdown.isNearLimit(remainingSeconds: remaining) {
-                    Text(VoiceCountdown.warningText(remainingSeconds: remaining))
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.warning)
-                        .contentTransition(.numericText(countsDown: true))
-                        .transition(.opacity)
-                }
-
-                Text(viewModel.voiceHint)
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 28)
-            .padding(.bottom, 16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .kokAnimation(KOKMotion.state, value: viewModel.isListening)
-        .kokAnimation(KOKMotion.state, value: viewModel.voiceSecondsRemaining)
+        VoiceQuestionView(viewModel: viewModel, onDismiss: onDismiss)
     }
 
     // MARK: - 工具栏
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            engineMenu
             if viewModel.activeAction.supportsDirection {
                 directionMenu
                     .transition(.opacity)
             }
 
+            engineMenu
             Spacer(minLength: 4)
 
             // 此刻没有结果就不摆一个灰着的按钮；第一份结果出现时再淡入。
@@ -401,7 +329,7 @@ struct ChatView: View {
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
                 .padding(.vertical, 5)
-                .frame(maxWidth: 168, alignment: .leading)
+                .frame(maxWidth: isReading ? 122 : 168, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -441,16 +369,7 @@ struct ChatView: View {
         }
         .menuStyle(.borderlessButton)
         .tint(KOKColor.chromeTextSecondary)
-        .padding(.horizontal, 7)
         .padding(.vertical, 5)
-        .background(
-            KOKColor.chromeFill,
-            in: RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
-                .stroke(KOKColor.chromeHairline, lineWidth: 1)
-        )
         .fixedSize()
         .help("翻译方向：\(viewModel.direction.title)")
         .accessibilityLabel("翻译方向，当前 \(viewModel.direction.title)")
@@ -470,11 +389,8 @@ struct ChatView: View {
                             // 只有「正在流式的那一条」才算流式：否则一有请求在跑，
                             // 历史消息上的复制 / 替换按钮会全部消失
                             isStreaming: viewModel.isStreaming && index == messages.count - 1,
-                            isGeneratingImage: viewModel.isGeneratingImage,
-                            // 只有最后一条才显示「正在生成图片」：文字已经流完了，
-                            // 不提示的话用户会以为这句话就到此为止
-                            isImagePending: viewModel.isGeneratingImage && index == messages.count - 1,
-                            isCurrentTransform: message.id == viewModel.currentTransformCardId,
+                            failure: inlineFailure(for: message),
+                            isCurrentTransform: isReading && message.id == viewModel.currentTransformCardId,
                             isSpeakingSource: viewModel.speakingPronunciation == .source(message.id),
                             isSpeakingResult: viewModel.speakingPronunciation == .result(message.id),
                             onCopy: { viewModel.copyToPasteboard($0) },
@@ -504,6 +420,14 @@ struct ChatView: View {
                 }
             }
             .scrollIndicators(.visible, axes: .vertical)
+            .onChange(of: viewModel.currentTransformCardId) { _, card in
+                if isReading, let card { proxy.scrollTo(card, anchor: .top) }
+            }
+            .onChange(of: isReading) { _, reading in
+                guard !reading else { return }
+                scrollState.followTail = true
+                proxy.scrollTo(bottomAnchor, anchor: .bottom)
+            }
             .onScrollPhaseChange { _, phase in
                 // 只有「用户自己在滑」时才重新判定要不要跟随，
                 // 程序滚动 / 内容增长引起的几何变化不算（否则流式输出会把跟随关掉）
@@ -548,6 +472,8 @@ struct ChatView: View {
             }
             .kokAnimation(KOKMotion.state, value: showsBottomFade)
             .onChange(of: viewModel.messages) { _, newValue in
+                // 阅读长文从顶端开始，不跟随 token 将用户拉到末尾。
+                guard !isReading else { return }
                 let isNewMessage = newValue.count != scrollState.lastMessageCount
                 scrollState.lastMessageCount = newValue.count
                 // 用户自己发了新消息：无论之前在哪，都跟到底
@@ -581,87 +507,13 @@ struct ChatView: View {
         onTranscriptOverflowChange?(transcriptMetrics.overflow)
     }
 
-    /// 空面板不铺一串说明，只在中间放一句此刻最有用的话。
     private var emptyState: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-
-            if viewModel.needsEngineSetup {
-                // 全新安装最容易卡在这里：没有模型，按什么都没用。
-                // 设置藏在状态栏右键菜单里，这里直接给一个入口。
-                VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 25, weight: .regular))
-                        .foregroundStyle(KOKColor.warning)
-                        .accessibilityHidden(true)
-                    Text("还没有可用的模型")
-                        .font(KOKType.title)
-                        .foregroundStyle(KOKColor.ink)
-                    Text("添加一个服务商，填好 API Key，就能开始翻译。")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("打开设置") { viewModel.requestOpenEngineSettings() }
-                        .buttonStyle(KOKPrimaryButtonStyle(height: 30))
-                        .padding(.top, 2)
-                }
-                .padding(.horizontal, 28)
-            } else if viewModel.activeAction == .chat {
-                VStack(spacing: 0) {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 25, weight: .regular))
-                        .foregroundStyle(KOKColor.inkMuted)
-                        .accessibilityHidden(true)
-                    Text("问点什么")
-                        .font(KOKType.title)
-                        .foregroundStyle(KOKColor.ink)
-                        .padding(.top, 10)
-                    HStack(spacing: 5) {
-                        KOKShortcutKeys(shortcut: chatShortcutText)
-                        Text("按住说话")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    }
-                    .padding(.top, 9)
-                    Text("选中文字会一起带上")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkMuted)
-                        .padding(.top, 7)
-                }
-                .padding(.horizontal, 24)
-            } else {
-                VStack(spacing: 0) {
-                    Image(systemName: "translate")
-                        .font(.system(size: 25, weight: .regular))
-                        .foregroundStyle(KOKColor.inkMuted)
-                        .accessibilityHidden(true)
-                    Text("选中文字，立即翻译")
-                        .font(KOKType.title)
-                        .foregroundStyle(KOKColor.ink)
-                        .padding(.top, 10)
-                    HStack(spacing: 5) {
-                        KOKShortcutKeys(shortcut: translateShortcutText)
-                        Text("选中后按下")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    }
-                    .padding(.top, 9)
-                    Text(viewModel.direction == .auto
-                         ? "译文会出现在这里，可一键替换回原处"
-                         : "将译成 \(viewModel.direction.title) · 可一键替换回原处")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkMuted)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 7)
-                }
-                .padding(.horizontal, 24)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        PanelStartView(
+            needsService: viewModel.needsEngineSetup,
+            asking: viewModel.activeAction == .chat,
+            shortcut: viewModel.activeAction == .chat ? chatShortcutText : translateShortcutText,
+            openSettings: { viewModel.requestOpenEngineSettings() }
+        )
     }
 
     /// 历史按钮在撤销窗口期间也要保持可用：清空之后历史是空的，
@@ -741,16 +593,13 @@ struct ChatView: View {
 
     // MARK: - 输入区
 
-    /// 正在生成（文字流式或出图）：此时发送键变成停止键
+    /// 流式期间发送键变成停止键
     private var isBusy: Bool {
-        viewModel.isStreaming || viewModel.isGeneratingImage
+        viewModel.isStreaming
     }
 
     private var inputPlaceholder: String {
-        if viewModel.messages.isEmpty {
-            return viewModel.activeAction == .chat ? "问点什么…" : "也可以直接输入问题…"
-        }
-        return viewModel.activeAction == .chat ? "继续问…" : "继续追问…"
+        viewModel.messages.isEmpty ? "输入问题…" : "继续提问…"
     }
 
     private var inputBar: some View {
@@ -766,12 +615,16 @@ struct ChatView: View {
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onKeyPress(.return, phases: .down) { press in
-                    if press.modifiers.contains(.shift) { return .ignored }
+                    // 组合键交给面板或文本编辑器，只有单独回车才发送。
+                    if !press.modifiers.intersection([.shift, .command, .option, .control]).isEmpty {
+                        return .ignored
+                    }
                     // 中文输入法正在组字时，Return 属于输入法，不能拿来发送。
                     if let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
                        editor.hasMarkedText() {
                         return .ignored
                     }
+                    guard !isReading else { return .ignored }
                     viewModel.send()
                     return .handled
                 }
@@ -786,8 +639,8 @@ struct ChatView: View {
             }
             .buttonStyle(IconButtonStyle())
             .foregroundStyle(KOKColor.inkSecondary)
-            .help("语音输入")
-            .accessibilityLabel("语音输入")
+            .help("语音提问，不读取选中文字")
+            .accessibilityLabel("语音提问")
 
             Button {
                 if isBusy {
@@ -801,7 +654,7 @@ struct ChatView: View {
             }
             .buttonStyle(KOKSendButtonStyle(isActive: isBusy || viewModel.canSend))
             .disabled(!isBusy && !viewModel.canSend)
-            .help(isBusy ? "停止生成" : "发送 (↵)")
+            .help(isBusy ? "停止生成" : "回车发送，⇧↵ 换行")
             .accessibilityLabel(isBusy ? "停止生成" : "发送")
             .kokAnimation(KOKMotion.state, value: isBusy)
         }
@@ -1029,9 +882,7 @@ private struct KOKLightScrollKnobSetter: NSViewRepresentable {
 struct MessageRow: View {
     let message: ChatMessage
     let isStreaming: Bool
-    let isGeneratingImage: Bool
-    /// 这条消息下面正在出图（文字已经流完，但图还没回来）
-    let isImagePending: Bool
+    let failure: TranslationCard.Failure?
     /// 当前动作的结果卡片（历史翻译卡片只保留复制 / 重译）
     let isCurrentTransform: Bool
     let isSpeakingSource: Bool
@@ -1050,24 +901,33 @@ struct MessageRow: View {
     /// 就地反馈：点哪个按钮就在哪个按钮上显示「已复制」
     @State private var copied = false
     @State private var copiedToken = 0
-    /// 变换卡片的原文默认折叠 1 行，长文本可展开
-    @State private var sourceExpanded = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsQuote = false
 
-    /// 卡片的结果名：翻译卡片显示「译文」，其余动作显示对应结果名。
-    private var cardOutputTitle: String {
-        switch message.transformAction {
-        case .translate: return "译文"
-        case .summarize: return "总结"
-        case .polish: return "润色"
-        default: return "结果"
-        }
+    /// 仅折叠 userMessage 单独添加的引用段，不按用户正文里的关键词猜测。
+    private var quotedQuestion: (quote: String, question: String)? {
+        guard message.parts.count >= 2,
+              case .text(let prefix) = message.parts[message.parts.count - 2],
+              case .text(let question) = message.parts.last,
+              prefix.hasPrefix("【选中内容"), prefix.hasSuffix("\n\n") else { return nil }
+        return (prefix.trimmingCharacters(in: .whitespacesAndNewlines), question)
     }
 
-    /// 原文只有一行时不提供无意义的展开入口。
-    private var canToggleSource: Bool {
-        guard let source = message.transformSource else { return false }
-        return source.contains("\n") || source.count > 36
+    @ViewBuilder private var questionText: some View {
+        if let pair = quotedQuestion {
+            VStack(alignment: .leading, spacing: 5) {
+                Button { showsQuote.toggle() } label: {
+                    Label(pair.quote.contains("\n【原文】\n") ? "原文与译文" : "引用的文字",
+                          systemImage: showsQuote ? "chevron.up" : "chevron.down")
+                        .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showsQuote ? "已展开" : "已收起")
+                if showsQuote { Text(pair.quote).font(KOKType.caption).textSelection(.enabled) }
+                Text(pair.question).textSelection(.enabled)
+            }
+        } else {
+            Text(message.content).textSelection(.enabled)
+        }
     }
 
     var body: some View {
@@ -1092,10 +952,9 @@ struct MessageRow: View {
                         }
                     }
                     if !message.content.isEmpty {
-                        Text(message.content)
+                        questionText
                             .font(KOKType.bubble)
                             .foregroundStyle(KOKColor.ink)
-                            .textSelection(.enabled)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                             .background(
@@ -1125,7 +984,13 @@ struct MessageRow: View {
 
             case .assistant:
                 if message.transformSource != nil {
-                    transformCard
+                    TranslationCard(
+                        message: message, isStreaming: isStreaming, isCurrent: isCurrentTransform,
+                        isSpeakingSource: isSpeakingSource, isSpeakingResult: isSpeakingResult,
+                        failure: failure, onCopy: { copy(message.content) }, copied: copied,
+                        onReplace: onReplace, onAskFollowUp: onAskFollowUp, onRetranslate: onRetranslate,
+                        onSpeakSource: onSpeakSource, onSpeakResult: onSpeakResult
+                    )
                         // 变换卡片和其他消息体一样坐在深色面板上：
                         // 浅色外观下必须钉死深色，否则会刷出一张白卡片。
                         .environment(\.colorScheme, .dark)
@@ -1146,15 +1011,16 @@ struct MessageRow: View {
         }
     }
 
-    // MARK: - 变换卡片（原文 → 结果，带复制 / 替换）
+    private func copy(_ text: String) {
+        guard onCopy(text) else { return }
+        copied = true
+        copiedToken += 1
+        KOKAccessibility.announce("已复制")
+    }
 
-    /// 就地反馈的复制按钮：点哪个就在哪个上显示「已复制」
     private func copyButton(_ text: String) -> some View {
         Button {
-            guard onCopy(text) else { return }
-            copied = true
-            copiedToken += 1
-            KOKAccessibility.announce("已复制")
+            copy(text)
         } label: {
             Label(copied ? "已复制" : "复制",
                   systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -1168,198 +1034,6 @@ struct MessageRow: View {
         .kokAnimation(KOKMotion.state, value: copied)
     }
 
-    // MARK: - 朗读按钮
-
-    /// 原文的喇叭跟在原文行尾。做成纯图标，和只在长文本时才出现的「原文」折叠按钮区分开；
-    /// 译文还没回来时它也已经在，可以等译文的同时先听原文。
-    private var sourcePronunciationButton: some View {
-        Button(action: onSpeakSource) {
-            Image(systemName: isSpeakingSource ? "stop.fill" : "speaker.wave.2")
-                .font(.system(size: 10, weight: .medium))
-                .frame(width: 22, height: 22)
-        }
-        .buttonStyle(IconButtonStyle())
-        .foregroundStyle(isSpeakingSource ? KOKAccent.strong : KOKColor.inkSecondary)
-        .help(isSpeakingSource ? "停止朗读原文" : "朗读原文；选中部分文字后按 ⌥L 可只读那一段")
-        .accessibilityLabel(isSpeakingSource ? "停止朗读原文" : "朗读原文")
-    }
-
-    private var resultPronunciationButton: some View {
-        Button(action: onSpeakResult) {
-            Label(
-                isSpeakingResult ? "停止" : "朗读",
-                systemImage: isSpeakingResult ? "stop.fill" : "speaker.wave.2"
-            )
-            .font(KOKType.caption)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-        }
-        .buttonStyle(IconButtonStyle())
-        .foregroundStyle(isSpeakingResult ? KOKAccent.strong : KOKColor.inkSecondary)
-        .help(
-            isSpeakingResult
-                ? "停止朗读"
-                : "朗读\(message.transformAction == .translate ? "译文" : "结果")；选中部分文字后按 ⌥L 可只读那一段"
-        )
-        .accessibilityLabel(
-            isSpeakingResult ? "停止朗读" : "朗读\(message.transformAction == .translate ? "译文" : "结果")"
-        )
-    }
-
-    /// 失败卡片里的「内容」是错误说明，不读；中止 / 未完成的半截译文可以照常听。
-    private var canSpeakResult: Bool {
-        message.transformState != .failed
-            && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// 当前这张完整卡片才能「继续问」：历史卡片不是这一轮的上下文。
-    private var canAskFollowUp: Bool {
-        isCurrentTransform
-            && message.transformState == nil
-            && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var transformCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                Text(cardOutputTitle)
-                    .font(KOKType.label.weight(.semibold))
-                    .foregroundStyle(KOKColor.inkSecondary)
-                Spacer(minLength: 0)
-                if canToggleSource {
-                    Button {
-                        withAnimation(reduceMotion ? nil : KOKMotion.layout) {
-                            sourceExpanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("原文")
-                            Image(systemName: sourceExpanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 7, weight: .semibold))
-                                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-                        }
-                        .font(KOKType.caption)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
-                    }
-                    .buttonStyle(IconButtonStyle())
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .help(sourceExpanded ? "收起原文" : "展开原文")
-                    .accessibilityLabel(sourceExpanded ? "收起原文" : "展开原文")
-                }
-            }
-
-            if let source = message.transformSource {
-                HStack(alignment: .top, spacing: 4) {
-                    Text(source)
-                        .font(KOKType.caption)
-                        .lineSpacing(3)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .lineLimit(sourceExpanded ? nil : 1)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.leading, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(KOKColor.borderStrong)
-                                .frame(width: 2)
-                        }
-
-                    sourcePronunciationButton
-                        .padding(.top, -4)
-                }
-            }
-
-            if message.content.isEmpty && message.transformState == nil {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.5)
-                    Text("正在处理…")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkSecondary)
-                }
-            } else {
-                Text(message.content)
-                    .font(KOKType.body)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let state = message.transformState {
-                    // 收尾状态必须写出来：否则用户会以为这就是完整译文，
-                    // 顺手按 ⌘↩ 把它写回原文。
-                    Label(
-                        state.title,
-                        systemImage: state == .failed ? "xmark.circle.fill" : "exclamationmark.triangle.fill"
-                    )
-                    .font(KOKType.caption)
-                    .foregroundStyle(state == .failed ? KOKColor.danger : KOKColor.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if !isStreaming {
-                    // 「替换」是翻译的主动作，放第一位；复制和重译次之。
-                    HStack(spacing: 8) {
-                        // 只有当前动作的完整卡片才给「替换」：
-                        // 失败 / 中止 / 未完成的写回去会破坏用户的原文。
-                        if message.canReplaceSource, isCurrentTransform {
-                            Button { onReplace() } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.system(size: 10, weight: .semibold))
-                                    Text("替换原处")
-                                    KOKKeyCap(text: "⌘↩")
-                                }
-                            }
-                            .buttonStyle(KOKPrimaryButtonStyle(height: 26))
-                            .help("替换回原处（⌘↩）；可在来源 App 按 ⌘Z 撤销")
-                            .accessibilityLabel("替换回原处")
-                        }
-
-                        // 失败卡片上只有一句错误说明，复制它没有意义
-                        if message.canCopyContent {
-                            copyButton(message.content)
-                        }
-
-                        Button { onRetranslate() } label: {
-                            Label("重译", systemImage: "arrow.clockwise")
-                                .font(KOKType.caption)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 2)
-                        }
-                        .buttonStyle(IconButtonStyle())
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .help("重新翻译这段（⌘R）")
-
-                        if canSpeakResult {
-                            resultPronunciationButton
-                        }
-
-                        // 「继续问」只给当前这张完整卡片：它把原文和译文一起带进提问，
-                        // 用户不用自己再复制一遍上下文。
-                        if canAskFollowUp {
-                            Button { onAskFollowUp() } label: {
-                                Label("继续问", systemImage: "bubble.left.and.text.bubble.right")
-                                    .font(KOKType.caption)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                            }
-                            .buttonStyle(IconButtonStyle())
-                            .foregroundStyle(KOKColor.inkSecondary)
-                            .help("带着原文和译文继续提问")
-                            .accessibilityLabel("继续提问")
-                        }
-
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .kokCard(padding: 16)
-    }
-
     // MARK: - 普通助手回复
 
     private var assistantRow: some View {
@@ -1367,7 +1041,7 @@ struct MessageRow: View {
             if message.content.isEmpty && !message.hasGeneratedImage {
                 HStack(spacing: 6) {
                     ProgressView().scaleEffect(0.5)
-                    Text(isGeneratingImage ? "正在生成图片…（约 10–20 秒）" : "正在思考…")
+                    Text("正在思考…")
                         .font(KOKType.caption)
                         .foregroundStyle(KOKColor.inkSecondary)
                 }
@@ -1414,15 +1088,6 @@ struct MessageRow: View {
                     GeneratedImageView(image: image)
                 }
 
-                // 文字已经流完、图还在路上：明确告诉用户还在生成
-                if isImagePending && !message.hasGeneratedImage {
-                    HStack(spacing: 6) {
-                        ProgressView().scaleEffect(0.5)
-                        Text("正在生成图片…（约 10–20 秒）")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkSecondary)
-                    }
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

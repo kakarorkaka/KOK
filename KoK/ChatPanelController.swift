@@ -15,6 +15,21 @@ import AppKit
 import SwiftUI
 import Combine
 
+extension ChatViewModel {
+    /// 读译文时首个文本键与「继续问」走相同的上下文路径；不发送未完成的译文。
+    func beginTypedQuestion() {
+        guard activeAction == .translate else { return }
+        if !isStreaming, let card = displayedMessages.last, card.transformState == nil,
+           card.canCopyContent, card.transformSource != nil {
+            askAboutCurrentCard()
+        } else {
+            noteRoundWithoutCapture()
+            activeAction = .chat
+            requestFocus()
+        }
+    }
+}
+
 @MainActor
 final class ChatPanelController: PanelController {
     static let shared = ChatPanelController()
@@ -32,7 +47,7 @@ final class ChatPanelController: PanelController {
     override var maximumSize: NSSize { NSSize(width: 1000, height: 1000) }
     
     /// 翻译卡片只需要一张紧凑的卡；语音聆听再收成 HUD；提问/追问展开。
-    private static let compactHeight: CGFloat = 240
+    private static let compactHeight: CGFloat = 220
     private static let voiceHeight: CGFloat = 320
     private static let conversationHeight: CGFloat = 420
     /// 翻译态按内容长高时，已经需要过的目标高度；避免动画期间重复触发，也避免手动拉高后被缩回。
@@ -41,6 +56,7 @@ final class ChatPanelController: PanelController {
     private var isPreparingTransform = false
     /// 用户手动拉高过的会话高度：语音 / 翻译往返后要能回到它，而不是被程序化尺寸覆盖。
     private var conversationHeightFloor: CGFloat = 0
+    private var conversationWidth: CGFloat = 460
     private var cancellables = Set<AnyCancellable>()
     
     /// 点按与按住的分界。快速点按通常 50–150ms，刻意按住一般超过 250ms。
@@ -94,18 +110,23 @@ final class ChatPanelController: PanelController {
         }
         contentView.onTranscriptOverflowChange = { [weak self] overflow in
             // 让 SwiftUI 完成这一轮布局后再改窗口高度，避免在视图更新中重入布局。
+            let cardID = self?.viewModel.currentTransformCardId
             DispatchQueue.main.async {
+                guard self?.viewModel.currentTransformCardId == cardID else { return }
                 self?.growTranslationForOverflow(overflow)
             }
         }
         installContent(contentView)
         bindViewModel()
         if let restored = Self.restoredSize(for: persistenceKey) {
-            conversationHeightFloor = max(Self.conversationHeight, restored.height)
+            conversationHeightFloor = min(maximumSize.height, max(Self.conversationHeight, restored.height))
+            conversationWidth = min(maximumSize.width, max(minimumSize.width, restored.width))
         }
     }
 
     override func userDidResizePanel() {
+        guard viewModel.activeAction != .translate else { return }
+        conversationWidth = panel?.frame.width ?? preferredWidth
         super.userDidResizePanel()
         conversationHeightFloor = max(Self.conversationHeight, panel?.frame.height ?? 0)
     }
@@ -119,6 +140,7 @@ final class ChatPanelController: PanelController {
             // 抓取失败、没有进入新一轮流式时，解除对旧卡片的增长抑制。
             if !self.viewModel.isStreaming { self.isPreparingTransform = false }
             self.showWindow(activate: true)
+            self.viewModel.requestFocus()
         }
         
         viewModel.onRequestHide = { [weak self] in
@@ -165,6 +187,16 @@ final class ChatPanelController: PanelController {
                 guard !transcribing, let self else { return }
                 guard self.viewModel.messages.contains(where: { $0.role == .user }) || !self.viewModel.input.isEmpty else { return }
                 self.resizeForConversation()
+            }
+            .store(in: &cancellables)
+
+        // 重译、切换方向及历史重译不一定经过全局快捷键，也必须重置上一张长卡片的高度。
+        viewModel.$currentTransformCardId
+            .dropFirst()
+            .sink { [weak self] cardID in
+                guard let self, cardID != nil, self.viewModel.activeAction == .translate else { return }
+                self.translationAutoHeightTarget = 0
+                self.setPanelHeight(Self.compactHeight)
             }
             .store(in: &cancellables)
 
@@ -218,9 +250,14 @@ final class ChatPanelController: PanelController {
     
     // MARK: - 高度
     
-    private func resizeForTranslation() {
+    func resizeForTranslation() {
         translationAutoHeightTarget = 0
-        setPanelHeight(Self.compactHeight, animated: panel?.isVisible == true)
+        if let panel {
+            var frame = panel.frame
+            frame.origin.y = frame.maxY - Self.compactHeight
+            frame.size = NSSize(width: 480, height: Self.compactHeight)
+            panel.setFrame(frame, display: true)
+        }
     }
 
     /// 按内容溢出量计算翻译态目标高度。只用于长高，且永远不超过对话态高度；
@@ -236,7 +273,16 @@ final class ChatPanelController: PanelController {
     private func growTranslationForOverflow(_ overflow: CGFloat) {
         guard viewModel.activeAction == .translate, !viewModel.isStreaming else { return }
         guard !isPreparingTransform else { return }
-        guard overflow > 0.5, let panel else { return }
+        guard let panel else { return }
+        // Ignore delayed overflow measurements from the preceding card on failure.
+        if viewModel.displayedMessages.last?.transformState == .failed {
+            if panel.frame.height > Self.compactHeight + 0.5, !panel.inLiveResize {
+                translationAutoHeightTarget = 0
+                setPanelHeight(Self.compactHeight, animated: false)
+            }
+            return
+        }
+        guard overflow.isFinite, overflow > 0.5 else { return }
         let current = panel.frame.height
         let target = Self.translationTargetHeight(current: current, overflow: overflow)
         guard target > current + 0.5 else { return }
@@ -250,6 +296,14 @@ final class ChatPanelController: PanelController {
     }
     
     private func resizeForConversation() {
+        if let panel, panel.frame.width != conversationWidth {
+            var frame = panel.frame
+            frame.size.width = conversationWidth
+            if let bounds = panel.screen?.visibleFrame {
+                frame.origin.x = max(bounds.minX, min(frame.minX, bounds.maxX - frame.width))
+            }
+            panel.setFrame(frame, display: true)
+        }
         let current = panel?.frame.height ?? Self.conversationHeight
         setPanelHeight(
             max(current, Self.conversationHeight, conversationHeightFloor),
@@ -262,8 +316,16 @@ final class ChatPanelController: PanelController {
     /// ⌘↩ 替换 / ⌘C 复制 / ⌘R 重译。
     /// 输入框里已经选中文字时，⌘C 让给系统复制，不抢用户的操作。
     private func handlePanelShortcut(_ event: NSEvent) -> Bool {
-        guard panel?.isKeyWindow == true,
-              event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command)
+        guard panel?.isKeyWindow == true else { return false }
+        if viewModel.activeAction == .translate, !viewModel.isListening, !viewModel.isTranscribing,
+           viewModel.previewImage == nil,
+           Self.startsQuestion(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                               characters: event.charactersIgnoringModifiers) {
+            // 不吞键、不手拼 characters，让原编辑器继续处理首键、中文组字、死键和粘贴。
+            viewModel.beginTypedQuestion()
+            return false
+        }
+        guard event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command
         else { return false }
         
         switch event.keyCode {
@@ -287,6 +349,15 @@ final class ChatPanelController: PanelController {
         }
     }
     
+    static func startsQuestion(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String?) -> Bool {
+        let keys = modifiers.intersection([.command, .option, .control, .shift, .function])
+        if keys.contains(.command) { return keyCode == 9 && (keys == .command || keys == [.command, .shift, .option]) }
+        guard keys.isDisjoint(with: [.function, .control]), let characters else { return false }
+        return characters.unicodeScalars.contains {
+            !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value)
+        }
+    }
+
     private var hasTextSelection: Bool {
         guard let textView = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
         return textView.selectedRange().length > 0
@@ -381,8 +452,8 @@ final class ChatPanelController: PanelController {
 
     /// 首次引导的「试一次」：打开面板并预填一句示例，用户按回车就能看到第一次译文。
     func presentOnboardingSample() {
-        viewModel.activeAction = .translate
-        viewModel.input = "Hello, this is a quick test. 你好，这是一次快速试用。"
+        viewModel.activeAction = .chat
+        viewModel.input = "请翻译成中文：Hello, this is a quick test."
         resizeForConversation()
         if !isVisible {
             showWindow(activate: true)
@@ -419,11 +490,8 @@ final class ChatPanelController: PanelController {
         message: String,
         needsAccessibility: Bool
     ) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-
         openChat()
-        viewModel.input = text
+        viewModel.input = Self.appendingDictation(text, to: viewModel.input)
 
         StatusToast.shared.show(
             message: message,
@@ -439,6 +507,11 @@ final class ChatPanelController: PanelController {
         )
     }
     
+    static func appendingDictation(_ text: String, to draft: String) -> String {
+        guard !text.isEmpty else { return draft }
+        return draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
+    }
+
     /// 按下：面板先以不抢焦点的方式弹出（按住时要模拟 ⌘C，焦点必须留在原 App），
     /// 同时启动判别计时器。
     func chatKeyDown() {
@@ -467,7 +540,7 @@ final class ChatPanelController: PanelController {
             
             // 刚过阈值就松手、又没识别到内容：其实是慢速点按，别弹「没听清」
             if viewModel.voice.transcript.isEmpty
-                && viewModel.voice.recordingDuration < Self.slowTapGrace {
+                && (!viewModel.voice.isRecording || viewModel.voice.recordingDuration < Self.slowTapGrace) {
                 viewModel.cancelVoice()
                 focusPanel()
             } else {
@@ -481,6 +554,9 @@ final class ChatPanelController: PanelController {
     }
     
     private func focusPanel() {
+        viewModel.noteRoundWithoutCapture()
+        viewModel.activeAction = .chat
+        resizeForConversation()
         panel?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         viewModel.requestFocus()

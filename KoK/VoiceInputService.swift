@@ -2,11 +2,7 @@
 //  VoiceInputService.swift
 //  KoK
 //
-//  按住说话：录音 + 系统语音识别。
-//
-//  用系统的 SFSpeechRecognizer 而不是自带模型——它零体积、零成本、
-//  中文可离线，且带流式部分结果。要塞本地 Whisper 就得几百 MB，
-//  和这个 App 的轻量前提冲突。
+//  听写和提问共用的识别入口。每一轮单独接收云端或系统识别器的回调。
 //
 
 import Foundation
@@ -104,6 +100,24 @@ final class VoiceInputService: ObservableObject {
     private var isTapInstalled = false
     private var isFinal = false
     private var startedAt: Date?
+    // 释放按键和取消均可能发生在 await 中；旧引擎的回调不能落到新一轮。
+    private var sessionID = UUID()
+
+    private func checkSession(_ id: UUID) throws {
+        guard sessionID == id else { throw CancellationError() }
+        try Task.checkCancellation()
+    }
+
+    private func receiveText(_ text: String, for id: UUID) {
+        guard sessionID == id, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        transcript = text
+    }
+
+    private func receiveError(_ message: String, for id: UUID) {
+        guard sessionID == id else { return }
+        errorMessage = message
+        isFinal = true
+    }
     
     // MARK: - 权限
     
@@ -153,15 +167,17 @@ final class VoiceInputService: ObservableObject {
     
     func start(localeIdentifier: String, contextualStrings: [String] = []) async throws {
         guard !isRecording else { return }
-        
+        try Task.checkCancellation()
         guard Self.microphoneAuthorized else { throw VoiceError.microphoneDenied }
+        sessionID = UUID()
+        let id = sessionID
 
         if VoiceRecognitionSettings.backend.sendsAudioToCloud {
             do {
-                try await startWithCloudASR(contextualStrings: contextualStrings)
+                try await startWithCloudASR(contextualStrings: contextualStrings, id: id)
                 return
             } catch {
-                if Task.isCancelled { throw CancellationError() }
+                try checkSession(id)
                 // 云端起不来就回落本机识别，保证「打开就能用」。
                 // 握手阶段失败时还没有开始采集，所以不会丢音频；前提是语音识别权限已授权。
                 guard Self.speechAuthorized else { throw error }
@@ -170,6 +186,9 @@ final class VoiceInputService: ObservableObject {
         }
 
         guard Self.speechAuthorized else { throw VoiceError.speechDenied }
+        // 即使是同一次听写，失败的云端会话也不能覆盖本地回退结果。
+        sessionID = UUID()
+        let localID = sessionID
         
         transcript = ""
         sfTranscriptAccumulator.reset()
@@ -183,23 +202,17 @@ final class VoiceInputService: ObservableObject {
 
         if #available(macOS 26.0, *) {
             if let locale = await SpeechAnalyzerSupport.installedLocale(identifier: localeIdentifier) {
-                try Task.checkCancellation()
+                try checkSession(localID)
                 let session = SpeechAnalyzerLiveSession()
                 do {
                     try await session.start(
                         locale: locale,
                         contextualStrings: contextualStrings,
-                        onTranscript: { [weak self] text in self?.transcript = text },
-                        onAudioLevel: { [weak self] level in self?.audioLevel = level },
-                        onError: { [weak self] message in
-                            self?.errorMessage = message
-                            self?.isFinal = true
-                        }
+                        onTranscript: { [weak self] in self?.receiveText($0, for: localID) },
+                        onAudioLevel: { [weak self] in if self?.sessionID == localID { self?.audioLevel = $0 } },
+                        onError: { [weak self] in self?.receiveError($0, for: localID) }
                     )
-                    if Task.isCancelled {
-                        session.cancel()
-                        throw CancellationError()
-                    }
+                    try checkSession(localID)
                     analyzerSession = session
                     startedAt = Date()
                     isRecording = true
@@ -207,7 +220,7 @@ final class VoiceInputService: ObservableObject {
                     return
                 } catch {
                     session.cancel()
-                    if Task.isCancelled { throw CancellationError() }
+                    try checkSession(localID)
                     Diagnostics.log("voice: SpeechAnalyzer 启动失败，回落 SFSpeechRecognizer：\(error.localizedDescription)")
                     errorMessage = nil
                 }
@@ -217,6 +230,8 @@ final class VoiceInputService: ObservableObject {
             }
         }
 
+        try checkSession(localID)
+        sessionID = UUID()
         try startWithSFSpeech(localeIdentifier: localeIdentifier, contextualStrings: contextualStrings)
         if Task.isCancelled {
             cancel()
@@ -225,9 +240,9 @@ final class VoiceInputService: ObservableObject {
     }
 
     /// 腾讯云混元 ASR 3.0 实时 WebSocket 路径。
-    /// 只有用户把「识别引擎」切到混元 ASR 才会走到这里；录音会发给腾讯云。
+    /// 内置与自带腾讯云账号会走这条路径；录音会发给腾讯云。
     /// 「KoK 内置」向 api.openvoice.top 换短时签名 URL；「腾讯云」用本机填的凭证签名。
-    private func startWithCloudASR(contextualStrings: [String]) async throws {
+    private func startWithCloudASR(contextualStrings: [String], id: UUID) async throws {
         transcript = ""
         sfTranscriptAccumulator.reset()
         errorMessage = nil
@@ -266,21 +281,19 @@ final class VoiceInputService: ObservableObject {
         case .system:
             throw TencentHyASRError.invalidConfiguration
         }
-        if Task.isCancelled { throw CancellationError() }
+        try checkSession(id)
 
         let session = TencentHyASRLiveSession()
         do {
             try await session.start(
                 url: url,
-                onTranscript: { [weak self] text in self?.transcript = text },
-                onAudioLevel: { [weak self] level in self?.audioLevel = level },
-                onError: { [weak self] message in
-                    self?.errorMessage = message
-                    self?.isFinal = true
-                }
+                onTranscript: { [weak self] in self?.receiveText($0, for: id) },
+                onAudioLevel: { [weak self] in if self?.sessionID == id { self?.audioLevel = $0 } },
+                onError: { [weak self] in self?.receiveError($0, for: id) }
             )
         } catch let error as TencentHyASRError {
             session.cancel()
+            try checkSession(id)
             // 腾讯云换引擎名期间（Hy-ASR-3.0-preview → Hy-ASR）会短暂拒绝新名字。
             // 内置路径换旧引擎名再签一次重试，避免整条语音输入直接不可用。
             guard case .handshake(_, let message) = error,
@@ -293,22 +306,20 @@ final class VoiceInputService: ObservableObject {
                 hotwordList: hotwords,
                 engine: TencentHyASRSigner.legacyEngineModel
             )
+            try checkSession(id)
             let retrySession = TencentHyASRLiveSession()
             do {
                 try await retrySession.start(
                     url: legacyURL,
-                    onTranscript: { [weak self] text in self?.transcript = text },
-                    onAudioLevel: { [weak self] level in self?.audioLevel = level },
-                    onError: { [weak self] message in
-                        self?.errorMessage = message
-                        self?.isFinal = true
-                    }
+                    onTranscript: { [weak self] in self?.receiveText($0, for: id) },
+                    onAudioLevel: { [weak self] in if self?.sessionID == id { self?.audioLevel = $0 } },
+                    onError: { [weak self] in self?.receiveError($0, for: id) }
                 )
             } catch {
                 retrySession.cancel()
                 throw error  // 抛原始错误：它更贴近真正的原因
             }
-            if Task.isCancelled {
+            if Task.isCancelled || sessionID != id {
                 retrySession.cancel()
                 throw CancellationError()
             }
@@ -321,7 +332,7 @@ final class VoiceInputService: ObservableObject {
             session.cancel()
             throw error
         }
-        if Task.isCancelled {
+        if Task.isCancelled || sessionID != id {
             session.cancel()
             throw CancellationError()
         }
@@ -333,6 +344,7 @@ final class VoiceInputService: ObservableObject {
 
     /// 旧系统 / SpeechAnalyzer 模型未就绪 / 启动失败时的回落路径。
     private func startWithSFSpeech(localeIdentifier: String, contextualStrings: [String]) throws {
+        let id = sessionID
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)) else {
             throw VoiceError.recognizerUnavailable(localeIdentifier)
         }
@@ -361,7 +373,7 @@ final class VoiceInputService: ObservableObject {
             // 这里限到 ~12 次/秒，并忽略肉眼看不出的微小变化。
             let level = Self.level(from: buffer)
             Task { @MainActor [weak self] in
-                guard let self, self.isRecording else { return }
+                guard let self, self.sessionID == id, self.isRecording else { return }
                 let now = Date()
                 guard now.timeIntervalSince(self.lastLevelPublish) >= 0.08 else { return }
                 let smoothed = self.audioLevel * 0.55 + level * 0.45
@@ -383,7 +395,7 @@ final class VoiceInputService: ObservableObject {
         sfTranscriptAccumulator.reset()
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.sessionID == id else { return }
                 if let result {
                     let text = result.bestTranscription.formattedString
                     // macOS 15 的本地识别会在停顿 / 句子边界先给出带 metadata（且首段
@@ -393,13 +405,16 @@ final class VoiceInputService: ObservableObject {
                     let isFinalSegment = result.isFinal
                         || result.speechRecognitionMetadata != nil
                         || firstConfidence > 0
-                    self.transcript = self.sfTranscriptAccumulator.accept(
+                    let merged = self.sfTranscriptAccumulator.accept(
                         text,
                         isFinalSegment: isFinalSegment
                     )
+                    self.receiveText(merged, for: id)
                     if result.isFinal { self.isFinal = true }
                 }
-                if error != nil { self.isFinal = true }
+                if error != nil, !self.isFinal {
+                    self.receiveError("系统语音识别中断，请检查麦克风后重试", for: id)
+                }
             }
         }
         
@@ -408,54 +423,66 @@ final class VoiceInputService: ObservableObject {
         Diagnostics.log("voice: engine=SFSpeechRecognizer locale=\(localeIdentifier)")
     }
     
-    /// 松开快捷键：停止录音，等最终转写（最多 1.2 秒）
+    /// 收尾时识别器可能因断线只返回空串。保留屏幕上已有的文字，交给用户确认。
+    func finishSession(_ finish: () async -> String) async -> String {
+        let id = sessionID
+        let partial = transcript
+        isRecording = false
+        let result = await finish().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id == sessionID, !Task.isCancelled else { return "" }
+        sessionID = UUID()
+        startedAt = nil
+        audioLevel = 0
+        if result.isEmpty || errorMessage != nil {
+            let retained = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let previous = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 中断时终包有时仅含已稳定的前缀，不能吞掉用户已经看见的后半句。
+            let candidate = result.isEmpty ? retained : result
+            transcript = previous.hasPrefix(candidate) ? previous : candidate
+            if !transcript.isEmpty, errorMessage == nil {
+                errorMessage = "没有收到最终转写，已保留听到的内容"
+            }
+        } else {
+            transcript = result
+        }
+        return transcript
+    }
+
+    /// 松开快捷键：停止录音，等最终转写。收尾期间保留会话引用，取消可立即关闭它。
     @discardableResult
     func finish() async -> String {
+        guard isRecording else { return transcript }
         if let session = tencentSession {
-            tencentSession = nil
-            isRecording = false
-            let text = await session.finish()
-            startedAt = nil
-            audioLevel = 0
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            transcript = trimmed
-            return trimmed
+            let result = await finishSession { await session.finish() }
+            if tencentSession === session { tencentSession = nil }
+            return result
         }
 
         if let session = analyzerSession {
-            analyzerSession = nil
-            isRecording = false
-            let text = await session.finish()
-            startedAt = nil
-            audioLevel = 0
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            transcript = trimmed
-            return trimmed
+            let result = await finishSession { await session.finish() }
+            if analyzerSession === session { analyzerSession = nil }
+            return result
         }
-        guard isRecording else { return transcript }
-        
-        isRecording = false
-        teardownAudio()
-        request?.endAudio()
-        
-        // endAudio 之后通常还会补一个 isFinal 的结果，等它一下。
-        // 只等 0.6s：部分结果已经够用，不能让用户松手后干等一秒多。
-        for _ in 0..<12 {
-            if isFinal { break }
-            try? await Task.sleep(nanoseconds: 50_000_000)
+
+        let id = sessionID
+        return await finishSession {
+            teardownAudio()
+            request?.endAudio()
+            for _ in 0..<12 {
+                if isFinal || id != sessionID || Task.isCancelled { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard id == sessionID else { return "" }
+            task?.cancel()
+            task = nil
+            request = nil
+            return sfTranscriptAccumulator.text
         }
-        
-        task?.cancel()
-        task = nil
-        request = nil
-        startedAt = nil
-        
-        transcript = sfTranscriptAccumulator.text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return transcript
     }
     
     func cancel() {
+        sessionID = UUID()
+        errorMessage = nil
         sfTranscriptAccumulator.reset()
         if let session = tencentSession {
             tencentSession = nil

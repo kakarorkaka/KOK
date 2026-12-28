@@ -147,15 +147,7 @@ enum VoiceEvaluationRunner {
             polishLevel = VoicePolishLevel.current()
         }
 
-        // 和实时听写一样：自定义词典 + 服务商/模型名 作为识别提示。
-        let engineTerms = engineManager.providers.flatMap { provider in
-            [provider.name] + provider.models.map(\.name)
-        }
-        var seen = Set<String>()
-        let hints = (VoiceDictionaryStore.shared.terms + engineTerms).filter {
-            seen.insert($0.lowercased()).inserted
-        }
-        let contextualStrings = Array(hints.prefix(24))
+        let contextualStrings = VoiceDictionaryStore.shared.contextualStrings()
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -250,10 +242,11 @@ enum VoiceEvaluationRunner {
 
                 modelName = config.modelName
                 effectiveDisableThinking = disableThinking
+                let terms = VoiceDictionaryStore.shared.polishTerms(matching: raw)
                 promptChars = VoicePolishPrompt.systemPrompt(
                     appName: entry.targetApp,
                     bundleIdentifier: nil,
-                    terms: VoiceDictionaryStore.shared.terms,
+                    terms: terms,
                     appToneEnabled: appToneEnabled,
                     level: polishLevel
                 ).count
@@ -265,7 +258,7 @@ enum VoiceEvaluationRunner {
                         level: polishLevel,
                         appName: entry.targetApp,
                         bundleIdentifier: nil,
-                        terms: VoiceDictionaryStore.shared.terms,
+                        terms: terms,
                         appToneEnabled: appToneEnabled
                     ),
                     config: config,

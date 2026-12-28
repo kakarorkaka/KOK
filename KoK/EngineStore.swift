@@ -411,6 +411,9 @@ class EngineManager: ObservableObject {
     
     private let credentials: SecureCredentials
     private let defaults: UserDefaults
+    private(set) lazy var activity = ServiceActivity(defaults: defaults) { [weak self] id in
+        self?.engines.first { $0.id == id }
+    }
     /// 本次启动从明文迁进安全存储的凭据条数（诊断 / 健康检查用）。
     private(set) var securedCredentialCount = 0
 
@@ -562,21 +565,6 @@ class EngineManager: ObservableObject {
         }
     }
     
-    // MARK: - 生图配置
-    
-    /// 生图接口地址（腾讯混元 wand）。设置页用 @AppStorage 直接读写同名的键。
-    var imageGenURL: String {
-        defaults.string(forKey: "image_gen_url") ?? ImageGenerationService.defaultURL
-    }
-    
-    var imageGenAPIKey: String {
-        credentials.value(for: CredentialAccount.imageGeneration, legacyKey: "image_gen_api_key") ?? ""
-    }
-    
-    var imageGenModel: String {
-        defaults.string(forKey: "image_gen_model") ?? ImageGenerationService.defaultModel
-    }
-    
     /// 语音识别语言。设置页用 @AppStorage("voice_locale") 直接读写这个键。
     var voiceLocale: String {
         defaults.string(forKey: "voice_locale") ?? VoiceLocale.chinese.rawValue
@@ -596,6 +584,10 @@ class EngineManager: ObservableObject {
     func updateProvider(_ provider: Provider) {
         guard !provider.isBuiltIn else { return }
         guard let index = providers.firstIndex(where: { $0.id == provider.id }) else { return }
+        let old = providers[index]
+        if old.type != provider.type || old.apiURL != provider.apiURL || old.apiKey != provider.apiKey {
+            activity.forget(old.models.map(\.id))
+        }
         providers[index] = provider
         saveProviders()
         ensureSelections()
@@ -603,6 +595,9 @@ class EngineManager: ObservableObject {
     
     func deleteProvider(id: UUID) {
         guard id != KOKBuiltinService.providerID else { return }
+        if let provider = providers.first(where: { $0.id == id }) {
+            activity.forget(provider.models.map(\.id))
+        }
         providers.removeAll { $0.id == id }
         credentials.store.removeValue(for: CredentialAccount.provider(id))
         saveProviders()
@@ -624,6 +619,9 @@ class EngineManager: ObservableObject {
         guard let pIndex = providers.firstIndex(where: { $0.id == providerId }),
               let mIndex = providers[pIndex].models.firstIndex(where: { $0.id == model.id })
         else { return }
+        if providers[pIndex].models[mIndex].modelName != model.modelName {
+            activity.forget([model.id])
+        }
         providers[pIndex].models[mIndex] = model
         saveProviders()
         ensureSelections()
@@ -631,6 +629,7 @@ class EngineManager: ObservableObject {
     
     func deleteModel(id: UUID) {
         guard id != KOKBuiltinService.modelID else { return }
+        activity.forget([id])
         for index in providers.indices {
             providers[index].models.removeAll { $0.id == id }
         }

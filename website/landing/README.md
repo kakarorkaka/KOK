@@ -14,8 +14,8 @@ python3 scripts/build-landing.py --prune    # 顺带删除 claims.json 里已不
 
 - `claims.json` 结构：每条主张必须有 id、主标题、副标题、适用人群、恰好 3 个支撑点、
   行动按钮文案、`wrong_when`（这条主张在什么情况下是错的）、`why_try`、`how_to_verify`；
-  id 唯一且只能是小写字母、数字、连字符；下载链接必须是 `https://`。
-- 生成结果：`<title>` 与 `<h1>` 非空、下载按钮存在且指向 `site.download_url`、
+  id 唯一且只能是小写字母、数字、连字符。下载地址、版本、大小和系统要求取自[正式版更新源](../../docs/appcast.xml)，不能在文案里覆盖。
+- 生成结果：`<title>` 与 `<h1>` 非空、两个下载按钮和页脚下载链接均直达正式版 DMG、
   页脚有备案号、有隐私说明、支撑点卡片正好 3 张、没有未替换的 `{{…}}` 占位符、
   页面自包含（没有 `<script>` / `<link>` / `<img>` / `src=` / `@import` / `url()`，
   链接之外不出现任何 http(s) 地址）。
@@ -24,7 +24,7 @@ python3 scripts/build-landing.py --prune    # 顺带删除 claims.json 里已不
 
 | 字段 | 含义 |
 |---|---|
-| `site.*` | 全站共用：名称、下载链接、GitHub、官网首页、系统要求、隐私说明、备案号 |
+| `site.*` | 全站共用：名称、GitHub、官网首页、隐私说明、备案号 |
 | `claims[].id` | 同时是文件名 `website/landing/<id>.html` 和渠道码里的主张标识 |
 | `claims[].angle` | 这条主张的角度（按人群 / 按任务 / 按痛点 / 按隐私 / 按替代方案），便于复盘 |
 | `claims[].eyebrow` | 主标题上方的一行小字 |
@@ -36,7 +36,7 @@ python3 scripts/build-landing.py --prune    # 顺带删除 claims.json 里已不
 | `claims[].wrong_when` | **这条主张在什么情况下是错的**（页面上会原样显示） |
 | `claims[].why_try` | 为什么还值得一试 |
 | `claims[].how_to_verify` | 用户怎么自己验证这条主张 |
-| `claims[].channel_fit` | 建议先在哪些渠道测这条主张（只是提示，实验设计见 `docs/growth/channel-experiment.md`） |
+| `claims[].channel_fit` | 建议先在哪些渠道测这条主张（只是提示） |
 
 文案里用反引号包起来的按键（如 `` `⌘2` ``）会渲染成 `<kbd>`，其余文本一律 HTML 转义。
 
@@ -50,6 +50,6 @@ python3 scripts/build-landing.py --prune    # 顺带删除 claims.json 里已不
 
 ## 部署
 
-落地页与官网同一套静态目录即可（见 `website/README.md` 的 Nginx / GitHub Pages 两种方式），
-路径为 `/landing/<id>.html`。部署后逐页核对：下载按钮指向的 Releases 可访问、
+落地页与官网同一套静态目录即可（见[部署说明](../README.md)），
+路径为 `/landing/<id>.html`。部署后逐页核对：下载按钮和页脚下载链接直达与首页相同的安装包、
 每条功能描述与当前版本一致、备案号与域名一致。

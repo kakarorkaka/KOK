@@ -20,7 +20,7 @@ import SwiftUI
 final class VoiceTypingController {
     static let shared = VoiceTypingController()
 
-    /// Fn 的两种触发方式：点按开关（和 Typeless 一样）或按住说话。
+    /// Fn 的两种触发方式：点按开关或按住说话。
     enum FnMode: String, CaseIterable, Identifiable {
         case toggle
         case hold
@@ -57,13 +57,33 @@ final class VoiceTypingController {
     private var preparingHUDTask: Task<Void, Never>?
     private var isPressed = false
     private var targetApp: NSRunningApplication?
+    private var caretTask: Task<DictationFocus, Never>?
+    private var initialInputCounts: [UInt32] = []
+
+    private static func inputCounts() -> [UInt32] {
+        // 有的键盘把 Fn 上报为 keyDown，不能将结束听写本身视为改动光标。
+        let keys = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        let mouse: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        return mouse.map { CGEventSource.counterForEventType(.combinedSessionState, eventType: $0) }
+            + [keys &- FunctionKeyMonitor.shared.fnKeyDownCount]
+    }
     private var recordingStartedAt: Date?
+    private var pressedAt: TimeInterval = 0
+    private var hudRequestLatency: TimeInterval?
+    private var recorderReadyLatency: TimeInterval?
+    private var finishFeedbackLatency: TimeInterval?
 
     /// 语音输入的整理不应该让用户觉得「卡住了」；超过这个时间就先插入原始转写。
     private static let polishTimeoutSeconds: TimeInterval = 8
-    /// 内置 ASR 的签名 + 握手通常只要几百毫秒；这么快就弹「准备中」HUD
-    /// 会变成一闪而过的干扰。等到真正超过这个时长，再显示等待状态。
-    static let preparingHUDDelay: TimeInterval = 0.5
+    /// 快速启动直接显示听写；连接较慢时也要在一轮交互内反馈，不能假装已经开录。
+    static let preparingHUDDelay: TimeInterval = 0.06
+
+    private func showHUD() {
+        if hudRequestLatency == nil {
+            hudRequestLatency = ProcessInfo.processInfo.systemUptime - pressedAt
+        }
+        hud.show()
+    }
 
     private init() {
         let model = VoiceTypingHUDModel()
@@ -89,6 +109,7 @@ final class VoiceTypingController {
     // MARK: - 热键
 
     private func beginSession() {
+        let keyDown = ProcessInfo.processInfo.systemUptime
         guard model.phase == .idle, finalizeTask == nil, !isPressed else { return }
 
         // 和 ⌘3 的语音提问互斥：两边同时开 AVAudioEngine 会抢麦克风。
@@ -99,7 +120,15 @@ final class VoiceTypingController {
 
         guard let target = NSWorkspace.shared.frontmostApplication else { return }
 
+        pressedAt = keyDown
+        hudRequestLatency = nil
+        recorderReadyLatency = nil
+        finishFeedbackLatency = nil
         targetApp = target
+        // 焦点读取可能被来源应用阻塞，与准备录音并行，不能拖慢首字。
+        let pid = target.processIdentifier
+        initialInputCounts = Self.inputCounts()
+        caretTask = Task.detached(priority: .userInitiated) { DictationFocus.read(pid: pid) }
         model.targetAppName = target.localizedName ?? "当前 App"
         model.message = ""
         // 权限已经拿到时不要先进入「等待授权」——否则 HUD 会在每次 Fn 开始时
@@ -119,7 +148,7 @@ final class VoiceTypingController {
         // 已授权时先不弹「准备中」：开始录音后再显示 listening HUD。
         // 只有真的需要系统授权弹窗时才马上显示「等待授权」。
         if model.phase == .requestingPermission || fnMode == .hold {
-            hud.show()
+            showHUD()
         }
         escapeMonitor.start { [weak self] in
             self?.cancel()
@@ -143,23 +172,11 @@ final class VoiceTypingController {
                 }
             }
 
-            guard !Task.isCancelled, self.isPressed else {
-                self.cancelPendingStart()
-                return
-            }
-
-            let engineTerms = self.engineManager.providers.flatMap { provider in
-                [provider.name] + provider.models.map(\.name)
-            }
-            var seen = Set<String>()
-            let hints = (VoiceDictionaryStore.shared.terms + engineTerms).filter {
-                seen.insert($0.lowercased()).inserted
-            }
+            guard !Task.isCancelled, self.isPressed else { return }
+            let hints = VoiceDictionaryStore.shared.contextualStrings()
 
             self.model.phase = .preparing
-            if isToggle {
-                // 点按模式：授权弹窗已结束，收起等待提示；快速启动时不闪「准备中」。
-                self.hud.hide()
+            if isToggle, !self.hud.isVisible {
                 self.schedulePreparingHUDIfNeeded()
             }
             // 按住模式保留真实的「准备中」：提前开口会丢掉开头几字。
@@ -167,16 +184,15 @@ final class VoiceTypingController {
             do {
                 try await self.voice.start(
                     localeIdentifier: self.engineManager.voiceLocale,
-                    contextualStrings: Array(hints.prefix(24))
+                    contextualStrings: hints
                 )
-                guard !Task.isCancelled else {
-                    self.voice.cancel()
-                    return
-                }
+                // 取消时会同步停止识别器。旧启动任务恢复后不能取消下一轮。
+                guard !Task.isCancelled else { return }
                 self.cancelPreparingHUDTask()
+                self.recorderReadyLatency = ProcessInfo.processInfo.systemUptime - self.pressedAt
                 self.recordingStartedAt = Date()
                 self.model.phase = .listening
-                if !self.hud.isVisible { self.hud.show() }
+                if !self.hud.isVisible { self.showHUD() }
                 self.startMaxDurationTimer()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -207,6 +223,10 @@ final class VoiceTypingController {
     // Fn 是单独监听的，按键的按下/松开最终都会落到这里。
 
     func voiceShortcutDown() {
+        if model.phase == .done || model.phase == .failed {
+            resetTask?.cancel()
+            resetToIdle()
+        }
         // 转写 / 整理期间再按一次快捷键 = 收回这次听写，不插入、不写历史。
         if model.phase == .transcribing || model.phase == .polishing {
             cancel()
@@ -218,6 +238,10 @@ final class VoiceTypingController {
                 beginSession()
             } else if isPressed,
                       model.phase == .requestingPermission || model.phase == .preparing || model.phase == .listening {
+                // 普通组合键再次点按结束时会多一个 keyDown。
+                if case .hotKey = VoiceShortcutManager.shared.shortcut, !initialInputCounts.isEmpty {
+                    initialInputCounts[initialInputCounts.count - 1] &+= 1
+                }
                 endSession()
             }
         case .hold:
@@ -240,21 +264,25 @@ final class VoiceTypingController {
 
     /// Fn 监听被关闭（用户关了开关）时，收掉正在进行的 Fn 会话。
     func functionKeyMonitorStopped() {
-        endSession()
+        // 停用监听不是按键松开，不能把正在说的半句话写进目标应用。
+        cancel()
     }
 
     // MARK: - 结束 → 转写 → 整理 → 插入
 
     private func finish() {
+        let finishAt = ProcessInfo.processInfo.systemUptime
         guard model.phase == .listening else { return }
         stopMaxDurationTimer()
 
         let target = targetApp
+        let caret = caretTask
         let start = startTask
         let releaseAt = Date()
         let recordingStart = recordingStartedAt
         model.phase = .transcribing
         model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 取消"
+        finishFeedbackLatency = ProcessInfo.processInfo.systemUptime - finishAt
 
         finalizeTask?.cancel()
         let taskId = UUID()
@@ -270,6 +298,7 @@ final class VoiceTypingController {
             }
 
             await start?.value
+            guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
             self.startTask = nil
 
             guard self.voice.isRecording else {
@@ -283,6 +312,17 @@ final class VoiceTypingController {
             guard !Task.isCancelled else { return }
 
             let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty, self.voice.errorMessage != nil {
+                // 不完整的听写不是最终稿：不整理、不插入、不写历史，保留给用户核对。
+                self.recordMetric(
+                    target: target, recordingStart: recordingStart, releaseAt: releaseAt,
+                    sttStart: sttStart, sttEnd: sttEnd, llmLatency: nil, insertLatency: nil,
+                    usage: nil, rawChars: cleaned.count, finalChars: nil, modelName: nil,
+                    disabledThinking: nil, usedAI: false, aiApplied: false, outcome: .failed
+                )
+                self.fallback(cleaned, message: "识别中断，已将部分文字保留在 KoK 输入框，请核对")
+                return
+            }
             guard !cleaned.isEmpty else {
                 self.recordMetric(
                     target: target,
@@ -322,7 +362,7 @@ final class VoiceTypingController {
                     level: VoicePolishLevel.current(),
                     appName: target?.localizedName,
                     bundleIdentifier: target?.bundleIdentifier,
-                    terms: VoiceDictionaryStore.shared.terms,
+                    terms: VoiceDictionaryStore.shared.polishTerms(matching: cleaned),
                     appToneEnabled: self.appToneEnabled
                 )
                 let llmStart = Date()
@@ -346,7 +386,9 @@ final class VoiceTypingController {
                 }
             }
 
-            guard !Task.isCancelled else { return }
+            let origin = await caret?.value
+            guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
+            self.caretTask = nil
             VoiceHistoryStore.shared.add(
                 text: finalText,
                 targetApp: target?.localizedName ?? ""
@@ -355,7 +397,7 @@ final class VoiceTypingController {
             self.escapeMonitor.stop()
             self.model.phase = .inserting
             let insertStart = Date()
-            let result = await self.insert(finalText, into: target)
+            let result = await self.insert(finalText, into: target, origin: origin)
             let insertLatency = Date().timeIntervalSince(insertStart)
 
             // 使用数据只记「插进去了 / 没插进去」和耗时，不记任何文字。
@@ -384,7 +426,7 @@ final class VoiceTypingController {
                 needsAccessibility = false
             case .noTarget:
                 outcome = .fallbackNoTarget
-                fallbackMessage = "找不到可插入的窗口，文字已放进输入框"
+                fallbackMessage = "未能写回原位置，听写已留在 KoK，可手动复制"
                 needsAccessibility = false
             case .needsAccessibility:
                 outcome = .fallbackAccessibility
@@ -465,7 +507,10 @@ final class VoiceTypingController {
             outcome: outcome,
             usedAI: usedAI,
             aiApplied: aiApplied,
-            disabledThinking: disabledThinking
+            disabledThinking: disabledThinking,
+            hudRequestLatency: hudRequestLatency,
+            recorderReadyLatency: recorderReadyLatency,
+            finishFeedbackLatency: finishFeedbackLatency
         )
         VoiceMetricsStore.shared.record(metric)
     }
@@ -484,15 +529,28 @@ final class VoiceTypingController {
 
     private func insert(
         _ text: String,
-        into target: NSRunningApplication?
+        into target: NSRunningApplication?,
+        origin: DictationFocus?
     ) async -> InsertResult {
+        guard Permissions.accessibilityTrusted else { return .needsAccessibility }
+        guard !IsSecureEventInputEnabled() else { return .secureInput }
+        guard let origin, origin.pid == target?.processIdentifier else { return .noTarget }
+        let counts = initialInputCounts
+        var environment = WriteBack.Environment.targetAlreadyFocused
+        environment.hasInsertionPoint = { pid in
+            let now = DictationFocus.read(pid: pid)
+            let allowed = origin.permits(now, inputUnchanged: counts == Self.inputCounts())
+            Diagnostics.log("voice-typing: focus range=\(origin.range != nil) editor=\(origin.editor != nil) blocked=\(origin.blocked || now.blocked) allowed=\(allowed)")
+            return allowed
+        }
         // 与翻译卡「替换原处」、问答「插入光标」共用同一条写回路径：
         // 目标不在前台就不粘、剪贴板用完还回去、失败如实返回。
         // 说话落字时 KoK 从不抢焦点，目标一直都在前台，所以不需要等它准备好。
         switch await WriteBack.write(
             text,
             into: target,
-            environment: .targetAlreadyFocused
+            mode: .insertAtCaret,
+            environment: environment
         ) {
         case .written:
             return .inserted
@@ -511,7 +569,7 @@ final class VoiceTypingController {
         cancelPreparingHUDTask()
         model.phase = .failed
         model.message = message
-        model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 再试一次"
+        model.finishHint = "按 \(VoiceShortcutManager.shared.shortcut.displayString) 重试"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         if !hud.isVisible { hud.show() }
@@ -524,7 +582,7 @@ final class VoiceTypingController {
         model.message = VoiceInputService.requiresSpeechPermission
             ? "没有麦克风或语音识别权限"
             : "没有麦克风权限"
-        model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 再试一次"
+        model.finishHint = "授权后按 \(VoiceShortcutManager.shared.shortcut.displayString) 重试"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.5)
@@ -546,10 +604,13 @@ final class VoiceTypingController {
     private func cancelPendingStart() {
         guard model.phase == .requestingPermission || model.phase == .preparing else { return }
         cancelPreparingHUDTask()
+        voice.cancel()
         model.phase = .idle
         model.targetAppName = ""
         model.finishHint = ""
         targetApp = nil
+        caretTask?.cancel()
+        caretTask = nil
         recordingStartedAt = nil
         stopMaxDurationTimer()
         escapeMonitor.stop()
@@ -579,6 +640,8 @@ final class VoiceTypingController {
 
         isPressed = false
         targetApp = nil
+        caretTask?.cancel()
+        caretTask = nil
         recordingStartedAt = nil
         model.phase = .idle
         model.message = ""
@@ -594,6 +657,7 @@ final class VoiceTypingController {
     ) {
         model.phase = .failed
         model.message = message
+        model.finishHint = "请在 KoK 中核对文字"
         escapeMonitor.stop()
         hud.hide(after: 1.0)
         ChatPanelController.shared.presentDictationFallback(
@@ -622,6 +686,8 @@ final class VoiceTypingController {
         model.targetAppName = ""
         model.finishHint = ""
         targetApp = nil
+        caretTask?.cancel()
+        caretTask = nil
         isPressed = false
         recordingStartedAt = nil
         startTask = nil
@@ -638,7 +704,7 @@ final class VoiceTypingController {
                   let self,
                   self.isPressed,
                   self.model.phase == .preparing else { return }
-            self.hud.show()
+            self.showHUD()
             self.preparingHUDTask = nil
         }
     }

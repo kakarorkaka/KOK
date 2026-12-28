@@ -117,7 +117,7 @@ class UnifiedTranslationService {
         return [
             ChatMessage(
                 role: .system,
-                content: resolvePrompt(target: target) + "\n\n" + envelope.boundaryInstruction
+                content: resolvePrompt(target: target, text: text) + "\n\n" + envelope.boundaryInstruction
             ),
             ChatMessage(role: .user, content: envelope.userContent),
         ]
@@ -130,6 +130,12 @@ class UnifiedTranslationService {
         target: TranslationTarget,
         config: EngineConfig
     ) async throws -> TranslationResult {
+        try await ServiceRequest.tracked(using: config) {
+            try await self.requestDeepL(text: text, target: target, config: config)
+        }
+    }
+
+    private func requestDeepL(text: String, target: TranslationTarget, config: EngineConfig) async throws -> TranslationResult {
         guard !config.resolvedAPIKey.isEmpty else {
             throw ServiceError.missingAPIKey(config.name)
         }
@@ -159,8 +165,9 @@ class UnifiedTranslationService {
             let translations: [Translation]
         }
         
+        try LLMClient.checkResponseBody(data, engine: config.name)
         let decoded = try JSONDecoder().decode(DeepLResponse.self, from: data)
-        guard let result = decoded.translations.first else {
+        guard let result = decoded.translations.first, !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ServiceError.emptyResponse(config.name)
         }
         return TranslationResult(text: result.text, sourceLang: result.detected_source_language)
@@ -168,7 +175,7 @@ class UnifiedTranslationService {
     
     // MARK: - 提示词解析
     
-    private func resolvePrompt(target: TranslationTarget) -> String {
+    private func resolvePrompt(target: TranslationTarget, text: String) -> String {
         // 只认全局提示词；留空时回退到内置默认值，
         // 否则会把空的 system message 发给模型
         let manager = EngineManager.shared
@@ -182,8 +189,30 @@ class UnifiedTranslationService {
             sourceLanguage: target.sourceName
         )
         // 个人词典里的专有名词跟着进翻译提示词，整页 OCR 走同一条链路也一起受益。
-        guard let glossary = VoiceDictionaryStore.shared.promptBlock() else { return filled }
+        guard let glossary = VoiceDictionaryStore.shared.promptBlock(matching: text) else { return filled }
         return filled + "\n\n" + glossary
+    }
+}
+
+// MARK: - 请求结果（一次用户操作只记录最终结果，用户取消不改变服务状态）
+
+@MainActor
+enum ServiceRequest {
+    static func tracked<Value>(using config: EngineConfig, operation: @MainActor () async throws -> Value) async throws -> Value {
+        do {
+            try Task.checkCancellation()
+            let result = try await operation()
+            try Task.checkCancellation()
+            ServiceActivity.shared.recordSuccess(using: config)
+            return result
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            let failure = ServiceError.normalized(error, engine: config.name)
+            ServiceActivity.shared.recordFailure(using: config, error: failure)
+            throw failure
+        }
     }
 }
 
@@ -194,13 +223,14 @@ enum ServiceError: LocalizedError {
     case apiError(String, String)
     case unsupportedEngine(String)
     case emptyResponse(String)
+    case transport(String, APIProblem)
     
     var errorDescription: String? {
         switch self {
         case .missingAPIKey(let name):
             return "请在设置中填入 \(name) 的 API Key"
-        case .apiError(let name, let detail):
-            return "\(name) 接口错误: \(Self.friendlyMessage(detail))"
+        case .apiError(let name, _), .transport(let name, _):
+            return "\(name)：\(Self.safeSummary(for: self))"
         case .unsupportedEngine(let name):
             return "\(name) 不支持对话，请改用 OpenAI 兼容或 Gemini 引擎"
         case .emptyResponse(let name):
@@ -216,15 +246,45 @@ enum ServiceError: LocalizedError {
             return true
         case .apiError(_, let detail):
             return APIProblem(detail: detail).needsEngineSettings
+        case .transport(_, let problem):
+            return problem.needsEngineSettings
         case .emptyResponse:
             return false
         }
     }
     
-    /// 把服务商返回的原始 JSON 翻译成一句能看懂的话（保留摘要便于排查）。
-    private static func friendlyMessage(_ detail: String) -> String {
-        guard let hint = APIProblem(detail: detail).hint else { return String(detail.prefix(200)) }
-        return "\(hint)\n原始信息：\(String(detail.prefix(140)))"
+    var suggestsSwitchingService: Bool {
+        switch self {
+        case .apiError(_, let detail):
+            switch APIProblem(detail: detail) {
+            case .insufficientBalance, .builtinQuotaExceeded, .builtinCreditsExceeded, .builtinUnavailable: return true
+            default: return false
+            }
+        default: return false
+        }
+    }
+
+    static func normalized(_ error: Error, engine: String) -> ServiceError {
+        if let known = error as? ServiceError { return known }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut: return .transport(engine, .timeout)
+            case .badURL, .unsupportedURL: return .transport(engine, .invalidEndpoint)
+            default: return .transport(engine, .network)
+            }
+        }
+        return .transport(engine, error is DecodingError ? .malformedResponse : .unknown)
+    }
+
+    /// 不把服务端回显的请求正文、密钥、URL 或原始 JSON 写入提示和健康记录。
+    static func safeSummary(for error: Error) -> String {
+        switch normalized(error, engine: "") {
+        case .missingAPIKey: return "尚未填写 API Key"
+        case .unsupportedEngine: return "此服务不支持对话"
+        case .emptyResponse: return "没有返回有效内容，请重试"
+        case .apiError(_, let detail): return APIProblem(detail: detail).hint ?? "请求失败，请稍后重试"
+        case .transport(_, let problem): return problem.hint ?? "请求失败，请稍后重试"
+        }
     }
 }
 
@@ -242,37 +302,52 @@ enum APIProblem {
     case rateLimited
     case contextTooLong
     case serviceUnavailable
+    case builtinUnavailable
+    case timeout
+    case network
+    case invalidEndpoint
+    case malformedResponse
+    case emptyResponse
     case unknown
     
     init(detail: String) {
         let lower = detail.lowercased()
         
-        if detail.contains("本月的内置额度") || detail.contains("本月额度") {
+        let status = lower.hasPrefix("http ") ? Int(lower.dropFirst(5).prefix(3)) : nil
+        if lower.contains("kok_credits_exceeded") || detail.contains("本月的内置额度") || detail.contains("本月额度") {
             self = .builtinCreditsExceeded
         } else if lower.contains("kok_quota_exceeded") || detail.contains("今日内置额度") {
             self = .builtinQuotaExceeded
+        } else if lower.contains("kok_upstream_unavailable") || lower.contains("kok_internal_error") {
+            self = .builtinUnavailable
+        } else if lower.contains("kok_upstream_busy") {
+            self = .rateLimited
+        } else if lower.contains("kok_empty_response") {
+            self = .emptyResponse
+        } else if lower.contains("kok_upstream_timeout") || status == 408 || status == 504 {
+            self = .timeout
         } else if lower.contains("context_length_exceeded")
                     || lower.contains("kok_context_too_long")
-                    || lower.contains("maximum context") {
+                    || lower.contains("maximum context") || status == 413 {
             self = .contextTooLong
-        } else if lower.contains("insufficient balance") || lower.contains("insufficient_quota")
+        } else if status == 402 || status == 456 || lower.contains("insufficient balance") || lower.contains("insufficient_quota")
             || lower.contains("quota exceeded") || detail.contains("余额不足") {
             self = .insufficientBalance
         } else if lower.contains("invalid_api_key") || lower.contains("invalid api key")
-                    || lower.contains("unauthorized") || lower.contains("401") {
+                    || lower.contains("unauthorized") || status == 401 || status == 403 {
             self = .invalidKey
         } else if lower.contains("model_not_found") || lower.contains("model not found")
                     || lower.contains("no such model") || lower.contains("does not exist")
-                    || lower.contains("404") {
+                    || status == 404 {
             self = .modelNotFound
         } else if lower.contains("bad_request") || lower.contains("bad request")
-                    || lower.contains("400") {
+                    || status == 400 {
             self = .badRequest
         } else if lower.contains("rate limit") || lower.contains("too many requests")
-                    || lower.contains("429") {
+                    || status == 429 {
             self = .rateLimited
         } else if lower.contains("service unavailable") || lower.contains("overloaded")
-                    || lower.contains("502") || lower.contains("503") {
+                    || status == 502 || status == 503 {
             self = .serviceUnavailable
         } else {
             self = .unknown
@@ -299,6 +374,18 @@ enum APIProblem {
             return "内容太长超出了模型上下文，试试选中更少的内容"
         case .serviceUnavailable:
             return "服务商暂时不可用，稍后再试"
+        case .builtinUnavailable:
+            return "内置服务暂时不可用，请稍后再试或切换服务"
+        case .timeout:
+            return "等待响应超时，请重试"
+        case .network:
+            return "无法连接服务，请检查网络后重试"
+        case .invalidEndpoint:
+            return "请检查服务地址"
+        case .malformedResponse:
+            return "无法读取返回内容，请检查服务协议"
+        case .emptyResponse:
+            return "没有返回有效内容，请重试"
         case .unknown:
             return nil
         }
@@ -307,9 +394,10 @@ enum APIProblem {
     /// 重试没用，得去设置里改配置
     var needsEngineSettings: Bool {
         switch self {
-        case .insufficientBalance, .builtinQuotaExceeded, .builtinCreditsExceeded, .invalidKey, .modelNotFound, .badRequest:
+        case .insufficientBalance, .builtinQuotaExceeded, .builtinCreditsExceeded, .invalidKey, .modelNotFound, .badRequest,
+             .builtinUnavailable, .invalidEndpoint, .malformedResponse:
             return true
-        case .rateLimited, .contextTooLong, .serviceUnavailable, .unknown:
+        case .rateLimited, .contextTooLong, .serviceUnavailable, .network, .timeout, .emptyResponse, .unknown:
             return false
         }
     }

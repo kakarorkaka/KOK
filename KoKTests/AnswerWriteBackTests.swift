@@ -53,8 +53,9 @@ final class AnswerWriteBackTests: XCTestCase {
 
         spy = WriteBackSpy()
         let spy = self.spy!
-        viewModel.writeBackProvider = { text, target, _ in
-            spy.record(text, target)
+        viewModel.writeBackProvider = { text, target, mode, _ in
+            XCTAssertEqual(mode, .insertAtCaret)
+            spy.record(text, target.app)
             return spy.outcome
         }
         // 测试进程不是 KoK，但它也不该被当成「用户的目标 App」；这里显式放行
@@ -86,8 +87,19 @@ final class AnswerWriteBackTests: XCTestCase {
 
     // MARK: - 没有选区：回答可以插回光标
 
+    private var verifiedCaret: SelectionProvider.Capture {
+        SelectionProvider.Capture(sourceApp: sourceApp, writeBackTarget: .preview(source: "", app: sourceApp))
+    }
+
+    func testUnknownEditorCannotReceiveAnAnswer() async throws {
+        await stageAndAnswer(spoken: "一句话", captured: SelectionProvider.Capture(sourceApp: sourceApp))
+        XCTAssertFalse(try XCTUnwrap(lastAnswer).canApplyReply)
+        viewModel.applyLatestResult()
+        XCTAssertTrue(spy.calls.isEmpty)
+    }
+
     func testAnswerWithoutSelectionCanBeWrittenBack() async throws {
-        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: SelectionProvider.Capture(sourceApp: sourceApp))
+        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: verifiedCaret)
 
         let answer = try XCTUnwrap(lastAnswer)
         XCTAssertNotNil(answer.replyTarget)
@@ -102,14 +114,14 @@ final class AnswerWriteBackTests: XCTestCase {
 
     func testWriteBackFailureCopiesAnswerAndExplainsWhy() async throws {
         spy.outcome = .notActivated
-        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: SelectionProvider.Capture(sourceApp: sourceApp))
+        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: verifiedCaret)
 
         viewModel.applyLatestResult()
         try await waitUntil { self.spy.calls.count == 1 }
         try await waitUntil { self.pasteboard.string(forType: .string) == "好的，我来写" }
 
         XCTAssertEqual(pasteboard.string(forType: .string), "好的，我来写", "写回失败时文字必须留在剪贴板")
-        XCTAssertNotNil(viewModel.errorMessage, "要告诉用户为什么没写进去")
+        XCTAssertTrue(viewModel.errorMessage?.contains("无法确认插入位置") == true)
     }
 
     func testIncompleteAnswerCannotBeWrittenBack() async throws {
@@ -121,7 +133,7 @@ final class AnswerWriteBackTests: XCTestCase {
         }
         viewModel.stageVoiceResult(
             spoken: "帮我回一封感谢信",
-            captured: SelectionProvider.Capture(sourceApp: sourceApp),
+            captured: verifiedCaret,
             reachedLimit: false
         )
         viewModel.send()
@@ -154,7 +166,7 @@ final class AnswerWriteBackTests: XCTestCase {
 
     func testAnswerCannotBeWrittenBackAfterPanelReopenedWithoutCapture() async throws {
         // 第一轮：抓过，确实没有选区
-        await stageAndAnswer(spoken: "第一轮", captured: SelectionProvider.Capture(sourceApp: sourceApp))
+        await stageAndAnswer(spoken: "第一轮", captured: verifiedCaret)
         XCTAssertTrue(try XCTUnwrap(lastAnswer).canApplyReply)
 
         // 面板被重新打开（⌘3 点按）：这一轮不抓取，上一轮的结论不能带过来
@@ -186,7 +198,7 @@ final class AnswerWriteBackTests: XCTestCase {
         viewModel.runTransform(text: "hello world", action: .translate)
         try await waitUntil { !self.viewModel.isStreaming }
 
-        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: SelectionProvider.Capture(sourceApp: sourceApp))
+        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: verifiedCaret)
 
         viewModel.applyLatestResult()
         try await waitUntil { self.spy.calls.count == 1 }
@@ -242,6 +254,86 @@ final class AnswerWriteBackTests: XCTestCase {
     }
 
     // MARK: - 继续问
+
+    func testHistoricalRetranslationCannotBorrowNewSelection() async throws {
+        viewModel.transformStreamProvider = { _, _, source in
+            AsyncThrowingStream { $0.yield("译文：" + source); $0.finish() }
+        }
+        viewModel.runTransform(text: "A", action: .translate, origin: .preview(source: "A", app: sourceApp))
+        try await waitUntil { !self.viewModel.isStreaming }
+        let first = try XCTUnwrap(viewModel.displayedMessages.last)
+        XCTAssertTrue(first.canReplaceSource)
+        viewModel.runTransform(text: "B", action: .translate, origin: .preview(source: "B", app: sourceApp, location: 10))
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertTrue(try XCTUnwrap(viewModel.displayedMessages.last).canReplaceSource)
+        XCTAssertNil(viewModel.messages.first { $0.id == first.id }?.replacementTarget)
+        viewModel.retranslate(cardId: first.id)
+        try await waitUntil { !self.viewModel.isStreaming }
+        let retried = try XCTUnwrap(viewModel.displayedMessages.last)
+        XCTAssertFalse(retried.canReplaceSource)
+        viewModel.applyLatestResult()
+        XCTAssertEqual(pasteboard.string(forType: .string), "译文：A")
+        XCTAssertTrue(spy.calls.isEmpty)
+    }
+
+    func testOverlappingCapturesOnlyTranslateNewestSelection() async throws {
+        var releaseFirst: CheckedContinuation<SelectionProvider.Capture, Never>?
+        var attempts = 0
+        var translated = [String]()
+        viewModel.captureTranslation = {
+            attempts += 1
+            if attempts == 1 { return await withCheckedContinuation { releaseFirst = $0 } }
+            return SelectionProvider.Capture(text: "new")
+        }
+        viewModel.transformStreamProvider = { _, _, source in
+            translated.append(source)
+            return AsyncThrowingStream { $0.yield("译文"); $0.finish() }
+        }
+        viewModel.beginTransform()
+        try await waitUntil { releaseFirst != nil }
+        viewModel.beginTransform()
+        try await waitUntil { !self.viewModel.isStreaming && !translated.isEmpty }
+        releaseFirst?.resume(returning: SelectionProvider.Capture(text: "old"))
+        await Task.yield()
+        XCTAssertEqual(translated, ["new"])
+        XCTAssertEqual(viewModel.displayedMessages.last?.transformSource, "new")
+    }
+
+    func testWhitespaceResultCannotBecomeReplacement() async throws {
+        viewModel.transformStreamProvider = { _, _, _ in
+            AsyncThrowingStream { $0.yield(" \n\t"); $0.finish() }
+        }
+        viewModel.runTransform(text: "hello", action: .translate, origin: .preview(source: "hello", app: sourceApp))
+        try await waitUntil { !self.viewModel.isStreaming }
+        let card = try XCTUnwrap(viewModel.displayedMessages.last)
+        XCTAssertEqual(card.transformState, .failed)
+        XCTAssertFalse(card.canReplaceSource)
+        XCTAssertFalse(card.canCopyContent)
+        XCTAssertEqual(viewModel.errorAction, .retry)
+        XCTAssertTrue(viewModel.history.isEmpty)
+    }
+
+    func testStopBeforeWriteBackStartsNeverPastes() async throws {
+        await stageAndAnswer(spoken: "你好", captured: verifiedCaret)
+        XCTAssertTrue(try XCTUnwrap(lastAnswer).canApplyReply)
+        viewModel.applyLatestResult()
+        viewModel.stop()
+        await Task.yield()
+        XCTAssertTrue(spy.calls.isEmpty)
+        XCTAssertNil(lastAnswer?.replyTarget)
+    }
+
+    func testCancelledVoiceDraftCannotLendItsOriginToNextQuestion() async throws {
+        viewModel.stageVoiceResult(spoken: "取消", captured: verifiedCaret, reachedLimit: false)
+        viewModel.cancelVoiceSession()
+        viewModel.chatStreamProvider = { _, _ in
+            AsyncThrowingStream { $0.yield("收到"); $0.finish() }
+        }
+        viewModel.input = "另一个问题"
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertNil(lastAnswer?.replyTarget)
+    }
 
     func testContinueAskCarriesSourceAndTranslation() async throws {
         viewModel.transformStreamProvider = { _, _, _ in

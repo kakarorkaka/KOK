@@ -32,17 +32,17 @@ struct VoicePerformanceSection: View {
                         SettingsRowDivider()
                         metricRow("转写 / AI 整理 P50", "\(formatLatency(summary.sttLatencyP50)) / \(formatLatency(summary.llmLatencyP50))")
                         SettingsRowDivider()
-                        metricRow("AI 整理有改动", "\(summary.aiAppliedCount) / \(summary.usedAICount)")
+                        metricRow("AI 整理改动次数 / 总次数", "\(summary.aiAppliedCount) / \(summary.usedAICount)")
                     } else {
                         SettingsRawRow {
-                            Text("还没有性能数据，用几次语音输入后回来查看")
+                            Text("暂无性能数据")
                                 .font(KOKType.caption)
                                 .foregroundStyle(KOKColor.inkMuted)
                         }
                     }
                 }
             }
-            SettingsNote("只记录耗时、token 数、目标 App、模型和结果，不记录转写文字；全部在本机。")
+            SettingsNote("本机记录耗时、token 数、目标 App、模型和结果，不含转写文字。")
         }
         .onAppear { refreshMetrics() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

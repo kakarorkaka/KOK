@@ -2,12 +2,7 @@
 //  UsageMetricsSection.swift
 //  KoK
 //
-//  「使用数据」设置：把记了什么、不记什么、只写本机这三条讲清楚，
-//  并且给用户一键关闭、清空、导出的能力。
-//
-//  这不是可有可无的开关：没有这三个数（激活、首次成功、留存），
-//  团队只能凭感觉决定下一步；而「闭环」成立与否只能靠数据判断。
-//  但它必须建立在「用户随时能看见、能关掉」的基础上。
+//  设置 ▸ 高级 ▸ 使用数据
 //
 
 import AppKit
@@ -22,13 +17,13 @@ struct UsageMetricsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("使用数据", hint: enabled ? "只写本机，不上传" : "已关闭")
+            SettingsSectionHeader("使用数据")
 
             SettingsCard {
                 VStack(spacing: 0) {
                     SettingsToggleRow(
                         "记录使用数据",
-                        subtitle: "只记动作类型、成败、耗时与 App 类别",
+                        subtitle: "仅记录操作类型、成败、耗时和 App 类别。",
                         isOn: $enabled
                     )
 
@@ -39,15 +34,15 @@ struct UsageMetricsSection: View {
                         SettingsRowDivider()
                         metricRow("近 \(summary.windowDays) 天活跃", "\(summary.activeDays) 天")
                         SettingsRowDivider()
-                        metricRow("成功的写回 / 插入", "\(summary.appliedResults) 次")
+                        metricRow("写回或插入成功", "\(summary.appliedResults) 次")
                         SettingsRowDivider()
-                        metricRow("用过几种输入方式", "\(summary.inputModes.count) 种")
+                        metricRow("已用输入方式", "\(summary.inputModes.count) 种")
                         SettingsRowDivider()
                         metricRow("翻译 / 提问成功率", rateText(summary))
                         SettingsRowDivider()
-                    } else {
+                    } else if enabled {
                         SettingsRawRow {
-                            Text(enabled ? "还没有数据，用几次之后回来查看" : "已关闭：一条都不记录")
+                            Text("暂无使用数据")
                                 .font(KOKType.caption)
                                 .foregroundStyle(KOKColor.inkMuted)
                         }
@@ -59,7 +54,8 @@ struct UsageMetricsSection: View {
                             Button {
                                 exportEvents()
                             } label: {
-                                Label("导出…", systemImage: "square.and.arrow.up")
+                                Label("导出…", systemImage: "square.and.arrow.down")
+                                    .fontWeight(.regular)
                             }
                             .buttonStyle(KOKLinkButtonStyle())
                             .disabled(isExporting || !enabled)
@@ -68,7 +64,8 @@ struct UsageMetricsSection: View {
                                 UsageMetricsStore.shared.clear()
                                 refresh()
                             } label: {
-                                Label("清除", systemImage: "trash")
+                                Label("清空使用数据", systemImage: "trash")
+                                    .fontWeight(.regular)
                             }
                             .buttonStyle(KOKLinkButtonStyle(color: KOKColor.danger))
                             .disabled(!enabled)
@@ -83,10 +80,7 @@ struct UsageMetricsSection: View {
                 }
             }
 
-            SettingsNote("""
-            不记录任何文字、图片、音频、文件名或 App 名字；事件里只有动作类型、耗时与 App 类别。
-            数据只写在本机，保留 \(UsageMetricsStore.retentionDays) 天，不上传。
-            """)
+            SettingsNote("本机保留 \(UsageMetricsStore.retentionDays) 天，不上传。不记录文字、图片、音频、文件名或 App 名称。")
         }
         .onAppear { refresh() }
         .onChange(of: enabled) { _, newValue in
@@ -112,7 +106,7 @@ struct UsageMetricsSection: View {
     }
 
     private func firstSuccessText(_ summary: UsageSummary) -> String {
-        guard let interval = summary.timeToFirstSuccess else { return "还没有成功过" }
+        guard let interval = summary.timeToFirstSuccess else { return "—" }
         if interval < 60 { return String(format: "%.0f 秒", interval) }
         if interval < 3600 { return String(format: "%.0f 分钟", interval / 60) }
         return String(format: "%.1f 小时", interval / 3600)
@@ -132,7 +126,7 @@ struct UsageMetricsSection: View {
     private func exportEvents() {
         let text = UsageMetricsStore.shared.exportJSONL()
         guard !text.isEmpty else {
-            exportMessage = "还没有可导出的数据"
+            exportMessage = "暂无可导出的数据"
             return
         }
         let panel = NSSavePanel()

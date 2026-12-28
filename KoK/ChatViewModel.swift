@@ -3,69 +3,13 @@
 //  KoK
 //
 //  快速问答面板的状态：消息列表、流式输出、发送 / 停止 / 重生成。
-//  对话只保存在内存里，关掉就重来，不落盘。
+//  会话上下文和可选的本地历史分别管理。
 //
 
 import SwiftUI
 import Combine
 import AppKit
 import ApplicationServices
-
-// MARK: - 自动生图路由
-
-/// 模型在回复里携带标记块，客户端解析后自动调用生图服务（合并判断方案）。
-/// 模型想在回复最开头输出 `<kok-image-gen>提示词</kok-image-gen>`，
-/// 客户端把标记块从显示文本里剥掉，拿提示词去生图，图出来后贴到同一条消息上。
-enum ImageGenIntentMarker {
-    static let open = "<kok-image-gen>"
-    static let close = "</kok-image-gen>"
-    
-    /// 附加到对话系统提示词末尾的路由规则（生图服务已配置时才附加）
-    static let routingInstruction = """
-    [自动路由规则]
-    当用户明确要求现在生成一张图片时（例如“生成/画/做一张…”“帮我做一张海报”，或结合对话中已有的参考图生成新图），你必须严格在回复最开头输出一个标记块，块内是把用户需求改写成的完整英文提示词（画面内容、风格、构图、光照都要写全）：
-
-    <kok-image-gen>
-    你的英文提示词写在这里
-    </kok-image-gen>
-
-    标记块之后另起一段，用与用户相同的语言简短说明你将要生成的内容。图片随后会自动出现。
-    其余情况（提问、分析、翻译、闲聊，以及“描述/分析这张图”这类看图任务）一律禁止输出该标记。
-    """
-    
-    /// 流式阶段：剥掉标记区，返回当前应该显示的文字。
-    /// 前缀未决（可能是标记的开头）或标记未闭合时返回空串。
-    static func visiblePrefix(_ buffer: String) -> String {
-        let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "" }
-        if open.hasPrefix(trimmed) || trimmed.hasPrefix(open) {
-            guard let closeRange = trimmed.range(of: close) else { return "" }
-            return String(trimmed[closeRange.upperBound...])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return buffer
-    }
-    
-    /// 流式阶段：开头标记已闭合时返回其中的提示词（原始内容，未清洗）
-    static func promptIfClosed(_ buffer: String) -> String? {
-        let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix(open) else { return nil }
-        let afterOpen = trimmed.index(trimmed.startIndex, offsetBy: open.count)
-        guard let closeRange = trimmed.range(of: close, range: afterOpen..<trimmed.endIndex) else { return nil }
-        return String(trimmed[afterOpen..<closeRange.lowerBound])
-    }
-    
-    /// 流结束后兜底：标记出现在任意位置也认。
-    /// 返回 (去掉标记块后的干净文本, 标记内的原始提示词)。
-    static func extractFull(_ text: String) -> (clean: String, prompt: String)? {
-        guard let openRange = text.range(of: open) else { return nil }
-        guard let closeRange = text.range(of: close, range: openRange.upperBound..<text.endIndex) else { return nil }
-        let prompt = String(text[openRange.upperBound..<closeRange.lowerBound])
-        var clean = text
-        clean.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
-        return (clean.trimmingCharacters(in: .whitespacesAndNewlines), prompt)
-    }
-}
 
 @MainActor
 final class ChatViewModel: ObservableObject {
@@ -108,14 +52,8 @@ final class ChatViewModel: ObservableObject {
     @Published var isListening = false
     /// 松手后的短暂收尾：等最终转写 + 抓选区，这段时间仍显示语音 HUD
     @Published var isTranscribing = false
-    /// 生图模式：输入框的内容当提示词，截图/图片上下文当参考图
-    @Published var isImageMode = false
     /// 当前动作（临时状态：下一条消息按它处理，发完回到默认「问答」）
     @Published var activeAction: ChatAction = .chat
-    /// 是否正在生图
-    @Published var isGeneratingImage = false
-    /// 生成尺寸（auto 时不传 size，由模型决定）
-    @Published var imageSize: ImageGenSize = .auto
     /// 语音相关错误（权限、没听清等）
     @Published var voiceError: String?
     /// 正在预览的附件图（点缩略图打开；Esc / 点背景 / 关闭按钮退出）
@@ -192,10 +130,13 @@ final class ChatViewModel: ObservableObject {
 
     /// 把文字写回来源 App 的实现。生产路径走 `WriteBack`；单元测试注入假实现，
     /// 不真的激活别的 App、不真的发 ⌘V、不真的动用户的剪贴板。
-    var writeBackProvider: (String, NSRunningApplication?, NSPasteboard) async -> WriteBack.Outcome = {
-        text, target, pasteboard in
-        await WriteBack.write(text, into: target, pasteboard: pasteboard)
+    var writeBackProvider: (String, WriteBackTarget, WriteBack.Mode, NSPasteboard) async -> WriteBack.Outcome = {
+        text, origin, mode, pasteboard in
+        await WriteBack.write(text, into: origin.app, mode: mode, origin: origin, pasteboard: pasteboard)
     }
+    private var writingBack = false
+    private var writeBackTask: Task<Void, Never>?
+    var captureTranslation: () async -> SelectionProvider.Capture = { await SelectionProvider.capture() }
 
     /// 这个 App 能不能当写回目标。生产路径只排除 KoK 自己；
     /// 单元测试注入固定答案（测试进程本身不是 KoK，但也不该被当成用户的目标 App）。
@@ -263,11 +204,6 @@ final class ChatViewModel: ObservableObject {
             }
             .store(in: &cancellables)
         
-        if let saved = UserDefaults.standard.string(forKey: "image_gen_size"),
-           let size = ImageGenSize(rawValue: saved) {
-            imageSize = size
-        }
-        
         if let saved = UserDefaults.standard.string(forKey: directionKey),
            let stored = TranslateDirection(rawValue: saved) {
             direction = stored
@@ -276,32 +212,16 @@ final class ChatViewModel: ObservableObject {
         restoreConversationIfEnabled()
     }
     
-    func selectImageSize(_ size: ImageGenSize) {
-        imageSize = size
-        UserDefaults.standard.set(size.rawValue, forKey: "image_gen_size")
-    }
-    
     let engineManager = EngineManager.shared
     
     private let service = LLMClient()
     private var streamTask: Task<Void, Never>?
-    /// 自动路由触发的生图任务（与 ✨ 手动模式共用 isGeneratingImage 状态）
-    private var imageGenTask: Task<Void, Never>?
-    /// 生图完成但流还没结束时先挂在这里，流结束后再贴到消息上
-    private var pendingGenerated: GeneratedImage?
-    private var pendingForId: UUID?
-    /// 自动路由生图时的提示词（进结果历史用）
-    private var pendingImagePrompt: String?
-    private var streamFinished = false
     /// 每条流式请求的标识：被取消的旧任务不允许再改新请求的状态
     private var activeStreamId: UUID?
     
     /// 送入模型的最大历史条数（约 10 轮）
     private let maxContextMessages = 20
-    
-    /// v5：生图从产品主路径移除。保留代码，但不再暴露入口，
-    /// 也不再让模型通过标记块自动路由到生图。
-    private static let imageGenerationEnabled = false
+    private var contextBuilder = ConversationContextBuilder()
     
     // MARK: - 变换（零输入动作：选中 → 翻译 / 总结 / 润色）
     
@@ -346,10 +266,7 @@ final class ChatViewModel: ObservableObject {
             }
             runningChatMessageId = nil
         }
-        streamFinished = true
         isStreaming = false
-        pendingGenerated = nil
-        pendingForId = nil
     }
     
     /// 正在流式输出、还没出结果的那张变换卡片。
@@ -358,8 +275,9 @@ final class ChatViewModel: ObservableObject {
     /// 当前动作对应的结果卡片。旧翻译卡片仍然留在 messages 里作为历史，
     /// 但翻译 / 总结 / 润色模式只展示这一张。
     @Published private(set) var currentTransformCardId: UUID?
-    /// 最近一次抓取时的来源 App（「替换」时切回它再粘贴）
+    /// 仅作本地用量统计，不能作为写回目的地。
     private var lastSourceApp: NSRunningApplication?
+    private var pendingReplyOrigin: WriteBackTarget?
 
     /// 本轮抓取时，来源 App 里有没有选区。
     ///
@@ -374,7 +292,17 @@ final class ChatViewModel: ObservableObject {
     /// 面板被重新打开、这一轮不打算抓选区时调用（⌘3 点按、状态栏入口）。
     /// 上一轮留下的「没有选区」结论不能带到新一轮：用户可能已经选中别的东西了。
     func noteRoundWithoutCapture() {
+        invalidateOrigins()
+    }
+
+    /// 离开本轮后保留可读历史，但不保留任何可执行的粘贴授权。
+    private func invalidateOrigins() {
+        pendingReplyOrigin = nil
         captureHadSelection = nil
+        retireTranslationOrigin()
+        if let index = messages.lastIndex(where: { $0.replyTarget != nil }) {
+            messages[index].replyTarget = nil
+        }
     }
 
     private let directionKey = "translation_direction"
@@ -391,7 +319,7 @@ final class ChatViewModel: ObservableObject {
     }
     
     var canSend: Bool {
-        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming && !isGeneratingImage
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming
     }
     
     // MARK: - 外部动作
@@ -413,7 +341,7 @@ final class ChatViewModel: ObservableObject {
     
     /// 当前动作的变换卡片（可能还在流式输出，也可能是失败后的空卡片）
     private var currentTransformCard: ChatMessage? {
-        currentTransformCardId.flatMap { id in messages.first { $0.id == id } }
+        currentTransformCardId.flatMap { id in messages.last { $0.id == id } }
     }
     
     /// 面板当前展示的消息。
@@ -421,8 +349,7 @@ final class ChatViewModel: ObservableObject {
     /// - 提问模式：完整时间线，含历史翻译卡片，按消息产生顺序排列；
     /// - 翻译 / 总结 / 润色等动作模式：只显示本次动作的结果卡片，旧对话暂时收起。
     var displayedMessages: [ChatMessage] {
-        let visible = messages.filter { !$0.hidden }
-        guard activeAction != .chat else { return visible }
+        if activeAction == .chat { return messages.filter { !$0.hidden } }
         return currentTransformCard.map { [$0] } ?? []
     }
 
@@ -500,6 +427,7 @@ final class ChatViewModel: ObservableObject {
         case retry
         /// 去设置 ▸ 服务（没有引擎、Key 无效、模型不存在）
         case openEngineSettings
+        case switchService
         /// 去设置 ▸ 通用
         case openGeneralSettings
         /// 去授权辅助功能
@@ -508,9 +436,16 @@ final class ChatViewModel: ObservableObject {
         var title: String {
             switch self {
             case .retry: return "重试"
+            case .switchService: return "切换服务"
             case .openEngineSettings, .openGeneralSettings: return "去设置"
             case .grantAccessibility: return "去授权"
             }
+        }
+
+        static func recovery(for error: Error) -> Self {
+            guard let error = error as? ServiceError else { return .retry }
+            if error.suggestsSwitchingService { return .switchService }
+            return error.needsEngineSettings ? .openEngineSettings : .retry
         }
     }
     
@@ -532,7 +467,7 @@ final class ChatViewModel: ObservableObject {
         switch errorAction {
         case .retry:
             retry()
-        case .openEngineSettings:
+        case .openEngineSettings, .switchService:
             onOpenSettings?(.models)
         case .openGeneralSettings:
             onOpenSettings?(.general)
@@ -557,7 +492,7 @@ final class ChatViewModel: ObservableObject {
         
         if !accessibilityTrusted {
             setError(
-                "读取选中文字需要「辅助功能」权限，在「设置 ▸ 通用 ▸ 权限」里可以授权",
+                "请在「系统设置 ▸ 隐私与安全性 ▸ 辅助功能」中允许 KoK 读取选中文字",
                 action: .grantAccessibility
             )
         } else {
@@ -601,33 +536,45 @@ final class ChatViewModel: ObservableObject {
     
     /// ⌘R：用同一段原文重新翻译。传 cardId 时只重跑那一张卡片。
     func retranslate(cardId: UUID? = nil) {
-        let card = cardId.flatMap { id in messages.first { $0.id == id } } ?? currentTransformCard
-        guard let card, let source = card.transformSource else { return }
-        runTransform(text: source, action: card.transformAction ?? .translate)
+        guard let id = cardId ?? currentTransformCardId,
+              let card = messages.last(where: { $0.id == id }), let source = card.transformSource else { return }
+        let origin = activeAction == .translate && id == currentTransformCardId ? card.replacementTarget : nil
+        runTransform(text: source, action: card.transformAction ?? .translate, origin: origin)
+    }
+
+    private func retireTranslationOrigin() {
+        if let id = currentTransformCardId, let index = messages.lastIndex(where: { $0.id == id }),
+           messages[index].replacementTarget != nil {
+            messages[index].replacementTarget = nil
+        }
     }
     
     /// ⌘2 入口：抓取当前选中文本，立即翻译（v5：不再让「当前动作」决定入口）
     func beginTransform() {
         activeAction = .translate
+        invalidateOrigins()
         currentTransformCardId = nil
         // 上一次还在流式输出 / 采集的任务先收尾；完成的翻译卡片进入历史，未完成的清掉。
         settleRunningTransformCard()
         discardIncompleteTransformCards()
         transformTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.prepareForNewOpening()
             
             // 等一下让快捷键的修饰键先松开，否则 ⌘C 会和它叠加
             try? await Task.sleep(nanoseconds: 50_000_000)
             
-            let capture = await SelectionProvider.capture()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.activeAction == .translate else { return }
+            let capture = await self.captureTranslation()
+            guard !Task.isCancelled, self.activeAction == .translate else { return }
             
             self.lastSourceApp = capture.sourceApp
             self.captureHadSelection = capture.text?.isEmpty == false
             
             if let text = capture.text, !text.isEmpty {
-                self.runTransform(text: text, action: self.activeAction)
+                let target = capture.writeBackTarget
+                let verified = !capture.truncated && target?.app == capture.sourceApp && target?.matches(source: text) == true
+                self.runTransform(text: text, action: .translate, origin: verified ? target : nil)
             } else {
                 self.handleCaptureFailure()
             }
@@ -640,7 +587,7 @@ final class ChatViewModel: ObservableObject {
     /// 零输入动作：把文本交给动作对应的引擎，结果做成一张「变换卡片」。
     /// 返回是否真的开始了这次变换（没有可用引擎时返回 false，只设错误条）。
     @discardableResult
-    func runTransform(text: String, action: ChatAction) -> Bool {
+    func runTransform(text: String, action: ChatAction, origin: WriteBackTarget? = nil) -> Bool {
         // 旧卡片正在朗读时开始新一轮：先把上一段声音停下。
         stopPronunciation()
         let config = action.usesTranslationPath ? engineManager.selectedEngine : engineManager.selectedChatEngine
@@ -657,6 +604,7 @@ final class ChatViewModel: ObservableObject {
         // 新的动作开始时，上一张还在流式输出的卡片先按「已中止」收尾；
         // 只有未完成 / 失败的卡片会被清掉，已完成的翻译卡片保留在历史里。
         // 当前动作的视图只展示新卡片，旧对话不会挤在它上面。
+        retireTranslationOrigin()
         currentTransformCardId = nil
         settleRunningTransformCard()
         discardIncompleteTransformCards()
@@ -668,20 +616,21 @@ final class ChatViewModel: ObservableObject {
         clearError()
         voiceError = nil
         activeAction = action
-        isImageMode = false
         
         // 原文放进一条隐藏的 user 消息：卡片自己会显示原文，但上下文里要有它
         messages.append(ChatMessage(role: .user, parts: [.text(text)], hidden: true))
         var card = ChatMessage(role: .assistant, content: "")
         card.transformSource = text
         card.transformActionId = action.rawValue
+        if let origin, origin.matches(source: text), isWritableTarget(origin.app) {
+            card.replacementTarget = origin
+        }
         messages.append(card)
         let cardId = card.id
         runningTransformCardId = cardId
         currentTransformCardId = cardId
         
         isStreaming = true
-        streamFinished = false
         lastStreamActivity = Date()
         let streamId = UUID()
         activeStreamId = streamId
@@ -749,7 +698,7 @@ final class ChatViewModel: ObservableObject {
                 guard self.activeStreamId == streamId else { return }
                 self.isStreaming = false
                 
-                if !received, !Task.isCancelled {
+                if !Task.isCancelled, !received || self.content(of: cardId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let message = ServiceError.emptyResponse(config.name).localizedDescription
                     self.setError(message, action: .retry)
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.empty)
@@ -786,18 +735,18 @@ final class ChatViewModel: ObservableObject {
                 self.runningTransformCardId = nil
                 if !Task.isCancelled {
                     // Key 无效 / 模型不存在这类错误重试没用，给「去设置」而不是「重试」
-                    let needsSettings = (error as? ServiceError)?.needsEngineSettings == true
+                    let recovery = ErrorAction.recovery(for: error)
                     if received {
                         // 已经出了一部分内容才断：保留半截并标「未完成」，
                         // 明确告诉用户这不是完整译文。
                         self.setError(
                             "\(action.title)中断：\(error.localizedDescription)。已保留译出的部分。",
-                            action: needsSettings ? .openEngineSettings : .retry
+                            action: recovery
                         )
                     } else {
                         self.setError(
                             "\(action.title)失败：\(error.localizedDescription)",
-                            action: needsSettings ? .openEngineSettings : .retry
+                            action: recovery
                         )
                     }
                     self.markTransformFailed(cardId: cardId, message: Self.FailureNote.generic)
@@ -813,7 +762,7 @@ final class ChatViewModel: ObservableObject {
     /// 同时打上收尾标记——失败卡片不能替换回原文，也不能被 ⌘C 复制。
     private func markTransformFailed(cardId: UUID, message: String) {
         guard let index = messages.firstIndex(where: { $0.id == cardId }) else { return }
-        if messages[index].content.isEmpty {
+        if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             messages[index].parts = [.text("（\(message)）")]
             messages[index].transformState = .failed
         } else {
@@ -912,7 +861,7 @@ final class ChatViewModel: ObservableObject {
         // 只有真的开始了重译才说「正在译成 …」；
         // 没有可用的翻译引擎时 runTransform 会给出「去设置」错误条并返回 false，
         // 这时提示要说清方向已切、但这次没有重译。
-        if runTransform(text: source, action: .translate) {
+        if runTransform(text: source, action: .translate, origin: activeAction == .translate ? card.replacementTarget : nil) {
             showNotice(newDirection == .auto ? "已切换为自动方向，正在重译…" : "正在译成 \(newDirection.title)…")
         } else {
             showNotice(newDirection == .auto
@@ -927,8 +876,7 @@ final class ChatViewModel: ObservableObject {
     /// - 先激活、确认来源 App 真的回到前台，再隐藏并粘贴，避免结果落到别的窗口；
     /// - 粘贴前后保存/恢复剪贴板，不让用户原来复制的东西被这次操作弄丢。
     func replaceSelection(cardId: UUID? = nil) {
-        let card = cardId.flatMap { id in messages.first { $0.id == id } } ?? currentTransformCard
-        guard let card,
+        guard !writingBack, let card = currentTransformCard, cardId == nil || cardId == card.id,
               card.transformSource != nil,
               !isStreaming
         else { return }
@@ -944,7 +892,15 @@ final class ChatViewModel: ObservableObject {
         guard !result.isEmpty else { return }
         
         let what = card.transformAction == .translate ? "译文" : "结果"
-        writeBack(result, to: lastSourceApp, what: what, appliedKind: .translateReplaced)
+        guard activeAction == .translate, card.canReplaceSource, let origin = card.replacementTarget else {
+            if copyToPasteboard(result) {
+                showNotice("无法确认原选区，\(what)已复制，请手动粘贴")
+            } else {
+                showNotice("无法确认原选区，复制失败，请手动复制")
+            }
+            return
+        }
+        writeBack(result, to: origin, what: what, mode: .replaceSelection)
     }
 
     // MARK: - 写回来源 App（翻译卡 / 问答回答共用）
@@ -956,13 +912,15 @@ final class ChatViewModel: ObservableObject {
     /// 绝不出现「界面说写回了，其实没写进去」。
     private func writeBack(
         _ text: String,
-        to target: NSRunningApplication?,
+        to origin: WriteBackTarget,
         what: String,
-        appliedKind: UsageEventKind
+        mode: WriteBack.Mode
     ) {
-        guard let target, !target.isTerminated else {
-            copy(text)
-            setError("来源 App 已关闭或找不到，\(what)已复制到剪贴板", action: nil)
+        guard !writingBack else { return }
+        invalidateOrigins()
+        let target = origin.app
+        guard !target.isTerminated, isWritableTarget(target) else {
+            handleWriteBackOutcome(.noTarget, text: text, target: target, what: what, mode: mode)
             return
         }
 
@@ -970,18 +928,25 @@ final class ChatViewModel: ObservableObject {
         Diagnostics.log("writeback: 准备写回 \(target.localizedName ?? "?")  长度=\(text.count)")
 
         // 面板先让位，再激活来源 App；否则面板仍持有 key window，激活可能失败
+        writingBack = true
         onRequestHide?()
 
         let pasteboard = self.pasteboard
-        Task { [weak self] in
+        writeBackTask = Task { [weak self] in
             guard let self else { return }
-            let outcome = await writeBackProvider(text, target, pasteboard)
+            defer {
+                writingBack = false
+                writeBackTask = nil
+            }
+            guard !Task.isCancelled else { return }
+            let outcome = await writeBackProvider(text, origin, mode, pasteboard)
+            guard !Task.isCancelled else { return }
             handleWriteBackOutcome(
                 outcome,
                 text: text,
                 target: target,
                 what: what,
-                appliedKind: appliedKind
+                mode: mode
             )
         }
     }
@@ -992,30 +957,27 @@ final class ChatViewModel: ObservableObject {
         text: String,
         target: NSRunningApplication,
         what: String,
-        appliedKind: UsageEventKind
+        mode: WriteBack.Mode
     ) {
+        let reason: String
         switch outcome {
         case .written:
             Diagnostics.log("writeback: 已写入 \(target.localizedName ?? "?")")
-            usageRecorder(appliedKind, nil, target)
+            usageRecorder(mode == .insertAtCaret ? .answerApplied : .translateReplaced, nil, target)
             KOKAccessibility.announce("已写回原处")
+            return
         case .noTarget:
-            copy(text)
-            setError("来源 App 已关闭或找不到，\(what)已复制到剪贴板", action: nil)
-            onNeedsForeground?()
+            reason = "来源 App 已关闭或找不到"
         case .needsAccessibility:
-            copy(text)
-            setError("写回原处需要「辅助功能」权限，\(what)已复制到剪贴板", action: .grantAccessibility)
-            onNeedsForeground?()
+            reason = "写回原处需要「辅助功能」权限"
         case .secureInput:
-            copy(text)
-            setError("\(target.localizedName ?? "当前 App") 开着安全输入，不能写回；\(what)已复制到剪贴板", action: nil)
-            onNeedsForeground?()
+            reason = "\(target.localizedName ?? "当前 App") 开着安全输入，不能写回"
         case .notActivated:
-            copy(text)
-            setError("来源 App 没有回到前台，\(what)已复制到剪贴板，请手动粘贴", action: nil)
-            onNeedsForeground?()
+            reason = mode == .insertAtCaret ? "无法确认插入位置" : "无法确认原选区"
         }
+        let next = copyToPasteboard(text) ? "\(what)已复制到剪贴板，请手动粘贴" : "剪贴板不可用，请手动复制\(what)"
+        setError("\(reason)，\(next)", action: outcome == .needsAccessibility ? .grantAccessibility : nil)
+        onNeedsForeground?()
     }
 
     // MARK: - 问答回答写回原处
@@ -1026,12 +988,11 @@ final class ChatViewModel: ObservableObject {
     /// 而我们分不清一条回答是「解释」还是「改写」——所以有选区时只给复制，不给写回。
     private func makeReplyTarget() -> ChatMessage.ReplyTarget? {
         guard captureHadSelection == false,
-              context?.text == nil,
-              let app = lastSourceApp,
-              !app.isTerminated,
-              isWritableTarget(app)
+              context?.isEmpty != false,
+              let origin = pendingReplyOrigin, origin.isCaret,
+              !origin.app.isTerminated, isWritableTarget(origin.app)
         else { return nil }
-        return ChatMessage.ReplyTarget(app: app)
+        return origin
     }
 
     /// 面板上最后一条助手消息（变换卡片或问答回答）
@@ -1076,7 +1037,7 @@ final class ChatViewModel: ObservableObject {
         }
         let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        writeBack(text, to: target.app, what: "回答", appliedKind: .answerApplied)
+        writeBack(text, to: target, what: "回答", mode: .insertAtCaret)
     }
 
     /// 翻译卡片上的「继续问」：把原文和译文一起带成上下文，切回提问形态。
@@ -1094,21 +1055,10 @@ final class ChatViewModel: ObservableObject {
 
         let title = card.transformAction == .translate ? "译文" : "结果"
         let result = card.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        var composed = "【原文】\n\(source)\n\n【\(title)】\n\(result)"
-        var truncated = false
-        if composed.count > SelectionProvider.maxTextLength {
-            composed = String(composed.prefix(SelectionProvider.maxTextLength))
-            truncated = true
-        }
-
-        context = SelectionProvider.Capture(
-            text: composed,
-            truncated: truncated,
-            label: truncated ? "原文与\(title)（已截断）" : "原文与\(title)"
-        )
+        context = ConversationContextBuilder.followUp(source: source, result: result, title: title)
         // 这张卡片来自一次选区抓取，那个选区可能还留在来源 App 里；
         // 这一轮的回答因此不给「写回原处」，只给复制。
-        captureHadSelection = nil
+        invalidateOrigins()
         activeAction = .chat
         requestFocus()
     }
@@ -1312,6 +1262,8 @@ final class ChatViewModel: ObservableObject {
     
     /// 每次面板重新打开时调用（⌘2 / ⌘3 各自的开场由控制器决定）
     func prepareForNewOpening() {
+        writeBackTask?.cancel()
+        invalidateOrigins()
         stopPronunciation()
         // 上一次语音还在录 / 还在收尾时，按 ⌘2 应该直接开始翻译，
         // 不能让那条语音过一会儿又自己发出来。
@@ -1328,11 +1280,9 @@ final class ChatViewModel: ObservableObject {
     @discardableResult
     func send() -> Bool {
         stopPronunciation()
-        // v5：生图已从主界面移除，输入框只走问答
-        isImageMode = false
         
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isStreaming, !isGeneratingImage else { return false }
+        guard !text.isEmpty, !isStreaming else { return false }
         guard let config = engineManager.selectedChatEngine else {
             setError("没有可用于对话的服务，请先在「设置 ▸ 服务」里添加并启用一个", action: .openEngineSettings)
             return false
@@ -1343,12 +1293,20 @@ final class ChatViewModel: ObservableObject {
         input = ""
         clearError()
         // 落点必须在清掉上下文之前算：这一轮带没带选区，决定了回答能不能写回原处
+        // Direct typing on a finished translation is the same as “继续问”. An
+        // explicitly removed chip stays removed because that editor is in chat mode.
+        if activeAction == .translate, context == nil, let card = currentTransformCard,
+           card.canCopyContent, card.transformState == nil {
+            askAboutCurrentCard()
+        }
+        activeAction = .chat
         let replyTarget = makeReplyTarget()
-        messages.append(userMessage(text: text, context: context))
+        invalidateOrigins()
+        let question = userMessage(text: text, context: context)
+        contextBuilder.beginTurn(question, using: config, startsTopic: context?.isEmpty == false, limit: maxContextMessages)
+        messages.append(question)
         context = nil
         startStreaming(using: config, replyTarget: replyTarget)
-        // 动作是临时形态：这条已经发出去了，下一条回到默认「问答」
-        activeAction = .chat
         return true
     }
     
@@ -1388,6 +1346,7 @@ final class ChatViewModel: ObservableObject {
         wantsSelection = captureSelection
         // 这一轮不抓选区（面板里的麦克风）：来源 App 里有没有选区是未知的，
         // 上一轮留下的结论不能带过来
+        pendingReplyOrigin = nil
         if !captureSelection { captureHadSelection = nil }
         
         Diagnostics.log("voice: 按下  录音权限(麦克风=\(VoiceInputService.microphoneAuthorized) 语音=\(VoiceInputService.speechAuthorized))")
@@ -1419,26 +1378,12 @@ final class ChatViewModel: ObservableObject {
             
             guard !Task.isCancelled else { return }
             
-            // 把引擎/模型名作为识别提示词，改善「这个 API 的 error」这类中英混说
-            let engineTerms = self.engineManager.providers.flatMap { provider in
-                [provider.name] + provider.models.map(\.name)
-            }
-            var seenTerms = Set<String>()
-            let hints = (VoiceDictionaryStore.shared.terms + engineTerms).filter {
-                seenTerms.insert($0.lowercased()).inserted
-            }
-            
             do {
                 try await self.voice.start(
                     localeIdentifier: self.engineManager.voiceLocale,
-                    contextualStrings: Array(hints.prefix(24))
+                    contextualStrings: VoiceDictionaryStore.shared.contextualStrings()
                 )
-                guard !Task.isCancelled else {
-                    self.voice.cancel()
-                    self.isListening = false
-                    self.voiceSecondsRemaining = nil
-                    return
-                }
+                guard !Task.isCancelled else { return }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.voiceError = error.localizedDescription
@@ -1455,7 +1400,7 @@ final class ChatViewModel: ObservableObject {
         voiceCountdownTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 200_000_000)
-                guard let self, self.isListening else { return }
+                guard let self, !Task.isCancelled, self.isListening else { return }
                 let remaining = VoiceCountdown.remainingSeconds(
                     max: self.voiceMaxSeconds,
                     elapsed: Date().timeIntervalSince(startedAt)
@@ -1494,14 +1439,16 @@ final class ChatViewModel: ObservableObject {
         voiceFinalizeTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                self.isTranscribing = false
-                self.voiceFinalizeTask = nil
+                if !Task.isCancelled {
+                    self.isTranscribing = false
+                    self.voiceFinalizeTask = nil
+                }
             }
             
             // 等录音真正开始（可能刚才在弹权限对话框）
             await self.voiceStartTask?.value
-            self.voiceStartTask = nil
             guard !Task.isCancelled else { return }
+            self.voiceStartTask = nil
             
             // 启动阶段已经报过错（权限被拒、没有输入设备），就不要再覆盖成「没听清」
             guard self.voiceError == nil else {
@@ -1517,6 +1464,7 @@ final class ChatViewModel: ObservableObject {
                 // 松手后等一下再抓：让 ⌥ 彻底松开，
                 // 否则合成出来的是 ⌥⌘C，很多 App 不认
                 try? await Task.sleep(nanoseconds: 80_000_000)
+                guard !Task.isCancelled else { return nil }
                 return await SelectionProvider.capture()
             }()
             async let spokenResult: String = self.voice.finish()
@@ -1534,15 +1482,22 @@ final class ChatViewModel: ObservableObject {
     /// - 默认直接发送；关闭自动发送后，转写结果放进输入框，由用户确认后按 ↩ 发送
     /// - 到时长上限也走这条路径
     func stageVoiceResult(spoken: String, captured: SelectionProvider.Capture?, reachedLimit: Bool) {
+        // 全局语音是独立问答；不能让 send() 将上一张翻译卡片当作本轮引用。
+        activeAction = .chat
         // 开新一轮之前，上一轮待确认的东西先清掉（正常流程 beginVoice 已做，这里兜底）
         discardPendingVoiceRound()
         let previousInput = input
         let previousContext = context
         var replacedContext = false
         
+        pendingReplyOrigin = nil
         if let captured {
             lastSourceApp = captured.sourceApp
             captureHadSelection = captured.text?.isEmpty == false
+            if captured.isEmpty, let origin = captured.writeBackTarget,
+               origin.app == captured.sourceApp, origin.isCaret {
+                pendingReplyOrigin = origin
+            }
             if !captured.isEmpty {
                 context = captured
                 replacedContext = true
@@ -1569,7 +1524,7 @@ final class ChatViewModel: ObservableObject {
         let text = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             // 没识别到内容（包括到了 60 秒上限）：统一一句可行动的提示
-            voiceError = "没听清，再按住说一次"
+            voiceError = voice.errorMessage ?? "没听清，再按住说一次"
             requestFocus()
             return
         }
@@ -1582,16 +1537,22 @@ final class ChatViewModel: ObservableObject {
         pendingVoiceRound?.stagedInput = combined
         input = combined
         requestFocus()
+        if let error = voice.errorMessage {
+            voiceError = error
+            pendingVoiceRound = nil
+            showNotice("已保留部分转写，请检查后发送")
+            return
+        }
         if hadDraft {
             showNotice("已接到草稿末尾，确认后按 ↩ 发送")
             return
         }
-        if voiceAutoSendEnabled && !isStreaming && !isGeneratingImage {
+        if voiceAutoSendEnabled && !isStreaming {
             if send() {
                 return
             }
         }
-        if isStreaming || isGeneratingImage {
+        if isStreaming {
             showNotice("已识别，等当前回答结束后按 ↩ 发送")
             return
         }
@@ -1640,6 +1601,7 @@ final class ChatViewModel: ObservableObject {
     /// 取消当前录音 / 收尾（点按误判、用户改主意等），不留任何痕迹。
     /// 待确认的这一轮语音也一并清掉。
     func cancelVoice() {
+        pendingReplyOrigin = nil
         voice.cancel()
         isTranscribing = false
         isListening = false
@@ -1659,6 +1621,7 @@ final class ChatViewModel: ObservableObject {
     /// - 待确认的这一轮语音 → 清掉这一轮的转写、上下文 chip、顶部提示，
     ///   还原这一轮之前的输入与上下文；用户自己打的字和「追问」带进来的上下文不受影响
     func cancelVoiceSession() {
+        invalidateOrigins()
         if isListening || isTranscribing {
             cancelVoice()
         } else {
@@ -1698,102 +1661,16 @@ final class ChatViewModel: ObservableObject {
         onNeedsForeground?()
     }
     
-    // MARK: - 生图
-    
-    /// 生图：输入是提示词，上下文里的图片（截图/复制）作为参考图。
-    /// 生成结果作为 assistant 消息里的 generatedImage 展示。
-    func sendImagePrompt() {
-        guard Self.imageGenerationEnabled else { return }
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isGeneratingImage, !isStreaming else { return }
-        
-        input = ""
-        let reference = context?.image
-        context = nil
-        generateImage(prompt: text, reference: reference)
-    }
-    
-    /// 生图的完整入口：校验 → 用户消息（含参考图）→ 占位消息 → 真正执行。
-    /// `sendImagePrompt` 与「重试」共用。
-    private func generateImage(prompt: String, reference: ImageAttachment?) {
-        guard Self.imageGenerationEnabled else { return }
-        let manager = engineManager
-        guard !manager.imageGenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            setError("还没有配置生图服务：设置 ▸ 通用 ▸ 生图，填入 API Key", action: nil)
-            return
-        }
-        
-        var parts: [MessagePart] = []
-        if let image = reference { parts.append(.image(image)) }
-        parts.append(.text(prompt))
-        messages.append(ChatMessage(role: .user, parts: parts))
-        messages.append(ChatMessage(role: .assistant, content: ""))
-        let placeholderId = messages[messages.count - 1].id
-        
-        startImageGeneration(prompt: prompt, reference: reference, placeholderId: placeholderId, manager: manager)
-    }
-    
-    /// 真正执行生图（手动 sendImagePrompt 与「重试」共用）。结果贴到 placeholderId 上。
-    private func startImageGeneration(
-        prompt: String,
-        reference: ImageAttachment?,
-        placeholderId: UUID,
-        manager: EngineManager
-    ) {
-        guard Self.imageGenerationEnabled else { return }
-        clearError()
-        isGeneratingImage = true
-        retryable = .imagePrompt(text: prompt, reference: reference)
-        
-        imageGenTask?.cancel()
-        imageGenTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await ImageGenerationService().generate(
-                    prompt: prompt,
-                    reference: reference,
-                    url: manager.imageGenURL,
-                    apiKey: manager.imageGenAPIKey,
-                    model: manager.imageGenModel,
-                    size: self.imageSize.sizeParam
-                )
-                guard !Task.isCancelled else { return }
-                self.attachGeneratedImage(result, to: placeholderId, prompt: prompt)
-                self.retryable = nil
-            } catch {
-                if !Task.isCancelled {
-                    self.setError("生图失败：\(error.localizedDescription)", action: nil)
-                    // 占位消息还没内容：撤掉，别留一个空的「正在生成图片…」
-                    self.discardEmptyPlaceholder(placeholderId)
-                }
-            }
-            self.isGeneratingImage = false
-        }
-    }
-    
-    /// 把生成结果贴到占位消息上；占位已被清掉时单独发一条
-    private func attachGeneratedImage(_ image: GeneratedImage, to id: UUID, prompt: String) {
-        if let index = messages.firstIndex(where: { $0.id == id }) {
-            messages[index].parts.append(.generatedImage(image))
-        } else {
-            messages.append(ChatMessage(role: .assistant, parts: [.generatedImage(image)]))
-        }
-        addResult(
-            kind: .image,
-            source: prompt,
-            output: "",
-            engine: engineManager.imageGenModel,
-            imageFile: image.fileURL.lastPathComponent
-        )
-        Diagnostics.log("imagegen: 图片已贴到消息  \(image.dimensionText) \(image.sizeText)")
-    }
-    
     func regenerate() {
         guard !isStreaming, let config = engineManager.selectedChatEngine else { return }
         // 重新生成的还是同一轮的回答：落点跟原来那条一样
         let inheritedTarget = messages.last?.replyTarget
-        if messages.last?.role == .assistant { messages.removeLast() }
-        guard messages.contains(where: { $0.role == .user }) else { return }
+        let replacing = messages.last?.role == .assistant
+        let index = messages.count - (replacing ? 2 : 1)
+        guard index >= 0, messages[index].role == .user, !messages[index].hidden,
+              messages.last?.transformSource == nil else { return }
+        if replacing { messages.removeLast() }
+        contextBuilder.beginTurn(messages[index], using: config, startsTopic: false, limit: maxContextMessages)
         
         clearError()
         startStreaming(using: config, replyTarget: inheritedTarget)
@@ -1805,7 +1682,6 @@ final class ChatViewModel: ObservableObject {
     private enum Retryable {
         case transform(text: String, action: ChatAction)
         case chat
-        case imagePrompt(text: String, reference: ImageAttachment?)
     }
     private var retryable: Retryable?
     
@@ -1815,10 +1691,9 @@ final class ChatViewModel: ObservableObject {
         clearError()
         switch op {
         case .transform(let text, let action):
-            runTransform(text: text, action: action)
-        case .imagePrompt(let text, let reference):
-            isImageMode = true
-            generateImage(prompt: text, reference: reference)
+            let origin = activeAction == .translate && currentTransformCard?.transformSource == text
+                ? currentTransformCard?.replacementTarget : nil
+            runTransform(text: text, action: action, origin: origin)
         case .chat:
             regenerate()
         case nil:
@@ -1828,6 +1703,8 @@ final class ChatViewModel: ObservableObject {
     }
     
     func stop() {
+        writeBackTask?.cancel()
+        invalidateOrigins()
         // 停止翻译要留住已经流出的半截译文（标「已中止」），
         // 不能再像以前那样整张卡连同内容一起删掉。
         settleRunningTransformCard()
@@ -1842,13 +1719,7 @@ final class ChatViewModel: ObservableObject {
         retryable = nil
         streamTask?.cancel()
         streamTask = nil
-        imageGenTask?.cancel()
-        imageGenTask = nil
-        pendingGenerated = nil
-        pendingForId = nil
-        streamFinished = false
         isStreaming = false
-        isGeneratingImage = false
     }
     
     func clear() {
@@ -2071,16 +1942,12 @@ final class ChatViewModel: ObservableObject {
         let placeholderId = messages[messages.count - 1].id
         runningChatMessageId = placeholderId
         isStreaming = true
-        streamFinished = false
         lastStreamActivity = Date()
         let streamId = UUID()
         activeStreamId = streamId
         let startedAt = Date()
         // 新的提问开始，上一轮失败留下的重试记录不再适用
         retryable = nil
-
-        // 参考图取上下文里最近的一张（刚发出的用户消息里若有图，就是它）
-        let reference = latestReferenceImage()
 
         // 看门狗：定期检查有没有新内容，卡住就中止并给出可重试的错误
         let watchdog = Task { [weak self] in
@@ -2114,10 +1981,6 @@ final class ChatViewModel: ObservableObject {
             defer { watchdog.cancel() }
             guard let self else { return }
             var received = false
-            var buffer = ""
-            var flushedLength = 0
-            var generationStarted = false
-
             do {
                 let chunks: AsyncThrowingStream<String, Error>
                 if let provider = chatStreamProvider {
@@ -2131,58 +1994,7 @@ final class ChatViewModel: ObservableObject {
                     received = true
                     self.lastStreamActivity = Date()
 
-                    // v5：生图路由关闭时，模型输出什么就显示什么，
-                    // 不再解析标记块，也不再把「画一张…」偷偷送去生图。
-                    guard Self.imageGenerationEnabled else {
-                        self.append(chunk, to: placeholderId)
-                        continue
-                    }
-
-                    buffer += chunk
-
-                    // 展示部分：把标记块从流里剥掉，只吐出干净文字
-                    let visible = ImageGenIntentMarker.visiblePrefix(buffer)
-                    if visible.count > flushedLength {
-                        self.append(String(visible.dropFirst(flushedLength)), to: placeholderId)
-                        flushedLength = visible.count
-                    }
-
-                    // 标记在开头且已闭合 → 立刻开始生图，文字继续流
-                    if !generationStarted, let raw = ImageGenIntentMarker.promptIfClosed(buffer) {
-                        generationStarted = true
-                        let prompt = self.resolveImagePrompt(raw, fallbackUserText: self.lastUserText())
-                        Diagnostics.log("auto-gen: 标记命中（流中）  提示词=\(prompt.prefix(80))")
-                        self.startAutoGeneration(
-                            prompt: prompt,
-                            placeholderId: placeholderId,
-                            reference: reference
-                        )
-                    }
-                }
-
-                if Self.imageGenerationEnabled {
-                    // 兜底 1：标记没在开头（模型先说了一句话才给标记），流结束后全文再找一遍
-                    if !generationStarted, let result = ImageGenIntentMarker.extractFull(buffer) {
-                        generationStarted = true
-                        self.replacePlaceholderText(result.clean, placeholderId: placeholderId)
-                        let prompt = self.resolveImagePrompt(result.prompt, fallbackUserText: self.lastUserText())
-                        Diagnostics.log("auto-gen: 标记命中（流后兜底）  提示词=\(prompt.prefix(80))")
-                        self.startAutoGeneration(
-                            prompt: prompt,
-                            placeholderId: placeholderId,
-                            reference: reference
-                        )
-                    }
-
-                    // 兜底 2：模型输出了一个没闭合/写错的标记，整段文字被剥掉没显示出来 → 原样恢复
-                    if !generationStarted,
-                       let index = self.messages.firstIndex(where: { $0.id == placeholderId }),
-                       self.messages[index].content.isEmpty, !buffer.isEmpty {
-                        self.replacePlaceholderText(
-                            buffer.trimmingCharacters(in: .whitespacesAndNewlines),
-                            placeholderId: placeholderId
-                        )
-                    }
+                    self.append(chunk, to: placeholderId)
                 }
 
                 guard self.activeStreamId == streamId else {
@@ -2191,7 +2003,7 @@ final class ChatViewModel: ObservableObject {
                     return
                 }
                 self.isStreaming = false
-                if !received, !Task.isCancelled {
+                if !Task.isCancelled, !received || self.content(of: placeholderId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.setError(ServiceError.emptyResponse(config.name).localizedDescription, action: .retry)
                     self.retryable = .chat
                     self.discardEmptyPlaceholder(placeholderId)
@@ -2203,8 +2015,6 @@ final class ChatViewModel: ObservableObject {
                     self.retryable = nil
                     self.recordUsage(.askCompleted, since: startedAt)
                 }
-                self.streamFinished = true
-                self.flushPendingIfReady()
                 self.runningChatMessageId = nil
                 // 收尾不会再改 messages，$messages 的防抖不会自己落盘；补一次
                 self.scheduleConversationSave()
@@ -2216,112 +2026,18 @@ final class ChatViewModel: ObservableObject {
                 self.isStreaming = false
                 self.discardEmptyPlaceholder(placeholderId)
                 if !Task.isCancelled {
-                    let needsSettings = (error as? ServiceError)?.needsEngineSettings == true
-                    self.setError(error.localizedDescription, action: needsSettings ? .openEngineSettings : .retry)
+                    self.setError(error.localizedDescription, action: ErrorAction.recovery(for: error))
                     self.retryable = .chat
                     // 已经出了一部分内容才断：这条回答不完整
                     if received { self.markChatIncomplete(placeholderId) }
                     self.recordUsage(.askFailed, since: startedAt)
                 }
-                self.streamFinished = true
-                self.flushPendingIfReady()
                 self.runningChatMessageId = nil
                 self.scheduleConversationSave()
             }
         }
     }
 
-    // MARK: - 自动路由生图
-
-    /// 把模型给的原始提示词清洗成最终提示词；
-    /// 模型把示例里的占位文案原样抄回来时，退回用户的原话。
-    private func resolveImagePrompt(_ raw: String?, fallbackUserText: String) -> String {
-        let fallback = fallbackUserText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let raw else { return fallback }
-        let prompt = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !prompt.contains("写在这里"), prompt.count <= 4000 else {
-            return fallback
-        }
-        return prompt
-    }
-
-    private func lastUserText() -> String {
-        messages.last(where: { $0.role == .user })?.content ?? ""
-    }
-
-    /// 上下文里最近的一张输入图（发给生图服务当参考图）
-    private func latestReferenceImage() -> ImageAttachment? {
-        for message in messages.reversed() {
-            for part in message.parts.reversed() {
-                if case .image(let image) = part { return image }
-            }
-        }
-        return nil
-    }
-
-    /// 自动路由触发的生图：结果先挂到 pending，等流结束再贴到占位消息上
-    /// （保证「文字在前、图片在后」的顺序不会被并发打乱）
-    private func startAutoGeneration(prompt: String, placeholderId: UUID, reference: ImageAttachment?) {
-        guard Self.imageGenerationEnabled else { return }
-        let manager = engineManager
-        guard !manager.imageGenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            setError("模型想生成图片，但还没有配置生图服务：设置 ▸ 通用 ▸ 生图，填入 API Key", action: nil)
-            return
-        }
-
-        isGeneratingImage = true
-        imageGenTask?.cancel()
-        imageGenTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await ImageGenerationService().generate(
-                    prompt: prompt,
-                    reference: reference,
-                    url: manager.imageGenURL,
-                    apiKey: manager.imageGenAPIKey,
-                    model: manager.imageGenModel,
-                    size: self.imageSize.sizeParam
-                )
-                self.pendingGenerated = result
-                self.pendingForId = placeholderId
-                self.pendingImagePrompt = prompt
-                self.flushPendingIfReady()
-            } catch {
-                if !Task.isCancelled {
-                    self.setError("生图失败：\(error.localizedDescription)", action: nil)
-                }
-            }
-            self.isGeneratingImage = false
-        }
-    }
-
-    /// 流结束后把挂着的生成结果贴到消息上；占位消息已被移除时单独发一条
-    private func flushPendingIfReady() {
-        guard streamFinished, let image = pendingGenerated, let id = pendingForId else { return }
-        pendingGenerated = nil
-        pendingForId = nil
-        if let index = messages.firstIndex(where: { $0.id == id }) {
-            messages[index].parts.append(.generatedImage(image))
-        } else {
-            messages.append(ChatMessage(role: .assistant, parts: [.generatedImage(image)]))
-        }
-        addResult(
-            kind: .image,
-            source: pendingImagePrompt ?? "",
-            output: "",
-            engine: engineManager.imageGenModel,
-            imageFile: image.fileURL.lastPathComponent
-        )
-        pendingImagePrompt = nil
-        Diagnostics.log("auto-gen: 图片已贴到消息  \(image.dimensionText) \(image.sizeText)")
-    }
-
-    private func replacePlaceholderText(_ text: String, placeholderId: UUID) {
-        guard let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        messages[index].parts = trimmed.isEmpty ? [] : [.text(trimmed)]
-    }
-    
     private func append(_ chunk: String, to id: UUID) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[index].appendText(chunk)
@@ -2329,30 +2045,23 @@ final class ChatViewModel: ObservableObject {
     
     private func discardEmptyPlaceholder(_ id: UUID) {
         guard let index = messages.firstIndex(where: { $0.id == id }),
-              messages[index].content.isEmpty
+              messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }
         messages.remove(at: index)
     }
     
     /// 当前动作对应的系统提示词。
-    /// 问答用设置里的对话提示词（生图服务可用时附加路由规则）；
+    /// 问答用设置里的对话提示词；
     /// 总结 / 润色用动作自带的提示词。
-    private func activeSystemPrompt() -> String {
+    private func activeSystemPrompt(matching text: String) -> String {
         var prompt: String
         if activeAction == .chat {
             prompt = engineManager.chatSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            // 生图服务可用时才附加路由规则，避免没有生图 Key 时模型白打标记
-            if Self.imageGenerationEnabled,
-               !engineManager.imageGenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                prompt = prompt.isEmpty
-                    ? ImageGenIntentMarker.routingInstruction
-                    : prompt + "\n\n" + ImageGenIntentMarker.routingInstruction
-            }
         } else {
             prompt = activeAction.systemPrompt
         }
         // 术语表对问答、总结、润色同样生效：同一个专有名词在所有入口写法一致。
-        if let glossary = VoiceDictionaryStore.shared.promptBlock() {
+        if let glossary = VoiceDictionaryStore.shared.promptBlock(matching: text) {
             prompt = prompt.isEmpty ? glossary : prompt + "\n\n" + glossary
         }
         return prompt
@@ -2363,15 +2072,11 @@ final class ChatViewModel: ObservableObject {
     func buildPayload() -> [ChatMessage] {
         var payload: [ChatMessage] = []
         
-        let systemPrompt = activeSystemPrompt().trimmingCharacters(in: .whitespacesAndNewlines)
+        let recent = contextBuilder.conversation(in: messages, limit: maxContextMessages)
+        let systemPrompt = activeSystemPrompt(matching: recent.last?.content ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if !systemPrompt.isEmpty {
             payload.append(ChatMessage(role: .system, content: systemPrompt))
-        }
-        
-        // 不完整的回答不带进上下文：把半截内容当完整答案发给模型会误导它
-        var recent: [ChatMessage] = messages.suffix(maxContextMessages).filter { !$0.incomplete }
-        while let first = recent.first, first.role != .user {
-            recent.removeFirst()
         }
         payload.append(contentsOf: recent)
         

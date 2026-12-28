@@ -64,13 +64,17 @@ struct VoiceTypingHUDView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastAnnouncedPhase: VoiceTypingPhase = .idle
 
+    private var interrupted: Bool {
+        (model.phase == .listening || model.phase == .transcribing) && voice.errorMessage != nil
+    }
+
     private var iconName: String {
         switch model.phase {
         case .requestingPermission: return "bell.badge"
         case .preparing: return "hourglass"
         case .listening: return "waveform"
         case .transcribing: return "text.viewfinder"
-        case .polishing: return "sparkles"
+        case .polishing: return "text.alignleft"
         case .inserting: return "arrow.down.to.line"
         case .done: return "checkmark.circle.fill"
         case .failed: return "exclamationmark.triangle.fill"
@@ -81,13 +85,14 @@ struct VoiceTypingHUDView: View {
     private var iconColor: Color {
         switch model.phase {
         case .done: return KOKColor.success
-        case .failed, .requestingPermission, .preparing: return KOKColor.warning
+        case .failed, .requestingPermission: return KOKColor.warning
         case .listening: return KOKColor.recording
-        default: return KOKColor.recording
+        default: return KOKColor.inkSecondary
         }
     }
 
     private var primaryText: String {
+        if interrupted { return voice.transcript.isEmpty ? "未收到转写" : visibleTranscript }
         switch model.phase {
         case .idle:
             return ""
@@ -96,9 +101,9 @@ struct VoiceTypingHUDView: View {
                 ? "请在系统弹窗中允许麦克风与语音识别"
                 : "请在系统弹窗中允许麦克风"
         case .preparing:
-            return "正在准备语音识别…"
+            return "麦克风就绪后再说话"
         case .listening:
-            return voice.transcript.isEmpty ? "现在说，结束后落到当前光标" : visibleTranscript
+            return voice.transcript.isEmpty ? "请说出要输入的文字" : visibleTranscript
         case .transcribing:
             return voice.transcript.isEmpty ? "正在转写…" : visibleTranscript
         case .polishing:
@@ -113,28 +118,30 @@ struct VoiceTypingHUDView: View {
     }
 
     private var hintText: String {
+        if interrupted { return "结束后核对文字，不会自动插入" }
         switch model.phase {
         case .requestingPermission:
             return "授权完成后再开始"
         case .preparing:
-            return "准备好后会自动开始听"
+            return "等待听写开始"
         case .listening:
             return model.finishHint.isEmpty ? "松开后落入当前光标" : model.finishHint
         case .transcribing, .polishing:
             return model.finishHint.isEmpty ? "完成后会自动继续" : model.finishHint
         case .inserting:
-            return "正在写入当前光标"
+            return ""
         case .done:
-            return "⌘Z 可在原 App 里撤销"
+            return "在原应用中可尝试 ⌘Z 撤销"
         case .failed:
-            return model.finishHint.isEmpty ? "再按快捷键再试一次" : model.finishHint
+            return model.finishHint.isEmpty ? "按快捷键重试" : model.finishHint
         case .idle:
             return ""
         }
     }
 
     private var statusTitle: String {
-        model.phase == .listening ? "正在听写" : model.phase.title
+        if interrupted { return "识别中断" }
+        return model.phase == .listening ? "正在听写" : model.phase.title
     }
 
     /// 概念里的字幕行：「正在听写 · 松开 Fn 后落入当前光标」。
@@ -175,7 +182,10 @@ struct VoiceTypingHUDView: View {
 
     @ViewBuilder
     private var statusIndicator: some View {
-        if model.phase == .listening {
+        if interrupted {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(KOKColor.warning)
+        } else if model.phase == .listening {
             Circle()
                 .fill(KOKColor.recording)
                 .frame(width: 6, height: 6)
@@ -193,7 +203,7 @@ struct VoiceTypingHUDView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .center, spacing: 11) {
-                if model.phase == .listening {
+                if model.phase == .listening && !interrupted {
                     KOKWaveform(
                         level: voice.audioLevel,
                         bars: 7,
@@ -211,6 +221,7 @@ struct VoiceTypingHUDView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .lineLimit(14)
+                    .truncationMode(.head)
                     .contentTransition(.opacity)
             }
 

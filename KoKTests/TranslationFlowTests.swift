@@ -382,6 +382,54 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertEqual(counter.value, attempts, "一次成功的问答之后，不该还能重试到更早的那次失败")
     }
 
+    func testFollowUpSendsOnlySelectedTranslationOnceWithOrWithoutButton() async throws {
+        for useButton in [true, false] {
+            viewModel.activeAction = .translate
+            viewModel.messages = [
+                ChatMessage(role: .user, parts: [.text("previous-source")], hidden: true),
+                ChatMessage(role: .assistant, parts: [.text("previous-result")], transformSource: "previous-source"),
+                ChatMessage(role: .user, parts: [.text("chosen-source")], hidden: true),
+                ChatMessage(role: .assistant, parts: [.text("chosen-result")], transformSource: "chosen-source",
+                            transformActionId: ChatAction.translate.rawValue)
+            ]
+            viewModel.adoptLatestTransformCardAsCurrent()
+            viewModel.input = "question-marker"
+            if useButton { viewModel.askAboutCurrentCard() }
+            var sent: [ChatMessage] = []
+            viewModel.chatStreamProvider = { _, payload in
+                sent = payload.filter { $0.role != .system }
+                return AsyncThrowingStream { $0.yield("回答"); $0.finish() }
+            }
+            XCTAssertTrue(viewModel.send())
+            try await waitUntil { !self.viewModel.isStreaming }
+            XCTAssertEqual(sent.count, 1)
+            let request = try XCTUnwrap(sent.first).content
+            XCTAssertFalse(request.contains("previous-"))
+            for marker in ["chosen-source", "chosen-result", "question-marker"] {
+                XCTAssertEqual(request.components(separatedBy: marker).count, 2, marker)
+            }
+        }
+    }
+
+    func testRemovedFollowUpIsNotReintroducedFromTimeline() async throws {
+        viewModel.messages = [
+            ChatMessage(role: .user, parts: [.text("keep-local")], hidden: true),
+            ChatMessage(role: .assistant, parts: [.text("keep-local-too")], transformSource: "keep-local")
+        ]
+        viewModel.adoptLatestTransformCardAsCurrent()
+        viewModel.askAboutCurrentCard()
+        viewModel.context = nil
+        viewModel.input = "new-topic"
+        var sent: [ChatMessage] = []
+        viewModel.chatStreamProvider = { _, payload in
+            sent = payload.filter { $0.role != .system }
+            return AsyncThrowingStream { $0.yield("回答"); $0.finish() }
+        }
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(sent.map(\.content), ["new-topic"])
+    }
+
     // MARK: - 辅助
 
     private func makeRecord() -> ResultStore.Record {

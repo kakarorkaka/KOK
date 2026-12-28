@@ -39,6 +39,47 @@ final class WriteBackTests: XCTestCase {
 
     // MARK: - 成功路径
 
+    func testDictationWithoutAXRangePastesOnce() async {
+        let focus = DictationFocus(pid: target.processIdentifier)
+        var pasted = 0
+        var env = environment(paste: {
+            pasted += 1
+            XCTAssertEqual(self.pasteboard.string(forType: .string), "中文 KoK")
+        })
+        env.mayActivate = false
+        env.hasInsertionPoint = { focus.permits(DictationFocus(pid: $0), inputUnchanged: true) }
+        let result = await WriteBack.write("中文 KoK", into: target, pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(result, .written)
+        XCTAssertEqual(pasted, 1)
+    }
+
+    func testDictationBlocksChangedFocusAndKnownSelection() {
+        let focus = DictationFocus(pid: 1)
+        XCTAssertFalse(focus.permits(focus, inputUnchanged: false))
+        XCTAssertFalse(focus.permits(.init(pid: 2), inputUnchanged: true))
+        XCTAssertFalse(focus.permits(.init(pid: 1, blocked: true), inputUnchanged: true))
+        let selected = DictationFocus(pid: 1, range: NSRange(location: 2, length: 3))
+        XCTAssertFalse(selected.permits(selected, inputUnchanged: true))
+        let caret = DictationFocus(pid: 1, range: NSRange(location: 2, length: 0))
+        XCTAssertFalse(caret.permits(focus, inputUnchanged: true))
+        XCTAssertFalse(caret.permits(.init(pid: 1, range: NSRange(location: 3, length: 0)), inputUnchanged: true))
+        XCTAssertTrue(caret.permits(caret, inputUnchanged: true))
+    }
+
+    func testDictationNeverReactivatesPreviousApp() async {
+        var env = WriteBack.Environment.targetAlreadyFocused
+        env.isAccessibilityTrusted = { true }
+        env.isSecureInputEnabled = { false }
+        env.frontmost = { nil }
+        env.activate = { _ in XCTFail("不能抢回焦点") }
+        env.paste = { XCTFail("不能粘贴") }
+        let before = pasteboard.changeCount
+        let result = await WriteBack.write("测试", into: target, origin: .preview(source: "", app: target),
+                                           pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(result, .notActivated)
+        XCTAssertEqual(pasteboard.changeCount, before)
+    }
+
     func testWritesIntoTargetAndRestoresUserClipboard() async throws {
         pasteboard.clearContents()
         pasteboard.setString("用户原来复制的内容", forType: .string)
@@ -54,6 +95,7 @@ final class WriteBackTests: XCTestCase {
                 pasted += 1
                 pastedText = self.pasteboard.string(forType: .string)
             },
+            hasInsertionPoint: { _ in true },
             settleDelay: 0,
             clipboardRestoreDelay: 0.05
         )
@@ -80,6 +122,7 @@ final class WriteBackTests: XCTestCase {
             },
             activate: { _ in activated += 1 },
             paste: {},
+            hasInsertionPoint: { _ in true },
             activationTimeout: 1,
             activationPollInterval: 0.01,
             settleDelay: 0,
@@ -90,6 +133,65 @@ final class WriteBackTests: XCTestCase {
 
         XCTAssertEqual(outcome, .written)
         XCTAssertEqual(activated, 1, "目标不在前台时应该激活它")
+    }
+
+    func testAnswerRefusesSelectionOrUnknownCaretWithoutBorrowingClipboard() async {
+        var env = environment(paste: { XCTFail("没有确认插入点时不能粘贴") })
+        env.hasInsertionPoint = { _ in false }
+        let original = pasteboard.changeCount
+        let outcome = await WriteBack.write("回答", into: target, mode: .insertAtCaret,
+                                           pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(outcome, .notActivated)
+        XCTAssertEqual(pasteboard.changeCount, original)
+    }
+
+    func testAnswerRechecksTargetAfterCaretLookup() async {
+        var env = environment(paste: { XCTFail("复核期间切走了，不能粘贴") })
+        var focused = true
+        env.frontmost = { [target] in focused ? target : nil }
+        env.hasInsertionPoint = { _ in focused = false; return true }
+        let outcome = await WriteBack.write("回答", into: target, mode: .insertAtCaret,
+                                           pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(outcome, .notActivated)
+    }
+
+    func testReplacementRequiresItsOwnVerifiedSelection() async {
+        var checks = 0
+        var pasted = 0
+        var env = environment(paste: { pasted += 1 })
+        env.hasInsertionPoint = { [target] pid in
+            checks += 1
+            XCTAssertEqual(pid, target?.processIdentifier)
+            return true
+        }
+        let missing = await WriteBack.write("文字", into: target, mode: .replaceSelection,
+                                            pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(missing, .notActivated)
+        let selection = WriteBackTarget.preview(source: "original", app: target)
+        env.verifyOrigin = { $0 == selection }
+        for mode in [WriteBack.Mode.insertAtCaret, .replaceSelection] {
+            let outcome = await WriteBack.write("文字", into: target, mode: mode,
+                                               origin: mode == .replaceSelection ? selection : nil,
+                                               pasteboard: pasteboard, environment: env)
+            XCTAssertEqual(outcome, .written)
+        }
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(pasted, 2)
+    }
+
+    func testWrongSelectionTextRangeOrModeNeverBorrowsClipboard() async {
+        let original = WriteBackTarget.preview(source: "one", app: target, location: 2)
+        var env = environment(paste: { XCTFail("原选区已变化") })
+        env.verifyOrigin = { $0 == original }
+        let before = pasteboard.changeCount
+        for mismatch in [WriteBackTarget.preview(source: "two", app: target, location: 2),
+                         .preview(source: "one", app: target, location: 3),
+                         .preview(source: "", app: target, location: 2)] {
+            let result = await WriteBack.write("译文", into: target, mode: .replaceSelection, origin: mismatch,
+                                               pasteboard: pasteboard, environment: env)
+            XCTAssertEqual(result, .notActivated)
+        }
+        XCTAssertEqual(pasteboard.changeCount, before)
     }
 
     // MARK: - 失败路径：一律不粘
@@ -215,6 +317,7 @@ final class WriteBackTests: XCTestCase {
             frontmost: { [target] in target },
             activate: { _ in },
             paste: paste,
+            hasInsertionPoint: { _ in true },
             settleDelay: 0,
             clipboardRestoreDelay: clipboardRestoreDelay
         )

@@ -8,16 +8,10 @@
 # 嵌套代码（Sparkle.framework、它的 XPC 服务和 Autoupdate helper）必须先于
 # App 本体签名，且用同一个身份：只签外层会让签名无效，公证也会直接拒绝。
 #
-# 公证（可选）：
-#   xcrun notarytool store-credentials KoKNotary \
-#     --apple-id "you@example.com" \
-#     --team-id "KXWXY96P85" \
-#     --password "<app-specific-password>"
+# 公证（可选，维护者配置见 docs/release.md）：
 #   NOTARY_PROFILE=KoKNotary ./scripts/build-dmg.sh
 #
-# 自动更新（可选）：设置 SPARKLE_TOOLS 指向 Sparkle 发布包里的 bin/，
-# 脚本会给 DMG 生成 ed25519 签名并写出 appcast 片段（build/release/appcast.xml）。
-# 私钥默认取钥匙串里 generate_keys 生成的那把；也可以用 SPARKLE_SIGNING_KEY 指定文件。
+# 完成公证后再由 publish-update.sh 统一生成 Sparkle 更新记录。
 #
 # 产物：build/release/KoK-<version>.dmg（build/ 已在 .gitignore）
 #
@@ -48,11 +42,15 @@ if [ ! -f "$ENTITLEMENTS" ]; then
   echo "!! Missing entitlements file: $ENTITLEMENTS"
   exit 1
 fi
-rm -rf "$DERIVED" "$STAGE"
+if [ "${SKIP_BUILD:-0}" != 1 ]; then
+  rm -rf "$DERIVED"
+fi
+rm -rf "$STAGE"
 mkdir -p "$OUT_DIR" "$STAGE"
 
 echo "==> Building universal Release"
-if [ "${SKIP_BUILD:-0}" = "1" ] && [ -d "$APP" ]; then
+if [ "${SKIP_BUILD:-0}" = "1" ]; then
+  test -d "$APP" || { echo 'SKIP_BUILD=1 但没有现成的 Release'; exit 1; }
   echo "    SKIP_BUILD=1：复用已有的 $APP"
 else
   xcodebuild \
@@ -71,10 +69,17 @@ test -d "$APP"
 
 echo "==> Architectures"
 lipo -info "$APP/Contents/MacOS/KoK"
+lipo "$APP/Contents/MacOS/KoK" -verify_arch arm64 x86_64
+test "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$VERSION"
+test "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = "$BUILD"
 
 HAS_IDENTITY=0
 if security find-identity -v -p codesigning | grep -Fq "$IDENTITY"; then
   HAS_IDENTITY=1
+fi
+if [ -n "${NOTARY_PROFILE:-}" ] && [ "$HAS_IDENTITY" -ne 1 ]; then
+  echo '公证需要有效的 Developer ID Application 签名身份。'
+  exit 1
 fi
 
 sign_bundle() {
@@ -162,44 +167,7 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun stapler staple "$DMG"
   xcrun stapler validate "$DMG"
 else
-  echo "!! NOTARY_PROFILE not set: DMG is signed but NOT notarized."
-  echo "!! Users may need to right-click the app and choose Open."
-fi
-
-# 自动更新：给 DMG 生成 ed25519 签名，并写出 appcast 片段。
-# SPARKLE_TOOLS 指向 Sparkle 发布包里的 bin/（含 sign_update）。
-# 默认用钥匙串里的私钥；SPARKLE_SIGNING_KEY 给了私钥文件时改用文件。
-if [ -n "${SPARKLE_TOOLS:-}" ] && [ -x "$SPARKLE_TOOLS/sign_update" ]; then
-  echo "==> Signing DMG for Sparkle"
-  if [ -n "${SPARKLE_SIGNING_KEY:-}" ]; then
-    SIGNATURE="$("$SPARKLE_TOOLS/sign_update" "$DMG" -f "$SPARKLE_SIGNING_KEY" | tr '\n' ' ')"
-  else
-    SIGNATURE="$("$SPARKLE_TOOLS/sign_update" "$DMG" | tr '\n' ' ')"
-  fi
-  cat > "$OUT_DIR/appcast.xml" <<XML
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>KoK</title>
-    <item>
-      <title>KoK $VERSION</title>
-      <pubDate>$(date -u +"%a, %d %b %Y %H:%M:%S +0000")</pubDate>
-      <sparkle:version>$BUILD</sparkle:version>
-      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
-      <!-- length 与 sparkle:edSignature 都由 sign_update 输出，不要在这里重复写 length -->
-      <enclosure url="https://github.com/kakarorkaka/KOK/releases/download/v$VERSION/KoK-$VERSION.dmg"
-                 sparkle:version="$BUILD"
-                 sparkle:shortVersionString="$VERSION"
-                 type="application/octet-stream"
-                 $SIGNATURE />
-    </item>
-  </channel>
-</rss>
-XML
-  echo "    appcast: $OUT_DIR/appcast.xml"
-else
-  echo "!! SPARKLE_TOOLS not set: no appcast generated (no Sparkle signature)."
+  echo "!! NOTARY_PROFILE not set: local testing only. Do not publish."
 fi
 
 echo "==> Done"

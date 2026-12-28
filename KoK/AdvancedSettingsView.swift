@@ -10,7 +10,7 @@ import SwiftUI
 
 struct AdvancedSettingsTab: View {
     var body: some View {
-        SettingsPage("高级", subtitle: "性能、健康、更新与关于") {
+        SettingsPage("高级") {
             VoicePerformanceSection()
 
             UsageMetricsSection()

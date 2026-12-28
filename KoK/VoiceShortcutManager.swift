@@ -88,6 +88,7 @@ final class VoiceShortcutManager: ObservableObject {
 
     /// 试听或录制时暂时停掉当前语音触发，结束后按新状态恢复。
     func suspendTrigger() {
+        if hotKey != nil { VoiceTypingController.shared.functionKeyMonitorStopped() }
         temporarilySuspended = true
         hotKey = nil
         FunctionKeyMonitor.shared.setEnabled(false)
@@ -172,6 +173,7 @@ final class VoiceShortcutManager: ObservableObject {
     // MARK: - 应用快捷键
 
     private func applyCurrentShortcut() {
+        if hotKey != nil { VoiceTypingController.shared.functionKeyMonitorStopped() }
         hotKey = nil
         guard started, !temporarilySuspended else { return }
 

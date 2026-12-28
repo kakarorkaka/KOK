@@ -72,19 +72,11 @@ struct ChatMessage: Identifiable, Equatable {
 
     /// 这条回答可以写回哪个 App（写回 = 插到那个 App 的光标处）。
     ///
-    /// 只有「这一轮确实抓过一次、而且那次没有选区」才有值：这样粘贴一定不会覆盖
-    /// 用户选中的任何东西。恢复出来的历史回答没有它——来源 App 早就不可靠了。
-    struct ReplyTarget: Equatable {
-        /// 写回时切回哪个 App
-        let app: NSRunningApplication
-
-        static func == (lhs: ReplyTarget, rhs: ReplyTarget) -> Bool {
-            lhs.app.processIdentifier == rhs.app.processIdentifier
-        }
-    }
-
-    /// 问答回答的写回落点；变换卡片用 transformSource + 来源 App，不走这里。
+    /// 仅当本轮确认可编辑且光标没有选区时有值。
+    typealias ReplyTarget = WriteBackTarget
     var replyTarget: ReplyTarget?
+    /// 与卡片一一绑定。会话恢复时不重建写回凭据。
+    var replacementTarget: WriteBackTarget?
     
     var transformAction: ChatAction? {
         transformActionId.flatMap { ChatAction(rawValue: $0) }
@@ -92,9 +84,9 @@ struct ChatMessage: Identifiable, Equatable {
     
     /// 能不能把结果替换回原文：只有完整完成的卡片才可以。
     var canReplaceSource: Bool {
-        transformSource != nil
-            && transformState == nil
-            && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard let transformSource, let replacementTarget else { return false }
+        return transformState == nil && canCopyContent && !replacementTarget.app.isTerminated
+            && replacementTarget.matches(source: transformSource)
     }
     
     /// 能不能复制：失败卡片上只有一句错误说明，复制它没有意义；
@@ -108,7 +100,7 @@ struct ChatMessage: Identifiable, Equatable {
 
     /// 能不能把这条回答写回来源 App：必须有落点，而且内容是完整可用的。
     var canApplyReply: Bool {
-        replyTarget != nil && canCopyContent
+        replyTarget?.isCaret == true && replyTarget?.app.isTerminated == false && canCopyContent
     }
     
     /// 纯文字部分拼起来（UI 展示、历史记录、提示词都读它）
@@ -223,7 +215,10 @@ class LLMClient {
     /// URLSession 却仍然优先复用它们 —— 请求会挂在复用上一直没响应，
     /// 表现就是「点了没结果」，最后被 App 的看门狗砍掉。
     private func resetSession() {
-        LLMClient.resetConnections()
+        // 不要为了重试一个请求而取消其他正在输出的翻译或对话。
+        let prior = LLMClient.sharedSession
+        LLMClient.sharedSession = LLMClient.makeSession()
+        prior.finishTasksAndInvalidate()
     }
     
     /// 丢掉连接池里的所有连接，下次请求重新建连。
@@ -233,78 +228,61 @@ class LLMClient {
         sharedSession = makeSession()
     }
     
-    /// 值得「换新连接重试一次」的错误：超时、连接被对端丢弃、连不上。
-    private static func isStaleConnectionError(_ error: Error) -> Bool {
+    /// 只重试建连阶段的失败。超时和响应中断时，上游可能已经计费。
+    static func isStaleConnectionError(_ error: Error) -> Bool {
         guard let urlError = error as? URLError else { return false }
         switch urlError.code {
-        case .timedOut, .networkConnectionLost, .cannotConnectToHost,
-             .cannotFindHost, .notConnectedToInternet, .dnsLookupFailed:
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
             return true
         default:
             return false
         }
     }
     
-    /// 流式请求：逐段产出模型回复。翻译与对话共用。
-    ///
-    /// 若首个请求就失败（例如服务端不支持 `stream`），且尚未产出任何内容，
-    /// 会自动降级为一次性的非流式请求。
+    /// 只有服务明确拒绝流式协议时才改成非流式，不重放认证、额度、过载等错误。
+    static func streamUnsupported(_ error: Error) -> Bool {
+        guard case .apiError(_, let detail) = error as? ServiceError else { return false }
+        let lower = detail.lowercased()
+        guard lower.hasPrefix("http 400:") || lower.hasPrefix("http 422:") else { return false }
+        return lower.contains("stream") && ["not supported", "unsupported", "does not support", "不支持", "must be false"].contains { lower.contains($0) }
+    }
+
     func stream(messages: [ChatMessage], using config: EngineConfig) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
-                var didYield = false
-                let emit: (String) -> Void = { chunk in
-                    didYield = true
-                    continuation.yield(chunk)
-                }
-                
                 do {
-                    try await performStream(messages: messages, config: config, onChunk: emit)
+                    try await ServiceRequest.tracked(using: config) {
+                        var started = false
+                        var prefix = ""
+                        let emit: (String) -> Void = { chunk in
+                            if started {
+                                continuation.yield(chunk)
+                            } else if chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                prefix = String((prefix + chunk).suffix(4096))
+                            } else {
+                                started = true
+                                continuation.yield(prefix + chunk)
+                            }
+                        }
+                        do {
+                            try await self.performStream(messages: messages, config: config, onChunk: emit)
+                        } catch {
+                            try Task.checkCancellation()
+                            guard !started else { throw error }
+                            if Self.streamUnsupported(error) {
+                                let completion = try await self.requestCompletion(messages: messages, using: config)
+                                emit(completion.text)
+                            } else if Self.isStaleConnectionError(error) {
+                                self.resetSession()
+                                try await self.performStream(messages: messages, config: config, onChunk: emit)
+                            } else {
+                                throw error
+                            }
+                        }
+                        guard started else { throw ServiceError.emptyResponse(config.name) }
+                    }
                     continuation.finish()
-                    return
                 } catch is CancellationError {
-                    continuation.finish()
-                    return
-                } catch {
-                    if Task.isCancelled {
-                        continuation.finish()
-                        return
-                    }
-                    // 已经吐出过内容：不能换连接重来（会重复），但也不能当成功收尾——
-                    // 把错误抛给调用方，它才知道这段内容是中断的，
-                    // 而不是把它当成完整结果写进历史。
-                    if didYield {
-                        continuation.finish(throwing: error)
-                        return
-                    }
-                }
-                
-                // 一个字都还没出就失败了：先怀疑是长期运行后复用的死连接。
-                // 换一条全新会话重试一次，用户不必看到这次失败。
-                resetSession()
-                do {
-                    try await performStream(messages: messages, config: config, onChunk: emit)
-                    continuation.finish()
-                    return
-                } catch is CancellationError {
-                    continuation.finish()
-                    return
-                } catch {
-                    if Task.isCancelled {
-                        continuation.finish()
-                        return
-                    }
-                    // 同上：重试这一遍已经出了内容又断掉，同样按中断抛出去
-                    if didYield {
-                        continuation.finish(throwing: error)
-                        return
-                    }
-                }
-                
-                // 还不行：降级成一次性请求（也覆盖服务端不支持 stream 的情况）
-                do {
-                    let full = try await complete(messages: messages, using: config)
-                    continuation.yield(full)
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -328,6 +306,16 @@ class LLMClient {
         disableThinking: Bool = false,
         temperature: Double? = nil,
         topP: Double? = nil
+    ) async throws -> LLMCompletion {
+        try await ServiceRequest.tracked(using: config) {
+            try await self.requestCompletion(messages: messages, using: config, disableThinking: disableThinking,
+                                             temperature: temperature, topP: topP)
+        }
+    }
+
+    private func requestCompletion(
+        messages: [ChatMessage], using config: EngineConfig,
+        disableThinking: Bool = false, temperature: Double? = nil, topP: Double? = nil
     ) async throws -> LLMCompletion {
         let apiKey = config.resolvedAPIKey
         guard !apiKey.isEmpty else { throw ServiceError.missingAPIKey(config.name) }
@@ -396,8 +384,22 @@ class LLMClient {
             var detail = ""
             for try await line in bytes.lines {
                 detail += line
+                if detail.utf8.count >= 2048 { break }
             }
             throw ServiceError.apiError(config.name, Self.apiErrorDetail(statusCode: http.statusCode, body: detail))
+        }
+
+        // 部分兼容服务忽略 stream 并直接返回完整 JSON。复用该响应，不重复发送。
+        if response.mimeType == "application/json" {
+            var data = Data()
+            for try await byte in bytes { data.append(byte) }
+            try Self.checkResponseBody(data, engine: config.name)
+            switch config.type {
+            case .openAICompatible: onChunk(try parseOpenAI(data, engine: config.name).text)
+            case .gemini: onChunk(try parseGemini(data, engine: config.name).text)
+            case .deepL: throw ServiceError.unsupportedEngine(config.name)
+            }
+            return
         }
         
         for try await line in bytes.lines {
@@ -408,8 +410,9 @@ class LLMClient {
             if payload.isEmpty { continue }
             if payload == "[DONE]" { break }
             
-            guard let data = payload.data(using: .utf8),
-                  let text = extractChunk(from: data, type: config.type),
+            guard let data = payload.data(using: .utf8) else { continue }
+            if payload.contains("\"error\"") { try Self.checkResponseBody(data, engine: config.name) }
+            guard let text = extractChunk(from: data, type: config.type),
                   !text.isEmpty
             else { continue }
             
@@ -596,6 +599,18 @@ class LLMClient {
         let trimmed = String(body.prefix(300))
         return trimmed.isEmpty ? "HTTP \(statusCode)" : "HTTP \(statusCode): \(trimmed)"
     }
+
+    static func checkResponseBody(_ data: Data, engine: String) throws {
+        guard data.contains(where: { ![9, 10, 13, 32].contains($0) }) else {
+            throw ServiceError.emptyResponse(engine)
+        }
+        // HTTP 200 也可能包含 JSON 错误；只做分类，不回显。
+        if data.range(of: Data("\"error\"".utf8)) != nil,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let error = json["error"], !(error is NSNull) {
+            throw ServiceError.apiError(engine, String(String(decoding: data.prefix(2048), as: UTF8.self).prefix(300)))
+        }
+    }
     
     private func send(_ request: URLRequest, engine: String) async throws -> Data {
         let data: Data
@@ -612,6 +627,7 @@ class LLMClient {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw ServiceError.apiError(engine, Self.apiErrorDetail(statusCode: http.statusCode, body: body))
         }
+        try Self.checkResponseBody(data, engine: engine)
         return data
     }
     
@@ -638,7 +654,7 @@ class LLMClient {
             let usage: Usage?
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
-        guard let text = decoded.choices?.first?.message?.content, !text.isEmpty else {
+        guard let text = decoded.choices?.first?.message?.content, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ServiceError.emptyResponse(engine)
         }
 
@@ -678,7 +694,7 @@ class LLMClient {
             let usageMetadata: UsageMetadata?
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
-        guard let text = decoded.candidates?.first?.content?.parts?.first?.text, !text.isEmpty else {
+        guard let text = decoded.candidates?.first?.content?.parts?.first?.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ServiceError.emptyResponse(engine)
         }
 

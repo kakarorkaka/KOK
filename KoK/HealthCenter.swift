@@ -125,14 +125,14 @@ struct HealthCenterSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("健康", hint: allHealthy ? "一切正常" : "有 \(issueCount) 项需要处理")
+            SettingsSectionHeader("状态与诊断", hint: allHealthy ? nil : "\(issueCount) 项待处理")
             SettingsCard {
                 VStack(spacing: 0) {
                     healthRow(
                         title: "翻译服务",
                         healthy: hasEngine,
-                        detail: hasEngine ? "已就绪" : "还没有可用模型",
-                        actionTitle: hasEngine ? nil : "去添加"
+                        detail: hasEngine ? "已就绪" : "无可用模型",
+                        actionTitle: hasEngine ? nil : "添加模型"
                     ) {
                         SettingsRouter.shared.tab = .models
                     }
@@ -141,17 +141,17 @@ struct HealthCenterSection: View {
                     healthRow(
                         title: "对话服务",
                         healthy: hasChatEngine,
-                        detail: hasChatEngine ? "已就绪" : "需要一个支持对话的模型",
-                        actionTitle: hasChatEngine ? nil : "去添加"
+                        detail: hasChatEngine ? "已就绪" : "无可用对话模型",
+                        actionTitle: hasChatEngine ? nil : "添加模型"
                     ) {
                         SettingsRouter.shared.tab = .models
                     }
 
                     SettingsRowDivider()
                     healthRow(
-                        title: "凭据安全存储",
+                        title: "API Key 存储",
                         healthy: secureStoreAvailable,
-                        detail: secureStoreAvailable ? "API Key 保存在钥匙串" : "钥匙串不可写，Key 暂存在本机明文",
+                        detail: secureStoreAvailable ? "使用钥匙串" : "钥匙串不可写，API Key 暂以明文保存在本机",
                         actionTitle: nil,
                         action: {}
                     )
@@ -162,7 +162,8 @@ struct HealthCenterSection: View {
                             Button {
                                 exportReport()
                             } label: {
-                                Label("导出诊断信息…", systemImage: "doc.text.magnifyingglass")
+                                Label("导出诊断报告…", systemImage: "square.and.arrow.down")
+                                    .fontWeight(.regular)
                             }
                             .buttonStyle(KOKLinkButtonStyle())
                             .disabled(exporting)
@@ -177,7 +178,7 @@ struct HealthCenterSection: View {
                     }
                 }
             }
-            SettingsNote("诊断信息只包含版本、权限状态和条数，不含 API Key、转写文字、对话内容与词条；只写到你选的位置，不上传。")
+            SettingsNote("报告仅含系统信息、配置状态、权限和计数，不含 API Key、转写文字、对话或词条。仅导出到本机，不上传。")
         }
         .onAppear { secureStoreAvailable = SecureCredentials.shared.isSecureStoreAvailable }
     }
@@ -201,7 +202,7 @@ struct HealthCenterSection: View {
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: 12.5, weight: .regular))
                 .foregroundStyle(healthy ? KOKColor.success : KOKColor.warning)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -241,7 +242,7 @@ struct HealthCenterSection: View {
             do {
                 try report.write(to: url, atomically: true, encoding: .utf8)
                 exportMessage = "已导出"
-                KOKAccessibility.announce("诊断信息已导出")
+                KOKAccessibility.announce("诊断报告已导出")
             } catch {
                 exportMessage = "导出失败"
                 Diagnostics.log("health: 导出诊断失败 \(error.localizedDescription)")

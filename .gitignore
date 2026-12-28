@@ -46,3 +46,6 @@ docs/growth/recordings/
 # 兑换码登记表：明文码只放在仓库之外
 docs/growth/codes*.md
 docs/growth/codes*.csv
+
+# Local design and research archives
+/.kok-local/

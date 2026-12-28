@@ -4,7 +4,7 @@
 //
 //  抓取当前选中的内容（文本或图片）。
 //
-//  macOS 没有「读取选中内容」的公开 API，只能模拟 ⌘C 再读剪贴板。
+//  不同应用的 AX 选区支持不一。读取内容借用 ⌘C，写回能力则必须由 AX 证明。
 //  两个关键点：
 //  1. 必须确认剪贴板**真的变了**才当作选中内容，否则什么都没选中时
 //     会把上一次复制的旧内容当上下文塞给模型——比不带上下文更糟。
@@ -27,24 +27,45 @@ enum SelectionProvider {
         /// 抓取时刻的前台 App。「替换选中文本」时切回它再模拟 ⌘V，
         /// 否则结果会粘到 KoK 自己（或用户后来切过去的 App）身上
         var sourceApp: NSRunningApplication?
+        var writeBackTarget: WriteBackTarget?
         
         var isEmpty: Bool { text == nil && image == nil }
     }
     
     /// 单选文本最多带这么多字符，避免一次全选把请求撑爆
     static let maxTextLength = 20_000
+
+    // 系统剪贴板只有一份。旧任务即便被取消，也先等已发出的复制操作完成恢复。
+    private static var borrowingClipboard = false
     
     /// 模拟 ⌘C 抓取选中内容；没选中任何东西时返回空 Capture。
     /// - Parameter timeout: 等待剪贴板变化的最长时间
     static func capture(timeout: TimeInterval = 0.6) async -> Capture {
+        let originalApp = NSWorkspace.shared.frontmostApplication
+        while borrowingClipboard {
+            do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return Capture() }
+        }
+        guard !Task.isCancelled, let originalApp,
+              NSWorkspace.shared.frontmostApplication == originalApp else { return Capture() }
+        borrowingClipboard = true
+        defer { borrowingClipboard = false }
+        let capture = await Task { @MainActor in
+            await captureOnce(from: originalApp, timeout: timeout)
+        }.value
+        guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication == originalApp else { return Capture() }
+        return capture
+    }
+
+    private static func captureOnce(from sourceApp: NSRunningApplication, timeout: TimeInterval) async -> Capture {
+        guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture() }
         let pasteboard = NSPasteboard.general
         let before = pasteboard.changeCount
         // 借剪贴板之前先留一份，读完选中内容再还回去
         let snapshot = ClipboardSnapshot(pasteboard)
         let trusted = AXIsProcessTrusted()
         let started = Date()
-        let sourceApp = NSWorkspace.shared.frontmostApplication
-        Diagnostics.log("capture: 来源App=\(sourceApp?.localizedName ?? "?")")
+        let origin = WriteBackTarget.capture(in: sourceApp)
+        Diagnostics.log("capture: 来源App=\(sourceApp.localizedName ?? "?")")
         
         // 先看一眼「按快捷键之前」剪贴板里有没有 KoK 自己刚写进去的图片（例如 ⌥C 截图）。
         // 只认自己写的：用户很久以前复制的图片不能被当成这次的上下文。
@@ -54,14 +75,20 @@ enum SelectionProvider {
                         + "  按之前有自己写的图片=\(existingOwnImage != nil ? "是" : "否")")
         Diagnostics.log("capture: 剪贴板类型 = \(pasteboardTypes(pasteboard))")
         
+        guard NSWorkspace.shared.frontmostApplication == sourceApp,
+              pasteboard.changeCount == before, !IsSecureEventInputEnabled() else { return Capture() }
         postCopyCommand()
         
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if pasteboard.changeCount != before {
+                guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture() }
                 let capturedChangeCount = pasteboard.changeCount
                 var capture = read(from: pasteboard)
                 capture.sourceApp = sourceApp
+                if !capture.truncated, let text = capture.text, origin?.matches(source: text) == true {
+                    capture.writeBackTarget = origin
+                }
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 Diagnostics.log("capture: 剪贴板已变  \(ms)ms  changeCount=\(before)→\(capturedChangeCount)"
                                 + "  文本=\(capture.text?.count ?? 0)字  图片=\(capture.image != nil ? "有" : "无")")
@@ -90,7 +117,7 @@ enum SelectionProvider {
             return Capture(text: nil, image: existingOwnImage.image, label: existingOwnImage.label, sourceApp: sourceApp)
         }
         
-        return Capture(sourceApp: sourceApp)
+        return Capture(sourceApp: sourceApp, writeBackTarget: origin?.isCaret == true ? origin : nil)
     }
     
     private static func pasteboardTypes(_ pasteboard: NSPasteboard) -> String {

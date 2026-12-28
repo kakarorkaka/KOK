@@ -27,6 +27,7 @@ final class FunctionKeyMonitor {
     private var localMonitor: Any?
 
     private var physicalFnDown = false
+    private(set) var fnKeyDownCount: UInt32 = 0
     private var isEnabled = false
 
     private init() {}
@@ -192,6 +193,7 @@ final class FunctionKeyMonitor {
             )
         case .keyDown:
             guard keyCode == Int64(kVK_Function) else { return }
+            fnKeyDownCount &+= 1
             update(isFnDown: true, otherModifiersDown: otherModifiersDown, source: source)
         case .keyUp:
             guard keyCode == Int64(kVK_Function) else { return }

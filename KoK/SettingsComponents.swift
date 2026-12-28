@@ -35,51 +35,29 @@ enum KOKSettingsWindow {
 
 // MARK: - 页头
 
-struct SettingsPageHeader: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title)
-                    .font(KOKType.pageTitle)
-                    .foregroundStyle(KOKColor.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(KOKType.pageSubtitle)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            }
-
-            Spacer(minLength: 12)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// 页头固定在顶部，内容滚动；四页共用同一套边距与最大宽度。
+/// 五个设置页使用相同的固定标题，说明只保留在相关操作旁。
 struct SettingsPage<Content: View>: View {
     let title: String
-    let subtitle: String
     private let content: Content
     private let scrollTarget: Binding<String?>?
     @State private var isConsumingScroll = false
 
     init(
         _ title: String,
-        subtitle: String,
         scrollTarget: Binding<String?>? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
-        self.subtitle = subtitle
         self.scrollTarget = scrollTarget
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsPageHeader(title: title, subtitle: subtitle)
+            Text(title)
+                .font(KOKType.pageTitle)
+                .foregroundStyle(KOKColor.ink)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
                 .padding(.top, 38)
                 .padding(.bottom, 4)
@@ -372,13 +350,13 @@ struct SettingsPermissionRow: View {
     let title: String
     let granted: Bool
     var grantedText: String = "已授权"
-    var actionTitle: String = "去授权"
+    var actionTitle: String = "授权"
     var action: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(granted ? KOKColor.success : KOKColor.warning)
                 .frame(width: 20)
                 .contentTransition(.symbolEffect(.replace))

@@ -33,7 +33,7 @@ struct VoiceDictationMetric: Codable, Identifiable {
     let rawChars: Int?
     let finalChars: Int?
 
-    /// 从按下到松开/再次按 Fn（包含犹豫时间，不等于真实说话时长）。
+    /// 从录音器就绪到松开/再次按 Fn（不等于真实说话时长）。
     let speechDuration: TimeInterval?
     /// 松开到系统语音识别结束。
     let sttLatency: TimeInterval?
@@ -47,6 +47,11 @@ struct VoiceDictationMetric: Codable, Identifiable {
     let usedAI: Bool
     let aiApplied: Bool
     let disabledThinking: Bool?
+
+    // 单调时钟、单位秒。HUD 指标仅表示请求显示或状态更新，不等于屏幕首帧。
+    var hudRequestLatency: TimeInterval?
+    var recorderReadyLatency: TimeInterval?
+    var finishFeedbackLatency: TimeInterval?
 }
 
 struct VoiceMetricsSummary {

@@ -2,7 +2,7 @@
 """把一个新版本合并进 Sparkle appcast。
 
 用法：
-    merge_appcast.py <appcast 路径> <版本> <构建号> <下载地址前缀> '<签名属性>'
+    merge_appcast.py <appcast 路径> <版本> <构建号> <下载地址前缀> '<签名属性>' [最低 macOS 版本]
 
 签名属性是 `sign_update` 的原始输出，例如：
     sparkle:edSignature="abc==" length="123456"
@@ -28,13 +28,13 @@ CHANNEL_HEAD = """<?xml version="1.0" encoding="utf-8"?>
 CHANNEL_TAIL = "  </channel>\n</rss>\n"
 
 
-def build_item(version: str, build: str, base: str, signature: str) -> str:
+def build_item(version: str, build: str, base: str, signature: str, minimum: str = '15.7') -> str:
     return f"""    <item>
       <title>KoK {version}</title>
       <pubDate>{formatdate(localtime=False, usegmt=True)}</pubDate>
       <sparkle:version>{build}</sparkle:version>
       <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <sparkle:minimumSystemVersion>{minimum}</sparkle:minimumSystemVersion>
       <enclosure url="{base}/KoK-{version}.dmg"
                  sparkle:version="{build}"
                  sparkle:shortVersionString="{version}"
@@ -44,7 +44,7 @@ def build_item(version: str, build: str, base: str, signature: str) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) != 6:
+    if len(sys.argv) not in (6, 7):
         print(__doc__)
         return 2
 
@@ -64,7 +64,7 @@ def main() -> int:
             continue  # 同版本旧条目丢弃
         kept.append(item.strip())
 
-    new_item = build_item(version, build, base, signature)
+    new_item = build_item(version, build, base, signature, *sys.argv[6:])
     body = CHANNEL_HEAD + new_item + "\n" + "\n".join(kept) + "\n" + CHANNEL_TAIL
 
     xml.dom.minidom.parseString(body)  # 校验：写坏了直接抛异常

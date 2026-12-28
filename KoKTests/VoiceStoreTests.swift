@@ -39,6 +39,8 @@ final class VoiceStoreTests: XCTestCase {
         XCTAssertEqual(store.terms, ["KoK"])
 
         XCTAssertTrue(store.add("OpenAI"))
+        XCTAssertTrue(store.contextualStrings().isEmpty, "识别之前不得默认提交个人词条")
+        store.appliesToSpeech = true
         XCTAssertEqual(store.contextualStrings(limit: 1), ["KoK"])
 
         let reloaded = keep(VoiceDictionaryStore(defaults: defaults))

@@ -1,0 +1,8 @@
+[
+  {"id":"v01","file":"v01.m4a","targetApp":"备忘录","reference":"今天用 SwiftUI 做一个菜单栏工具。","prefix":"今天","terms":["SwiftUI"]},
+  {"id":"v02","file":"v02.m4a","targetApp":"备忘录","reference":"GitHub 上的 pull request 请在周五前看完。","prefix":"GitHub","terms":["GitHub","pull request"]},
+  {"id":"v03","file":"v03.m4a","targetApp":"备忘录","reference":"把 JSON 里的 API 地址改成 HTTPS。","prefix":"把","terms":["JSON","API","HTTPS"]},
+  {"id":"v04","file":"v04.m4a","targetApp":"备忘录","reference":"OpenAI 和 DeepSeek 分别返回了什么？","prefix":"OpenAI","terms":["OpenAI","DeepSeek"]},
+  {"id":"v05","file":"v05.m4a","targetApp":"备忘录","reference":"记一下，Docker 构建失败时先看日志。","prefix":"记一下","terms":["Docker"]},
+  {"id":"v06","file":"v06.m4a","targetApp":"备忘录","reference":"请在 Xcode 里打开 KoK，再切到 Safari。","prefix":"请在","terms":["Xcode","KoK","Safari"]}
+]

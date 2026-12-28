@@ -35,12 +35,12 @@ final class BuiltinRelayIntegrationTests: XCTestCase {
 
         var output = ""
         for try await chunk in LLMClient().stream(
-            messages: [ChatMessage(role: .user, content: "Reply with the single word pong")],
+            messages: [ChatMessage(role: .user, content: "Translate into Chinese, translation only: See you next Friday.")],
             using: config
         ) {
             output += chunk
         }
-        XCTAssertFalse(output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        XCTAssertTrue(output.contains("五"), "Expected a Chinese translation of Friday")
     }
 
     func testLiveUsage() async throws {

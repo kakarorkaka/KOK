@@ -162,13 +162,73 @@ final class DesignContrastTests: XCTestCase {
         return rep
     }
 
+    func testTranslationActionsAtNarrowAndDefaultWidths() throws {
+        func capture(_ model: ChatViewModel, name: String, width: Int, height: Int, scheme: ColorScheme) throws {
+            let size = CGSize(width: width, height: height)
+            let rep = try XCTUnwrap(renderHosted(ChatView(viewModel: model).environment(\.colorScheme, scheme), size: size))
+            XCTAssertEqual(rep.size, size)
+            if let folder = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
+                let output = URL(fileURLWithPath: folder).appendingPathComponent("actions-\(name).png")
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: output)
+            }
+        }
+        let source = "Could we move the meeting to Friday?"
+        for editable in [false, true] {
+            let model = ChatViewModel()
+            model.activeAction = .translate
+            var card = ChatMessage(role: .assistant, parts: [.text("我们能把会议改到周五吗？")],
+                transformSource: source, transformActionId: ChatAction.translate.rawValue)
+            #if DEBUG
+            if editable { card.replacementTarget = .preview(source: source) }
+            #endif
+            model.messages = [card]
+            model.adoptLatestTransformCardAsCurrent()
+            for width in [360, 408, 480] {
+                let name = (editable ? "editable-" : "") + String(width)
+                try capture(model, name: name, width: width, height: 220, scheme: .dark)
+                try capture(model, name: "light-" + name, width: width, height: 220, scheme: .light)
+                // 窗口两侧各 12pt，卡片内边距各 16pt。比较复制前后真实按钮栏布局。
+                let available = CGFloat(width - 56)
+                var measurements: [CGSize] = []
+                for copied in [false, true] {
+                    let actions = TranslationActionBar(message: card, isCurrent: true, copied: copied,
+                        isSpeaking: false, showRetry: true, onReplace: {}, onCopy: {},
+                        onRetranslate: {}, onSpeak: {}, onAskFollowUp: {})
+                    XCTAssertEqual(actions.offersReplacement, card.canReplaceSource)
+                    let renderer = ImageRenderer(content: actions)
+                    renderer.proposedSize = ProposedViewSize(width: available, height: nil)
+                    let size = try XCTUnwrap(renderer.nsImage).size
+                    XCTAssertLessThanOrEqual(size.width, available)
+                    XCTAssertLessThanOrEqual(size.height, 30)
+                    measurements.append(size)
+                }
+                XCTAssertEqual(measurements.first, measurements.last)
+            }
+            if !editable {
+                model.beginTypedQuestion()
+                model.input = "这里的 move 是什么意思？"
+                try capture(model, name: "followup", width: 480, height: 420, scheme: .dark)
+            }
+        }
+    }
+
     func testSettingsTabsRenderWithoutCrashing() throws {
+        if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
+            let router = SettingsRouter.shared
+            let previous = router.tab
+            defer { router.tab = previous }
+            router.tab = .general
+            let rep = try XCTUnwrap(renderHosted(SettingsView().environment(\.colorScheme, .light),
+                                                 size: CGSize(width: 1080, height: 720)))
+            let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("settings-general.png"))
+        }
         let tabs: [(String, AnyView)] = [
-            ("通用设置", AnyView(GeneralSettingsPage())),
-            ("权限及偏好", AnyView(PermissionsPreferencesPage())),
-            ("模型配置", AnyView(ModelConfigPage())),
-            ("个人数据", AnyView(PersonalDataPage())),
-            ("高级", AnyView(AdvancedSettingsTab())),
+            (SettingsTab.general.title, AnyView(GeneralSettingsPage())),
+            (SettingsTab.permissions.title, AnyView(PermissionsPage())),
+            (SettingsTab.models.title, AnyView(ModelConfigPage())),
+            (SettingsTab.personal.title, AnyView(PersonalDataPage())),
+            (SettingsTab.advanced.title, AnyView(AdvancedSettingsTab())),
         ]
         for (name, view) in tabs {
             let rep = renderHosted(view, size: CGSize(width: 900, height: 700))

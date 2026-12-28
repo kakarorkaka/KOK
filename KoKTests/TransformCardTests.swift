@@ -141,7 +141,7 @@ final class TransformCardTests: XCTestCase {
 
     // MARK: - 正常完成：可以替换、也进历史
 
-    func testCompletedCardCanBeReplacedAndIsArchived() async throws {
+    func testCompletedCardWithoutOriginCanBeCopiedAndIsArchived() async throws {
         viewModel.transformStreamProvider = { _, _, _ in
             AsyncThrowingStream { continuation in
                 continuation.yield("你好，世界")
@@ -154,7 +154,8 @@ final class TransformCardTests: XCTestCase {
 
         let card = try XCTUnwrap(lastCard)
         XCTAssertNil(card.transformState, "正常完成的卡片没有收尾标记")
-        XCTAssertTrue(card.canReplaceSource)
+        XCTAssertFalse(card.canReplaceSource)
+        XCTAssertTrue(card.canCopyContent)
         XCTAssertEqual(viewModel.history.count, 1)
         XCTAssertEqual(viewModel.history.first?.outputText, "你好，世界")
     }

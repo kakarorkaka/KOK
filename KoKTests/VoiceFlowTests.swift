@@ -134,6 +134,49 @@ final class VoiceFlowTests: XCTestCase {
 
     // MARK: - #12 语音提问：直接发送 / 关闭自动发送时放进输入框等确认
 
+    func testInterruptedQuestionIsNotAutoSentAndRemainsEditable() {
+        UserDefaults.standard.set(true, forKey: "voice_chat_auto_send")
+        fakeVoice.errorMessage = "连接中断"
+        viewModel.stageVoiceResult(spoken: "只识别了半句", captured: nil, reachedLimit: false)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertEqual(viewModel.input, "只识别了半句")
+        XCTAssertEqual(viewModel.voiceError, "连接中断")
+        viewModel.cancelVoiceSession()
+        XCTAssertEqual(viewModel.input, "只识别了半句")
+    }
+
+    func testEmptyFinalDoesNotErasePartialTranscript() async {
+        let service = VoiceInputService()
+        service.debugConfigure(transcript: "Hello，周五见", level: 0.3)
+        let text = await service.finishSession { " \n" }
+        XCTAssertEqual(text, "Hello，周五见")
+        XCTAssertNotNil(service.errorMessage)
+        XCTAssertEqual(service.audioLevel, 0)
+    }
+
+    func testLateResultAfterCancelCannotOverwriteNewSession() async {
+        let service = VoiceInputService()
+        service.debugConfigure(transcript: "第一轮部分内容", level: 0.3)
+        let text = await service.finishSession {
+            service.cancel()
+            service.debugConfigure(transcript: "新一轮", level: 0.6)
+            return "第一轮迟到的结果"
+        }
+        XCTAssertTrue(text.isEmpty)
+        XCTAssertEqual(service.transcript, "新一轮")
+        XCTAssertEqual(service.audioLevel, 0.6)
+        XCTAssertNil(service.errorMessage)
+    }
+
+    func testFinishedTextCanCorrectInterimTranscript() async {
+        let service = VoiceInputService()
+        service.debugConfigure(transcript: "一长段被识别器更正的临时文本", level: 0.1)
+        let text = await service.finishSession { "  更正后  " }
+        XCTAssertEqual(text, "更正后")
+        XCTAssertEqual(service.transcript, "更正后")
+        XCTAssertNil(service.errorMessage)
+    }
+
     func testReleasingVoiceStagesTranscriptInsteadOfSending() async throws {
         fakeVoice.scriptedTranscript = " 帮我看看这段代码 "
         let sent = Counter()

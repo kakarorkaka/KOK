@@ -4,12 +4,7 @@
 //
 //  个人词典 / 术语表：人名、项目缩写、产品名、领域术语。
 //
-//  同一份词表会同时用于：
-//  - SFSpeechRecognizer 的 contextualStrings（帮助识别）；
-//  - AI 整理的系统提示词（帮助保留正确拼写）；
-//  - 翻译 / 对话 / 总结 / 润色 / 整页 OCR 的系统提示词（术语表块）。
-//
-//  「一处维护，处处生效」：术语只在「设置 ▸ 个人 ▸ 个人词典」里维护。
+//  文本处理按本轮输入匹配，语音识别需在听到内容前传入热词，因此单独授权。
 //
 
 import Combine
@@ -32,16 +27,26 @@ final class VoiceDictionaryStore: ObservableObject {
     private static let starterSeedKey = "voice_dictionary_starter_seeded_v1"
     /// 术语表是否也注入翻译 / 对话 / OCR 的提示词。默认开，可在个人页关掉。
     static let appliesToTextKey = "glossary_applies_to_text"
+    private static let speechKey = "glossary_speech_hints_enabled"
+    nonisolated static let speechTermLimit = 24
     /// 注入提示词时最多带多少个词，避免长词表拖慢首字、挤占上下文。
     static let promptTermLimit = 30
 
     @Published private(set) var terms: [String]
+    @Published var appliesToText: Bool {
+        didSet { defaults.set(appliesToText, forKey: Self.appliesToTextKey) }
+    }
+    @Published var appliesToSpeech: Bool {
+        didSet { defaults.set(appliesToSpeech, forKey: Self.speechKey) }
+    }
 
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.terms = defaults.stringArray(forKey: Self.storageKey) ?? []
+        self.appliesToText = defaults.object(forKey: Self.appliesToTextKey) as? Bool ?? true
+        self.appliesToSpeech = defaults.bool(forKey: Self.speechKey)
     }
 
     @discardableResult
@@ -78,23 +83,22 @@ final class VoiceDictionaryStore: ObservableObject {
         defaults.set(true, forKey: Self.starterSeedKey)
     }
 
-    /// 给语音识别做 contextualStrings 提示：自定义词优先，限制总数。
-    func contextualStrings(limit: Int = 24) -> [String] {
-        Array(terms.prefix(max(0, limit)))
+    /// 识别前不存在可匹配的原文，默认不提供任何个人词。限制设在这里而不是依靠调用方。
+    func contextualStrings(limit: Int = speechTermLimit) -> [String] {
+        guard appliesToSpeech else { return [] }
+        return Array(terms.prefix(min(Self.speechTermLimit, max(0, limit))))
     }
 
     // MARK: - 术语表（翻译 / 对话 / OCR）
 
-    /// 术语表是否注入文本类提示词。
-    var appliesToText: Bool {
-        get { defaults.object(forKey: Self.appliesToTextKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.appliesToTextKey) }
+    func polishTerms(matching text: String) -> [String] {
+        guard appliesToText else { return [] }
+        return Glossary.matchingTerms(in: text, terms: terms, limit: Self.promptTermLimit)
     }
 
-    /// 注入系统提示词的术语表块；关闭、没有词或只有起步词时返回 nil。
-    func promptBlock() -> String? {
-        guard appliesToText else { return nil }
-        let selected = Array(terms.prefix(Self.promptTermLimit))
+    /// 仅在原文包含相关词条时才增加提示词。
+    func promptBlock(matching text: String) -> String? {
+        let selected = polishTerms(matching: text)
         guard !selected.isEmpty else { return nil }
         return Glossary.promptBlock(terms: selected)
     }

@@ -142,7 +142,7 @@ final class ConversationRestoreTests: XCTestCase {
 
     // MARK: - 正常完成的卡片：重启后仍可替换、仍显示完整
 
-    func testRestoredCompletedCardStaysReplaceable() async throws {
+    func testRestoredCompletedCardCanCopyButNeverReplace() async throws {
         let first = makeViewModel()
         first.transformStreamProvider = { _, _, _ in
             AsyncThrowingStream { continuation in
@@ -160,7 +160,8 @@ final class ConversationRestoreTests: XCTestCase {
         let card = try XCTUnwrap(restored.messages.last(where: { $0.transformSource != nil }))
         XCTAssertNil(card.transformState, "正常完成的卡片重启后必须仍然是完整状态")
         XCTAssertEqual(card.content, "你好，世界")
-        XCTAssertTrue(card.canReplaceSource, "正常完成的译文卡重启后必须还能替换回原文")
+        XCTAssertFalse(card.canReplaceSource, "重启后无法确认原选区，只能复制")
+        XCTAssertTrue(card.canCopyContent)
         XCTAssertEqual(restored.currentTransformCardId, card.id, "恢复后最近的译文卡仍是当前卡片")
         XCTAssertTrue(restored.hasTransformCard)
     }
@@ -271,7 +272,8 @@ final class ConversationRestoreTests: XCTestCase {
 
         let card = try XCTUnwrap(restored.messages.first { $0.transformSource != nil })
         XCTAssertNil(card.transformState, "完整完成的卡片不受影响")
-        XCTAssertTrue(card.canReplaceSource)
+        XCTAssertTrue(card.canCopyContent)
+        XCTAssertFalse(card.canReplaceSource)
     }
 
     // MARK: - 状态字段类型不对：保守降级

@@ -8,8 +8,7 @@
 //  发送 16k 单声道 PCM，服务端用 slice_type=1 回非稳态结果、slice_type=2
 //  回稳态结果，发 {"type":"end"} 后等 final=1。
 //
-//  接入只在用户明确选择「混元 ASR 3.0」时走这条路：录音会发送到腾讯云，
-//  默认的「系统」引擎仍然完全在本机识别。
+//  内置服务和自带腾讯云账号均使用此路径。系统识别不经过此模块。
 //
 
 import AVFoundation
@@ -97,7 +96,7 @@ enum TencentHyASRError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingConfiguration:
-            return "还没有配置腾讯云语音识别：请在「设置 ▸ 模型配置 ▸ 语音配置」填写 AppID、SecretID 和 SecretKey"
+            return "还没有配置腾讯云语音识别：请在「设置 ▸ 服务 ▸ 语音识别」填写 AppID、SecretID 和 SecretKey"
         case .invalidConfiguration:
             return "腾讯云语音识别配置不完整，请检查 AppID、SecretID 和 SecretKey"
         case .connectionFailed(let detail):
@@ -121,7 +120,7 @@ enum TencentHyASRError: LocalizedError {
     static func handshakeMessage(code: Int, message: String) -> String {
         // 腾讯云换引擎名期间会短暂拒绝某个 engine_model_type，这句话对用户没有意义。
         if message.lowercased().contains("engine_model_type") {
-            return "腾讯云拒绝了这次连接：云端语音识别只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 模型配置 ▸ 语音配置」切到「系统（本机）」"
+            return "腾讯云拒绝了这次连接：云端语音识别只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 服务 ▸ 语音识别」切到「系统（本机）」"
         }
         switch code {
         case 4001:
@@ -174,7 +173,7 @@ enum TencentHyASRNetwork {
 /// 再 Base64 + URL 编码。签名原文里的参数值不编码，实际请求的 query 要编码。
 enum TencentHyASRSigner {
     static let host = "asr.cloud.tencent.com"
-    static let engineModel = "Hy-ASR"
+    nonisolated static let engineModel = "Hy-ASR"
     /// 腾讯云 2026-12-14 改名前的引擎名；新名字被拒时用它重试一次。
     static let legacyEngineModel = "Hy-ASR-3.0-preview"
     static let urlLifetime: TimeInterval = 3600
@@ -401,7 +400,16 @@ final class TencentHyASRLiveSession {
         self.socket = socket
         socket.resume()
 
+        // 让音频格式准备和连接握手重叠。未确认握手前不启动麦克风，也不发送音频。
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.channelCount > 0, inputFormat.sampleRate > 0 else {
+            cleanup()
+            throw TencentHyASRError.noInputDevice
+        }
+        let converter = TencentHyASRPCM16Converter()
         let first = try await receiveHandshake(socket)
+        try Task.checkCancellation()
         guard let object = try? JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any] else {
             throw TencentHyASRError.connectionFailed("握手返回了无法解析的数据")
         }
@@ -415,15 +423,13 @@ final class TencentHyASRLiveSession {
 
         startOutbound(socket)
 
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard inputFormat.channelCount > 0, inputFormat.sampleRate > 0 else {
+        // 握手期间有可能换了输入设备。绝不能用失效的格式安装 tap。
+        let currentFormat = inputNode.outputFormat(forBus: 0)
+        guard currentFormat.channelCount > 0, currentFormat.sampleRate > 0 else {
             cleanup()
             throw TencentHyASRError.noInputDevice
         }
-
-        let converter = TencentHyASRPCM16Converter()
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: currentFormat) { [weak self] buffer, _ in
             if let pcm = converter.convert(buffer) {
                 Task { @MainActor [weak self] in
                     self?.accept(pcm: pcm)
@@ -461,9 +467,10 @@ final class TencentHyASRLiveSession {
         outboundContinuation?.finish()
 
         let deadline = Date().addingTimeInterval(3)
-        while !finalReceived, Date() < deadline {
+        while !finalReceived, !Task.isCancelled, Date() < deadline {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
+        guard !Task.isCancelled else { cancel(); return "" }
         if !finalReceived {
             onError?("腾讯云语音识别收尾超时，已使用已经收到的文字")
         }
@@ -476,6 +483,10 @@ final class TencentHyASRLiveSession {
 
     func cancel() {
         isFinishing = true
+        finalReceived = true
+        onTranscript = nil
+        onAudioLevel = nil
+        onError = nil
         stopAudio()
         outboundContinuation?.finish()
         outboundTask?.cancel()
@@ -564,7 +575,7 @@ final class TencentHyASRLiveSession {
             do {
                 message = try await socket.receive()
             } catch {
-                if !Task.isCancelled, !isFinishing, !finalReceived {
+                if !Task.isCancelled, !finalReceived {
                     fail("腾讯云语音识别连接中断：\(error.localizedDescription)")
                 }
                 return
@@ -602,10 +613,12 @@ final class TencentHyASRLiveSession {
     }
 
     private func fail(_ message: String) {
-        if !isFinishing {
-            onError?(message)
-        }
+        guard !finalReceived else { return }
         finalReceived = true
+        onError?(message)
+        // 已经无法拿到后续识别结果，及时释放麦克风并保留此前的转写。
+        stopAudio()
+        close()
     }
 
     private func close() {

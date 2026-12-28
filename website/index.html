@@ -1,288 +1,183 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KoK — 选中就译，按住就问，开口就落字</title>
-<meta name="description" content="KoK 是不离开当前 App 的桌面语言副驾：选中就译，按住就问，开口就落字。macOS 原生。">
-<meta name="color-scheme" content="light dark">
-<style>
-  :root {
-    --bg: #fbfaf8;
-    --surface: #ffffff;
-    --ink: #1d1d1b;
-    --ink-2: #55534d;
-    --ink-3: #8a877f;
-    --line: #e6e2da;
-    --accent: #d93a30;
-    --accent-soft: #fbeeeb;
-    --radius: 14px;
-    --maxw: 940px;
-  }
-  @media (prefers-color-scheme: dark) {
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KoK — Mac 上的划词翻译与语音输入</title>
+  <meta name="description" content="选中文字，按 ⌘2 查看译文。在当前应用里追问、替换原文，或按 Fn 用语音输入。KoK 是一款开源的 Mac 工具。">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <style>
     :root {
-      --bg: #141413;
-      --surface: #1c1c1a;
-      --ink: #f2f0ec;
-      --ink-2: #b9b5ad;
-      --ink-3: #8a877f;
-      --line: #2c2b28;
-      --accent: #ff6a5e;
-      --accent-soft: #2a1c1a;
+      --paper: #faf9f6;
+      --ink: #222220;
+      --muted: #615f59;
+      --line: #dfddd6;
+      --accent: #b84035;
+      --shadow: #35271721;
     }
-  }
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-          "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
-  a { color: inherit; }
-  code, kbd {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: .9em;
-  }
-  code { overflow-wrap: anywhere; }
-  kbd {
-    display: inline-block;
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-bottom-width: 2px;
-    border-radius: 6px;
-    background: var(--surface);
-    white-space: nowrap;
-  }
-
-  header { padding: 20px 0; }
-  header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: .01em; }
-  .mark {
-    width: 26px; height: 26px; border-radius: 7px;
-    background: #22221f; color: #fff;
-    display: grid; place-items: center;
-    font-weight: 700; font-size: 15px;
-  }
-  nav a { color: var(--ink-2); text-decoration: none; margin-left: 18px; font-size: 14px; }
-  nav a:hover { color: var(--ink); }
-  @media (max-width: 640px) {
-    header .wrap { flex-wrap: wrap; row-gap: 8px; }
-    nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-    nav a { margin-left: 0; }
-  }
-
-  .hero { padding: 64px 0 40px; }
-  .eyebrow { color: var(--accent); font-size: 13px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
-  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.12; letter-spacing: -.02em; margin: 14px 0 18px; font-weight: 700; }
-  .lede { font-size: clamp(17px, 2.2vw, 20px); color: var(--ink-2); max-width: 34em; margin: 0 0 28px; }
-  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  .btn {
-    display: inline-block; padding: 12px 22px; border-radius: 999px;
-    background: var(--ink); color: var(--bg); text-decoration: none; font-weight: 600;
-  }
-  .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
-  .btn:hover { opacity: .88; }
-  .note { color: var(--ink-3); font-size: 13px; margin-top: 14px; }
-
-  section { padding: 44px 0; border-top: 1px solid var(--line); }
-  h2 { font-size: 26px; letter-spacing: -.01em; margin: 0 0 22px; }
-  h3 { font-size: 17px; margin: 0 0 6px; }
-  p { margin: 0 0 12px; color: var(--ink-2); }
-
-  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
-  .card .num { color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .06em; }
-  .steps { margin: 10px 0 0; padding: 0; list-style: none; color: var(--ink-2); font-size: 14.5px; }
-  .steps li { padding: 3px 0; }
-
-  table { width: 100%; border-collapse: collapse; font-size: 15px; }
-  /* 窄屏下表格自己横向滚动，不把整页撑宽 */
-  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--ink-3); font-weight: 600; font-size: 13px; letter-spacing: .04em; }
-  td:first-child { white-space: nowrap; width: 96px; }
-
-  .flow { display: grid; gap: 12px; }
-  .flow .row { display: grid; grid-template-columns: 140px 1fr; gap: 14px; align-items: start;
-               background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
-  .flow .where { font-weight: 650; }
-  .flow .what { color: var(--ink-2); font-size: 14.5px; }
-  @media (max-width: 560px) { .flow .row { grid-template-columns: 1fr; } }
-
-  .price { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-  .price .amount { font-size: 28px; font-weight: 700; margin: 6px 0 2px; }
-  .price ul { margin: 10px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 14.5px; }
-
-  details { border-bottom: 1px solid var(--line); padding: 14px 0; }
-  summary { cursor: pointer; font-weight: 600; }
-  details p { margin: 10px 0 0; }
-
-  footer { padding: 36px 0 60px; color: var(--ink-3); font-size: 13px; }
-  footer a { color: var(--ink-2); }
-</style>
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #191918;
+        --ink: #f8f6ef;
+        --muted: #c0bdb4;
+        --line: #3a3936;
+        --accent: #ff897c;
+        --shadow: #0007;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0 auto;
+      padding-inline: clamp(20px, 6vw, 72px);
+      max-width: 1200px;
+      color: var(--ink);
+      background: var(--paper);
+      font: 17px/1.8 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    img { display: block; max-width: 100%; height: auto; }
+    a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .3em; }
+    a:hover { color: var(--accent); }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; }
+    header, footer, nav, .brand, .actions {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px;
+    }
+    header, footer { justify-content: space-between; font-size: 14px; color: var(--muted); }
+    header { padding-block: 24px; }
+    header a, footer a { text-decoration: none; padding-block: 8px; }
+    .brand { color: var(--ink); gap: 8px; font-size: 21px; font-weight: 650; letter-spacing: -.04em; }
+    section {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      align-items: center;
+      gap: 44px 8%;
+      padding-block: clamp(64px, 8vw, 104px);
+      border-bottom: 1px solid var(--line);
+    }
+    h1, h2, p { margin: 0; }
+    h1, h2 { font-weight: 600; letter-spacing: -.035em; line-height: 1.25; }
+    h1 { font-size: clamp(44px, 5.6vw, 68px); }
+    h1 span { color: var(--accent); }
+    h2 { font-size: clamp(28px, 3vw, 36px); }
+    p { color: var(--muted); margin-top: 18px; max-width: 23em; text-wrap: pretty; }
+    kbd { font: 550 .95em system-ui, sans-serif; color: var(--ink); white-space: nowrap; }
+    .actions { margin-top: 32px; font-size: 15px; }
+    .download {
+      display: inline-flex; align-items: center; gap: 10px; border-radius: 9px;
+      padding: 11px 20px; background: var(--ink); color: var(--paper);
+      font-weight: 550; text-decoration: none;
+    }
+    .download:hover { background: var(--accent); color: var(--paper); }
+    .system { margin-top: 12px; font-size: 14px; max-width: none; }
+    dialog {
+      width: min(90vw, 880px); color: var(--ink); background: var(--paper);
+      border: 0; border-radius: 14px; padding: clamp(12px, 2vw, 22px);
+    }
+    dialog::backdrop { background: #121210ad; }
+    dialog form { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    dialog h2 { font-size: 18px; }
+    dialog button { color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+    video { display: block; width: 100%; height: auto; max-height: 63vh; background: #191918; border-radius: 6px; }
+    dialog p { font-size: 14px; max-width: none; margin-top: 12px; }
+    .shot { justify-self: center; filter: drop-shadow(0 15px 22px var(--shadow)); }
+    .question { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+    .question img { grid-area: 1 / 1; }
+    .info { align-items: start; }
+    .info h2 { font-size: 24px; }
+    .info p { max-width: 28em; font-size: 16px; }
+    .info a { display: inline-block; margin-top: 15px; font-size: 15px; }
+    footer { padding-block: 26px 44px; }
+    @media (max-width: 760px) {
+      section, .question { grid-template-columns: minmax(0, 1fr); padding-block: 54px; }
+      .question img { grid-area: auto; }
+      header { padding-block: 16px; }
+      nav { gap: 16px; }
+      main { max-width: 480px; margin-inline: auto; }
+      .shot { filter: drop-shadow(0 8px 12px var(--shadow)); }
+    }
+  </style>
 </head>
 <body>
-
-<header>
-  <div class="wrap">
-    <div class="brand"><span class="mark">K</span> KoK</div>
-    <nav>
-      <a href="#how">怎么用</a>
+  <header>
+    <div class="brand"><img src="assets/icon.png" width="38" height="38" alt="">KoK</div>
+    <nav aria-label="主导航">
+      <a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a>
       <a href="#privacy">隐私</a>
-      <a href="#price">价格</a>
-      <a href="#faq">常见问题</a>
+      <a href="https://github.com/kakarorkaka/KOK">GitHub ↗</a>
     </nav>
-  </div>
-</header>
-
-<main class="wrap">
-
-  <div class="hero">
-    <div class="eyebrow">macOS 原生 · 桌面语言副驾</div>
-    <h1>选中就译，按住就问，<br>开口就落字。</h1>
-    <p class="lede">不离开当前 App，就把外语读懂，并把回复写对。翻译、追问、听写围着同一段上下文工作，最后写回你现在的位置。</p>
-    <div class="cta">
-      <a class="btn" href="https://github.com/kakarorkaka/KOK/releases/latest">下载 macOS 版</a>
-      <a class="btn ghost" href="https://github.com/kakarorkaka/KOK">查看源码</a>
-    </div>
-    <p class="note">需要 macOS 15.7 及以上，支持 Apple 芯片与 Intel。另有功能受限的 Windows 预览版。</p>
-  </div>
-
-  <section id="scenes">
-    <h2>三个最常见的场景</h2>
-    <div class="grid">
-      <div class="card">
-        <div class="num">01</div>
-        <h3>读懂一封外文邮件</h3>
-        <ul class="steps">
-          <li>选中正文，按 <kbd>⌘2</kbd> 看译文</li>
-          <li>在卡片上点「继续问」，直接问怎么回</li>
-          <li>回到回复框，按住 <kbd>⌘3</kbd> 说中文想法</li>
-          <li>回答整理成书面语，按 <kbd>⌘↩</kbd> 插回光标处</li>
-        </ul>
+  </header>
+  <main>
+    <section id="download">
+      <div>
+        <h1>随处翻译<span>。</span></h1>
+        <p>选中文字，按 <kbd>⌘2</kbd> 查看译文。<br>在支持替换的编辑器里，按 <kbd>⌘↩</kbd> 改写选区。</p>
+        <div class="actions">
+          <a class="download" href="https://api.openvoice.top/updates/downloads/KoK-5.29.dmg" download>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v11m-4-4 4 4 4-4M3 14v3h14v-3"/></svg>
+            下载 KoK
+          </a>
+          <a id="play-demo" href="assets/demo.mp4">观看示例 · 12 秒</a>
+        </div>
+        <p class="system">KoK 5.29 · DMG 6.9 MB · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v5.29">GitHub 备用</a><br>macOS 15.7 及以上 · Apple 芯片与 Intel</p>
       </div>
-      <div class="card">
-        <div class="num">02</div>
-        <h3>看不懂的报错</h3>
-        <ul class="steps">
-          <li>选中报错，按 <kbd>⌘2</kbd> 翻译</li>
-          <li>按住 <kbd>⌘3</kbd> 用中文追问</li>
-          <li>回答直接给出能照做的步骤</li>
-        </ul>
+      <img class="shot" src="assets/translation.png" width="480" height="240" alt="在 KoK 浮窗里翻译一封调整会议时间的邮件">
+    </section>
+    <section class="question" id="how">
+      <div>
+        <h2>提前，还是推迟？</h2>
+        <p>邮件里写着 <span lang="en">move the meeting up</span>。看完译文，直接追问「move up 是提前还是推迟？」不用再复制一遍原文。</p>
+        <p>也可以选中文字，按住 <kbd>⌘3</kbd> 说出问题。</p>
       </div>
-      <div class="card">
-        <div class="num">03</div>
-        <h3>截图里的文字</h3>
-        <ul class="steps">
-          <li>按 <kbd>⌥C</kbd> 框选并标注</li>
-          <li>把截图作为上下文带进提问</li>
-          <li>整页 OCR 翻译，或继续追问</li>
-        </ul>
+      <img class="shot" src="assets/ask.png" width="460" height="420" alt="KoK 提问窗口中的对话和输入框" loading="lazy">
+    </section>
+    <section>
+      <div>
+        <h2>把回复说出来。</h2>
+        <p>点进回复框，按一下 <kbd>Fn</kbd> 开始说话，再按一下结束。识别出的文字会插入光标所在的位置。</p>
       </div>
-    </div>
-  </section>
-
-  <section id="how">
-    <h2>怎么用</h2>
-    <div class="scroll">
-    <table>
-      <thead><tr><th>快捷键</th><th>做什么</th></tr></thead>
-      <tbody>
-        <tr><td><kbd>⌘2</kbd></td><td>翻译选中的内容，译文可一键替换回原处</td></tr>
-        <tr><td><kbd>⌘3</kbd></td><td>点按打开提问；按住说话，选中内容自动作为上下文</td></tr>
-        <tr><td><kbd>Fn</kbd></td><td>说话落字：识别后整理成书面语，直接插入当前光标</td></tr>
-        <tr><td><kbd>⌥C</kbd></td><td>截图、标注、整页 OCR 翻译</td></tr>
-        <tr><td><kbd>⌥L</kbd></td><td>朗读选中的文字</td></tr>
-        <tr><td><kbd>⌘↩</kbd></td><td>把结果写回原处；来源 App 里按 <kbd>⌘Z</kbd> 可撤销</td></tr>
-        <tr><td><kbd>⌘C</kbd> / <kbd>⌘R</kbd></td><td>复制结果 / 重新翻译</td></tr>
-      </tbody>
-    </table>
-    </div>
-    <p class="note">所有快捷键都可以在「设置 ▸ 通用设置」里改成任意组合键。如果按了完全没反应，多半是这个组合已被别的 App 占用，换一个组合即可。</p>
-  </section>
-
-  <section id="privacy">
-    <h2>你的内容去了哪里</h2>
-    <div class="flow">
-      <div class="row">
-        <div class="where">你的 Mac</div>
-        <div class="what">选中的文字、截图、语音历史、个人词典都只存在本机，可导出、可删除。对话记录默认不保存，需要时可在设置里开启。朗读用本机系统语音，不消耗模型额度。</div>
+      <img class="shot" src="assets/voice.png" width="380" height="140" alt="KoK 录音时的语音浮窗" loading="lazy">
+    </section>
+    <section class="info" id="privacy">
+      <div>
+        <h2>开源与费用</h2>
+        <p>KoK 开源，内置服务每天提供免费额度。你也可以使用自己的 API Key，费用按所选服务商的规则计算。</p>
+        <a href="https://github.com/kakarorkaka/KOK">查看源代码 ↗</a>
       </div>
-      <div class="row">
-        <div class="where">内置服务</div>
-        <div class="what">用内置服务时，文本经 <code>api.openvoice.top</code> 转发给模型服务商。服务端不保存请求正文，日志里只有计数。</div>
+      <div>
+        <h2>哪些内容会发送出去？</h2>
+        <p>历史记录保存在 Mac 上。翻译和提问时，相关文字、启用的术语表内容和附图可能发给模型服务商。云端识别还会把录音发给语音服务商。</p>
+        <a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">阅读隐私说明 ↗</a>
       </div>
-      <div class="row">
-        <div class="where">语音识别</div>
-        <div class="what">录音由你的 Mac 直连识别服务；我们的服务器只签发临时地址，看不到也听不到音频。也可以切回系统自带的识别，不经过我们的服务器。</div>
-      </div>
-      <div class="row">
-        <div class="where">自带 Key</div>
-        <div class="what">随时可以换成自己的服务商（DeepSeek、OpenAI、Gemini、DeepL 等），内容直接发给你选的那一家，不经过我们。</div>
-      </div>
-    </div>
-  </section>
-
-  <section id="price">
-    <h2>价格</h2>
-    <div class="price">
-      <div class="card">
-        <h3>免费版</h3>
-        <div class="amount">¥0</div>
-        <ul>
-          <li>内置服务每日额度，开箱即用</li>
-          <li>也可以填自己的 API Key，不占额度</li>
-          <li>翻译、提问、听写、截图全部可用</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>Pro</h3>
-        <div class="amount">即将上线</div>
-        <ul>
-          <li>更高的内置额度</li>
-          <li>更多整理能力与优先支持</li>
-          <li>上线前不收费，现在用不到</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section id="faq">
-    <h2>常见问题</h2>
-    <details>
-      <summary>需要自己填 API Key 吗？</summary>
-      <p>不需要。首次启动自带内置服务，直接就能用。想用别的模型时，再在设置里添加自己的服务商。</p>
-    </details>
-    <details>
-      <summary>支持哪些系统？</summary>
-      <p>macOS 15.7 及以上（Apple 芯片与 Intel）。Windows 有预览版，功能受限，正在冻结维护。</p>
-    </details>
-    <details>
-      <summary>写回原处会覆盖我原来的内容吗？</summary>
-      <p>翻译卡片的「替换原处」会覆盖你选中的那段文字，这是它的用途；在来源 App 里按 <kbd>⌘Z</kbd> 可以撤销。问答回答只有在来源 App 里没有选区时才提供「插入光标」，不会覆盖任何东西。</p>
-    </details>
-    <details>
-      <summary>我的内容会被用来训练模型吗？</summary>
-      <p>我们不保存请求正文。上游服务商如何使用数据，以其官方政策为准；用自带 Key 时，数据只发给你选的那一家。</p>
-    </details>
-    <details>
-      <summary>遇到问题怎么反馈？</summary>
-      <p>在 <a href="https://github.com/kakarorkaka/KOK/issues">GitHub Issues</a> 提交，附上「设置 ▸ 高级 ▸ 导出诊断信息…」生成的文件（不含 API Key、转写文字、对话内容与词条）。</p>
-    </details>
-  </section>
-
-</main>
-
-<footer>
-  <div class="wrap">
-    <p>KoK · <a href="https://github.com/kakarorkaka/KOK">GitHub</a> · <a href="https://github.com/kakarorkaka/KOK/releases/latest">下载</a></p>
-    <p>粤ICP备2026216163号-1</p>
-  </div>
-</footer>
-
+    </section>
+  </main>
+  <footer>
+    <nav aria-label="页脚">
+      <a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a>
+      <a href="https://github.com/kakarorkaka/KOK/issues">反馈问题</a>
+    </nav>
+    <a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a>
+  </footer>
+  <dialog id="demo" aria-labelledby="demo-title">
+    <form method="dialog">
+      <h2 id="demo-title">划词翻译与追问 · 12 秒</h2>
+      <button type="submit" autofocus>关闭</button>
+    </form>
+    <video controls playsinline preload="none" width="1280" height="800" aria-label="从翻译邮件到追问词义的无声演示" aria-describedby="demo-text" src="assets/demo.mp4">
+      <a href="assets/demo.mp4">下载无声示例视频</a>
+    </video>
+    <p id="demo-text">开发版示例：选中 <span lang="en">Can we move the meeting up to Friday?</span>，按 <kbd>⌘2</kbd> 翻译，再追问。这里的 <span lang="en">move up</span> 指把会议提前到周五。</p>
+  </dialog>
+  <script>
+    const demo = document.getElementById('demo');
+    const video = demo.querySelector('video');
+    document.getElementById('play-demo').addEventListener('click', (event) => {
+      if (!demo.showModal || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      demo.showModal();
+      video.play().catch(() => { /* Native controls remain available. */ });
+    });
+    demo.addEventListener('close', () => video.pause());
+  </script>
 </body>
 </html>

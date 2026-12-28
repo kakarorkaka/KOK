@@ -17,6 +17,7 @@ enum EngineTester {
     /// 发一条测试请求：DeepL 真翻一句，其余发 pong。
     /// 返回的文案里带往返耗时，成功失败都带。
     static func test(
+        modelID: UUID = UUID(),
         name: String,
         type: EngineConfig.EngineType,
         apiURL: String,
@@ -25,7 +26,7 @@ enum EngineTester {
         modelDisplayName: String
     ) async -> Outcome {
         let config = EngineConfig(
-            id: UUID(),
+            id: modelID,
             name: name,
             type: type,
             apiURL: apiURL,
@@ -34,28 +35,34 @@ enum EngineTester {
             isEnabled: true
         )
         
+        return await test(config, displayName: modelDisplayName)
+    }
+
+    static func test(_ config: EngineConfig, displayName: String) async -> Outcome {
         let started = CFAbsoluteTimeGetCurrent()
         do {
-            let summary: String
-            if type == .deepL {
+            let text: String
+            if config.type == .deepL {
                 let result = try await UnifiedTranslationService().translate(
                     text: "hello",
                     to: TranslationTarget(code: "ZH", languageName: "Simplified Chinese", sourceName: "English"),
                     using: config
                 )
-                summary = "翻译正常：\(result.text.prefix(20))"
+                text = result.text
             } else {
-                let text = try await LLMClient().complete(
+                text = try await LLMClient().complete(
                     messages: [ChatMessage(role: .user, content: "Reply with the single word: pong")],
                     using: config
                 )
-                summary = "连接正常：\(text.prefix(20))"
+            }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ServiceError.emptyResponse(config.name)
             }
             let ms = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            return Outcome(succeeded: true, message: "\(summary) · \(modelDisplayName) · \(ms) ms")
+            return Outcome(succeeded: true, message: "连接正常 · \(displayName) · \(ms) ms")
         } catch {
             let ms = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            return Outcome(succeeded: false, message: "\(error.localizedDescription)（\(ms) ms）")
+            return Outcome(succeeded: false, message: "\(ServiceError.safeSummary(for: error))（\(ms) ms）")
         }
     }
 }

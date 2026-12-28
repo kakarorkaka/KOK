@@ -2,8 +2,7 @@
 //  PersonalSettingsView.swift
 //  KoK
 //
-//  设置 ▸ 个人：我的语音足迹、历史、词典与本机保存。
-//  最上面是“语音足迹”的情绪价值；下面是能找回、管理和清理的我的数据。
+//  设置 ▸ 历史与词典
 //
 
 import AppKit
@@ -89,7 +88,7 @@ struct PersonalSectionsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("只删除本机记录，不可恢复；不保存录音。")
+            Text("仅删除本机记录，无法恢复。")
         }
         .confirmationDialog(
             "清空全部语音历史？",
@@ -99,7 +98,7 @@ struct PersonalSectionsView: View {
             Button("清空", role: .destructive) { history.clear() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("只删除本机记录，不可恢复；不保存录音。")
+            Text("仅删除本机记录，无法恢复。")
         }
         .alert(
             "删除词条「\(dictionaryTermToDelete ?? "")」？",
@@ -115,7 +114,7 @@ struct PersonalSectionsView: View {
             }
             Button("取消", role: .cancel) { dictionaryTermToDelete = nil }
         } message: { _ in
-            Text("之后识别和 AI 整理不再使用这个词，需要时可以重新添加。")
+            Text("语音识别和文本处理将不再使用此词条。")
         }
         .alert(
             "删除这条语音记录？",
@@ -131,7 +130,7 @@ struct PersonalSectionsView: View {
             }
             Button("取消", role: .cancel) { historyEntryToDelete = nil }
         } message: { _ in
-            Text("只从本机历史移除这一条，录音从未保存。")
+            Text("仅删除本机记录，无法恢复。")
         }
         .alert("关闭并删除已保存的对话？", isPresented: $confirmingDisableKeepConversation) {
             Button("关闭并删除", role: .destructive) {
@@ -140,7 +139,7 @@ struct PersonalSectionsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("关闭后不再保存或恢复对话；本机已经保存的这一段会一起删除。")
+            Text("本机对话存档将被删除，之后不再保存或恢复对话。")
         }
     }
 
@@ -150,7 +149,7 @@ struct PersonalSectionsView: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(
                 "最近语音",
-                hint: history.entries.isEmpty ? "仅存本机" : "\(history.entries.count) 条 · 仅存本机",
+                hint: history.entries.isEmpty ? nil : "\(history.entries.count) 条",
                 actionTitle: "清空历史",
                 actionIsDestructive: true,
                 actionDisabled: history.entries.isEmpty
@@ -162,8 +161,8 @@ struct PersonalSectionsView: View {
                 if history.entries.isEmpty {
                     SettingsRawRow {
                         Text(historyRetentionDays == 0
-                             ? "现在设为不保存语音记录，可在下面的「保存与清理」里修改。"
-                             : "还没有语音输入记录")
+                             ? "语音历史已关闭"
+                             : "暂无语音记录")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkMuted)
                     }
@@ -184,6 +183,7 @@ struct PersonalSectionsView: View {
                                     copyHistory()
                                 } label: {
                                     Label("复制全部", systemImage: "doc.on.doc")
+                                        .fontWeight(.regular)
                                 }
                                 .buttonStyle(KOKLinkButtonStyle())
                                 .disabled(history.entries.isEmpty)
@@ -191,7 +191,8 @@ struct PersonalSectionsView: View {
                                 Button {
                                     exportHistoryToFile()
                                 } label: {
-                                    Label("导出到文件…", systemImage: "square.and.arrow.down")
+                                    Label("导出全部…", systemImage: "square.and.arrow.down")
+                                        .fontWeight(.regular)
                                 }
                                 .buttonStyle(KOKLinkButtonStyle())
                                 .disabled(history.entries.isEmpty)
@@ -203,6 +204,7 @@ struct PersonalSectionsView: View {
                                         confirmingDeleteFilteredHistory = true
                                     } label: {
                                         Label("删除这 \(filteredHistoryEntries.count) 条", systemImage: "trash")
+                                            .fontWeight(.regular)
                                     }
                                     .buttonStyle(KOKLinkButtonStyle(color: KOKColor.danger))
                                     .disabled(filteredHistoryEntries.isEmpty)
@@ -235,9 +237,9 @@ struct PersonalSectionsView: View {
                                     HStack(spacing: 5) {
                                         Text(showingAllHistory
                                              ? "收起"
-                                             : "显示全部 \(history.entries.count) 条")
+                                             : "显示全部 \(filteredHistoryEntries.count) 条")
                                         Image(systemName: showingAllHistory ? "chevron.up" : "chevron.down")
-                                            .font(.system(size: 9, weight: .semibold))
+                                            .font(.system(size: 9, weight: .regular))
                                     }
                                     .frame(maxWidth: .infinity)
                                 }
@@ -247,7 +249,7 @@ struct PersonalSectionsView: View {
                     }
                 }
             }
-            SettingsNote("只保存最终文字、来源 App 和时间，不保存录音；超过保留时间会自动清理。导出的内容只写到你选的位置，不会上传。")
+            SettingsNote("本机仅保存最终文字、来源 App 和时间，不保存录音。导出时不上传。")
         }
     }
 
@@ -255,7 +257,7 @@ struct PersonalSectionsView: View {
 
     private var dictionarySection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("个人词典", hint: "保存在本机")
+            SettingsSectionHeader("个人词典", hint: "本机保存")
             SettingsCard {
                 VStack(spacing: 0) {
                     SettingsRawRow {
@@ -270,6 +272,7 @@ struct PersonalSectionsView: View {
                                 addTerm()
                             } label: {
                                 Label("添加", systemImage: "plus")
+                                    .fontWeight(.regular)
                             }
                             .buttonStyle(KOKSubtleButtonStyle())
                             .disabled(trimmedNewTerm.isEmpty || dictionary.terms.count >= VoiceDictionaryStore.maxTerms)
@@ -278,17 +281,28 @@ struct PersonalSectionsView: View {
 
                     SettingsRowDivider()
                     SettingsToggleRow(
-                        "用于翻译、对话与整页翻译",
-                        subtitle: "把这些词作为术语表写进提示词，专有名词在各入口保持一致",
-                        isOn: glossaryBinding
+                        "翻译、提问与听写整理",
+                        subtitle: "仅向模型发送文本中出现的词条，最多 \(VoiceDictionaryStore.promptTermLimit) 个。",
+                        isOn: $dictionary.appliesToText
+                    )
+                    SettingsRowDivider()
+                    SettingsToggleRow(
+                        "语音识别",
+                        subtitle: "识别前向所选服务发送前 \(VoiceDictionaryStore.speechTermLimit) 个词条，包括未说出的词。",
+                        isOn: $dictionary.appliesToSpeech
                     )
 
                     if dictionary.terms.isEmpty {
                         SettingsRowDivider()
                         SettingsRawRow {
-                            Text("还没有自定义词")
-                                .font(KOKType.caption)
-                                .foregroundStyle(KOKColor.inkMuted)
+                            HStack {
+                                Text("暂无词条")
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkMuted)
+                                Spacer()
+                                Button("从剪贴板导入", action: importDictionaryFromClipboard)
+                                    .buttonStyle(KOKLinkButtonStyle())
+                            }
                         }
                     } else {
                         SettingsRowDivider()
@@ -307,6 +321,7 @@ struct PersonalSectionsView: View {
                                     importDictionaryFromClipboard()
                                 } label: {
                                     Label("从剪贴板导入", systemImage: "doc.on.clipboard")
+                                        .fontWeight(.regular)
                                 }
                                 .buttonStyle(KOKLinkButtonStyle())
 
@@ -314,6 +329,7 @@ struct PersonalSectionsView: View {
                                     copyDictionary()
                                 } label: {
                                     Label("复制全部", systemImage: "doc.on.doc")
+                                        .fontWeight(.regular)
                                 }
                                 .buttonStyle(KOKLinkButtonStyle())
 
@@ -324,6 +340,7 @@ struct PersonalSectionsView: View {
                                         deleteFilteredDictionaryTerms()
                                     } label: {
                                         Label("删除这 \(filteredDictionaryTerms.count) 个", systemImage: "trash")
+                                            .fontWeight(.regular)
                                     }
                                     .buttonStyle(KOKLinkButtonStyle(color: KOKColor.danger))
                                     .disabled(filteredDictionaryTerms.isEmpty)
@@ -363,7 +380,7 @@ struct PersonalSectionsView: View {
                             }
                         }
 
-                        if dictionary.terms.count > collapsedDictionaryCount {
+                        if filteredDictionaryTerms.count > collapsedDictionaryCount {
                             SettingsRowDivider()
                             SettingsRawRow(verticalPadding: 8) {
                                 Button {
@@ -372,9 +389,9 @@ struct PersonalSectionsView: View {
                                     HStack(spacing: 5) {
                                         Text(showingAllDictionary
                                              ? "收起"
-                                             : "显示全部 \(dictionary.terms.count) 个词")
+                                             : "显示全部 \(filteredDictionaryTerms.count) 个词")
                                         Image(systemName: showingAllDictionary ? "chevron.up" : "chevron.down")
-                                            .font(.system(size: 9, weight: .semibold))
+                                            .font(.system(size: 9, weight: .regular))
                                     }
                                     .frame(maxWidth: .infinity)
                                 }
@@ -384,7 +401,7 @@ struct PersonalSectionsView: View {
                     }
                 }
             }
-            SettingsNote("最多 \(VoiceDictionaryStore.maxTerms) 个词；语音识别、AI 整理和文本类请求都会用到。导入按行拆分，重复词会自动跳过。")
+            SettingsNote("最多 \(VoiceDictionaryStore.maxTerms) 个词。导入时每行一词，自动去重。")
         }
     }
 
@@ -392,10 +409,10 @@ struct PersonalSectionsView: View {
 
     private var storageSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("保存与清理", hint: "只保存在本机")
+            SettingsSectionHeader("保存与清理")
             SettingsCard {
                 VStack(spacing: 0) {
-                    SettingsRow("保留语音历史") {
+                    SettingsRow("语音历史保留期限", subtitle: "自动删除超期记录") {
                         Picker("", selection: $historyRetentionDays) {
                             ForEach(VoiceHistoryRetention.allCases) { retention in
                                 Text(retention.title).tag(retention.rawValue)
@@ -404,7 +421,7 @@ struct PersonalSectionsView: View {
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .fixedSize()
-                        .accessibilityLabel("保留语音历史")
+                        .accessibilityLabel("语音历史保留期限")
                         .onChange(of: historyRetentionDays) { _, _ in
                             history.pruneIfNeeded()
                         }
@@ -412,12 +429,12 @@ struct PersonalSectionsView: View {
                     SettingsRowDivider()
                     SettingsToggleRow(
                         "退出后保留当前对话",
-                        subtitle: "打开后存到本机，下次启动恢复",
+                        subtitle: "仅存本机，下次启动时恢复，不保存截图和参考图。",
                         isOn: keepConversationBinding
                     )
                 }
             }
-            SettingsNote("语音只存最终文字、来源 App 和时间，不保存录音；截图和参考图不会保存。点「新对话」会清空当前对话，并在 6 秒内可以撤销。")
+            SettingsNote("「新对话」会清空当前对话，6 秒内可撤销。")
         }
     }
 
@@ -445,7 +462,7 @@ struct PersonalSectionsView: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader("语音足迹", hint: "最近 28 周")
             VoiceFootprintCard(stats: stats)
-            SettingsNote("只统计语音输入的天数，不记录转写文字；全部在本机。")
+            SettingsNote("使用次数仅在本机统计，不含转写文字。")
         }
     }
 
@@ -468,13 +485,6 @@ struct PersonalSectionsView: View {
 
 
     // MARK: - 导入 / 导出 / 批量
-
-    private var glossaryBinding: Binding<Bool> {
-        Binding(
-            get: { dictionary.appliesToText },
-            set: { dictionary.appliesToText = $0 }
-        )
-    }
 
     private func copyHistory() {
         guard KOKClipboard.copy(history.exportText()) else { return }
@@ -623,12 +633,6 @@ private struct VoiceFootprintCard: View {
                     .font(.system(size: 9))
                     .foregroundStyle(KOKColor.inkMuted)
                 Spacer()
-            }
-
-            if stats.maxDayCount == 0 {
-                Text("开始说话后，这里会按天亮起来。")
-                    .font(.system(size: 10))
-                    .foregroundStyle(KOKColor.inkMuted)
             }
         }
         .padding(18)

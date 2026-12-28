@@ -93,7 +93,11 @@ class PanelController: NSObject, NSWindowDelegate {
     }
     
     func installContent<V: View>(_ view: V) {
-        panel?.contentView = NSHostingView(rootView: view)
+        // The controller owns the window frame. Long text must wrap or scroll,
+        // never promote its intrinsic size to an NSWindow minimum.
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        panel?.contentView = host
     }
     
     // MARK: - 显示 / 隐藏
@@ -197,6 +201,10 @@ class PanelController: NSObject, NSWindowDelegate {
         // Esc 关闭；其余快捷键交给子类（翻译卡片的 ⌘↩ / ⌘C / ⌘R）
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            // 选字期间 Esc / 回车 / 组合键归输入法，不能关闭面板或覆盖原文。
+            if let editor = self.panel?.firstResponder as? NSTextView, editor.hasMarkedText() {
+                return event
+            }
             
             if event.keyCode == 53 {
                 if let onEscape = self.onEscape {

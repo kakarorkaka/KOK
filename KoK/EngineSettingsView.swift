@@ -7,7 +7,7 @@
 //  与旧版的区别：
 //  - 两层结构：服务商（凭据）→ 模型（勾选），API Key 只填一次
 //  - 主视图沿用设置页的纸面分组；写透式自动保存，没有「保存」按钮
-//  - 「译 / 聊」两个小标签直接标明该模型用于哪个用途，取代原先混乱的多种状态
+//  - 「翻译 / 提问」标明默认模型
 //  - 接口地址、协议等实现细节收进「高级」
 //
 
@@ -21,10 +21,15 @@ struct ProviderManagerView: View {
     let onClose: () -> Void
 
     @ObservedObject var manager = EngineManager.shared
-    @State private var selectedProviderId: UUID? = EngineManager.shared.providers.first?.id
+    @State private var selectedProviderId: UUID?
     @State private var showingAdd = false
     @State private var providerToDelete: Provider?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(initialProviderID: UUID? = nil, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        _selectedProviderId = State(initialValue: initialProviderID ?? EngineManager.shared.providers.first?.id)
+    }
 
     private var selectedProvider: Provider? {
         guard let id = selectedProviderId else { return nil }
@@ -111,7 +116,7 @@ struct ProviderManagerView: View {
             }
             Button("取消", role: .cancel) {}
         } message: { provider in
-            Text("会连同 \(provider.models.count) 个模型一起移除，且不可撤销；正在使用它的用途会改用其它可用模型。")
+            Text("将同时删除 \(provider.models.count) 个模型，无法撤销。相关功能会切换到其他可用模型。")
         }
     }
 
@@ -122,7 +127,7 @@ struct ProviderManagerView: View {
             ScrollView {
                 VStack(spacing: 2) {
                     if manager.providers.isEmpty {
-                        Text("还没有服务商")
+                        Text("暂无服务商")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkMuted)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -149,7 +154,7 @@ struct ProviderManagerView: View {
                     showingAdd = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12, weight: .regular))
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(IconButtonStyle())
@@ -160,7 +165,7 @@ struct ProviderManagerView: View {
                     providerToDelete = selectedProvider
                 } label: {
                     Image(systemName: "minus")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12, weight: .regular))
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(IconButtonStyle())
@@ -194,15 +199,8 @@ struct ProviderManagerView: View {
         VStack(spacing: 12) {
             Spacer(minLength: 70)
             Image(systemName: "server.rack")
-                .font(.system(size: 32, weight: .medium))
+                .font(.system(size: 32, weight: .regular))
                 .foregroundStyle(KOKColor.inkMuted.opacity(0.55))
-            Text("还没有配置服务商")
-                .font(KOKType.title)
-                .foregroundStyle(KOKColor.ink)
-            Text("填一把 API Key，勾选要用的模型即可。")
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-                .multilineTextAlignment(.center)
             Button("添加服务商") { showingAdd = true }
                 .buttonStyle(KOKPrimaryButtonStyle())
             Spacer()
@@ -238,7 +236,7 @@ private struct ProviderRow: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 9))
                                 .foregroundStyle(KOKColor.warning)
-                                .help("还没有填 API Key")
+                                .help("缺少 API Key")
                         }
                     }
                     Text(provider.summary)
@@ -328,7 +326,7 @@ private struct ProviderDetailView: View {
                                 .buttonStyle(KOKSubtleButtonStyle())
                                 .fixedSize()
                                 .disabled(testState == .running || !canTest)
-                                .help(testMissingReason ?? "发一条测试请求，验证 Key 和模型可用")
+                                .help(testMissingReason ?? "测试连接，可能消耗额度")
                         }
                     }
 
@@ -352,9 +350,7 @@ private struct ProviderDetailView: View {
                     }
                 }
             }
-            SettingsNote(provider.type == .deepL
-                 ? "Key 形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx。"
-                 : "所有模型共用这把 Key。")
+            if canTest { SettingsNote("测试连接可能消耗额度。") }
 
             // ── 备注与链接 ─────────────────────────────────────
             SettingsSectionHeader("备注与链接")
@@ -390,7 +386,6 @@ private struct ProviderDetailView: View {
                     }
                 }
             }
-            SettingsNote("备注会显示在左侧列表上。")
 
             // ── 模型 ──────────────────────────────────────────
             if provider.type != .deepL {
@@ -399,7 +394,7 @@ private struct ProviderDetailView: View {
                     VStack(spacing: 0) {
                         if provider.models.isEmpty {
                             SettingsRawRow {
-                                Text("还没有模型。")
+                                Text("暂无模型")
                                     .font(KOKType.caption)
                                     .foregroundStyle(KOKColor.inkMuted)
                             }
@@ -433,16 +428,16 @@ private struct ProviderDetailView: View {
                                 Button {
                                     showingFetchModels = true
                                 } label: {
-                                    Label("从服务商获取", systemImage: "arrow.down.circle")
+                                    Label("获取模型", systemImage: "arrow.down.circle").fontWeight(.regular)
                                 }
                                 .buttonStyle(KOKLinkButtonStyle())
                                 .disabled(!provider.hasAPIKey)
-                                .help(provider.hasAPIKey ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key")
+                                .help(provider.hasAPIKey ? "获取可用模型" : "缺少 API Key")
 
                                 Button {
                                     showingAddModel = true
                                 } label: {
-                                    Label("手动添加", systemImage: "plus")
+                                    Label("手动添加", systemImage: "plus").fontWeight(.regular)
                                 }
                                 .buttonStyle(KOKLinkButtonStyle())
                             }
@@ -450,7 +445,6 @@ private struct ProviderDetailView: View {
                         }
                     }
                 }
-                SettingsNote("只有勾选的模型会出现在服务选择里；「译」「聊」设为对应用途的默认。")
             }
 
             // ── 高级 ──────────────────────────────────────────
@@ -463,24 +457,21 @@ private struct ProviderDetailView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 10, weight: .regular))
                                 .foregroundStyle(KOKColor.inkSecondary)
                                 .rotationEffect(.degrees(isAdvancedExpanded ? 90 : 0))
                                 .kokAnimation(KOKMotion.state, value: isAdvancedExpanded)
-                            Text("高级")
+                            Text("接口地址与协议")
                                 .font(KOKType.control)
                                 .foregroundStyle(KOKColor.ink)
                             Spacer(minLength: 8)
-                            Text("接口地址与协议")
-                                .font(KOKType.caption)
-                                .foregroundStyle(KOKColor.inkMuted)
                         }
                         .padding(.horizontal, KOKSettings.rowPaddingH)
                         .padding(.vertical, KOKSettings.rowPaddingV)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("高级")
+                    .accessibilityLabel("接口地址与协议")
                     .accessibilityValue(isAdvancedExpanded ? "已展开" : "已折叠")
 
                     if isAdvancedExpanded {
@@ -515,7 +506,7 @@ private struct ProviderDetailView: View {
                         if provider.type == .gemini {
                             SettingsRowDivider()
                             SettingsRawRow {
-                                Text("地址里的 {{MODEL}} 会被替换成所选模型 ID。")
+                                Text("{{MODEL}} 代表所选模型 ID。")
                                     .font(KOKType.caption)
                                     .foregroundStyle(KOKColor.inkMuted)
                             }
@@ -530,7 +521,7 @@ private struct ProviderDetailView: View {
             SettingsCard {
                 SettingsToggleRow(
                     "启用此服务商",
-                    subtitle: "关闭后，其下所有模型都不可用。",
+                    subtitle: "关闭后停用该服务商的所有模型",
                     isOn: Binding(
                         get: { provider.isEnabled },
                         set: { value in mutate { $0.isEnabled = value } }
@@ -587,7 +578,7 @@ private struct ProviderDetailView: View {
             }
             Button("取消", role: .cancel) { modelToDelete = nil }
         } message: { _ in
-            Text("会从服务商里移除这个模型；正在使用它的用途会改用其它可用模型。")
+            Text("相关功能会切换到其他可用模型。")
         }
     }
     
@@ -656,10 +647,10 @@ private struct ProviderDetailView: View {
     /// 还缺什么才能测试。按钮灰着时必须说清楚，否则用户会反复点、以为按钮坏了。
     private var testMissingReason: String? {
         if keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "测试需要先填 API Key"
+            return "缺少 API Key"
         }
         if provider.type != .deepL && provider.enabledModels.isEmpty {
-            return "测试需要至少启用一个模型（先「从服务商获取」或「手动添加」）"
+            return "测试需启用至少一个模型"
         }
         return nil
     }
@@ -675,6 +666,7 @@ private struct ProviderDetailView: View {
         
         testTask = Task { @MainActor in
             let outcome = await EngineTester.test(
+                modelID: model?.id ?? UUID(),
                 name: provider.name,
                 type: provider.type,
                 apiURL: provider.apiURL,
@@ -730,11 +722,11 @@ private struct ModelRow: View {
             
             Spacer(minLength: 8)
             
-            chip("译", active: isTranslationDefault, help: "设为翻译默认") {
+            chip("翻译", active: isTranslationDefault, help: "设为默认翻译模型") {
                 onUseForTranslation()
             }
             if supportsChat {
-                chip("聊", active: isChatDefault, help: "设为对话默认") {
+                chip("提问", active: isChatDefault, help: "设为默认提问模型") {
                     onUseForChat()
                 }
             }
@@ -763,7 +755,7 @@ private struct ModelRow: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
-                .frame(width: 22, height: 20)
+                .frame(width: 34, height: 20)
                 .background(active ? KOKAccent.base : KOKColor.surfaceSubtle)
                 .foregroundStyle(active ? KOKAccent.onAccent : KOKColor.inkSecondary)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -800,7 +792,7 @@ private struct ModelEditorSheet: View {
             SettingsCard {
                 VStack(spacing: 0) {
                     SettingsFieldRow("显示名") {
-                        SettingsTextField(placeholder: "给你的模型起个名字", text: $name)
+                        SettingsTextField(text: $name)
                             .accessibilityLabel("显示名")
                     }
                     SettingsRowDivider()
@@ -810,8 +802,6 @@ private struct ModelEditorSheet: View {
                     }
                 }
             }
-            
-            SettingsNote("会原样发给接口，需与服务商文档一致。")
             
             HStack(spacing: 8) {
                 Spacer()
@@ -895,15 +885,10 @@ struct AddProviderSheet: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("添加服务商")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(KOKColor.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Text("选一个预设模板，填好 Key 后测试连接。")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            }
+            Text("添加服务商")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(KOKColor.ink)
+                .accessibilityAddTraits(.isHeader)
             
             SettingsCard {
                 VStack(spacing: 0) {
@@ -930,7 +915,7 @@ struct AddProviderSheet: View {
                     SettingsRowDivider()
 
                     SettingsFieldRow("名称") {
-                        SettingsTextField(placeholder: "给这个服务商起个名", text: $name)
+                        SettingsTextField(text: $name)
                             .accessibilityLabel("名称")
                     }
 
@@ -938,7 +923,7 @@ struct AddProviderSheet: View {
 
                     SettingsFieldRow("API Key") {
                         SettingsTextField(
-                            placeholder: template?.keyPlaceholder ?? "先选服务商，再填它的 API Key",
+                            placeholder: template?.keyPlaceholder ?? "",
                             text: $apiKey,
                             isSecure: true
                         )
@@ -969,20 +954,13 @@ struct AddProviderSheet: View {
                                 .truncationMode(.middle)
                         }
 
-                        if let note = template.note {
+                        if template.type == .deepL || template.type == .gemini {
                             SettingsRowDivider()
                             SettingsRawRow {
-                                Text(note)
+                                Text(template.type == .deepL ? "DeepL 仅支持翻译" : "{{MODEL}} 代表所选模型 ID。")
                                     .font(KOKType.caption)
                                     .foregroundStyle(KOKColor.inkSecondary)
                             }
-                        }
-                    } else {
-                        SettingsRowDivider()
-                        SettingsRawRow {
-                            Text("先选一个服务商，再填 Key。")
-                                .font(KOKType.caption)
-                                .foregroundStyle(KOKColor.inkMuted)
                         }
                     }
                 }
@@ -992,9 +970,7 @@ struct AddProviderSheet: View {
                 Button("测试连接") { runTest() }
                     .buttonStyle(KOKSubtleButtonStyle())
                     .disabled(!canTestConnection || testState == .running)
-                    .help(canTestConnection
-                          ? "发一条测试请求，验证 Key 和模型可用"
-                          : "先选服务商、填 API Key，并至少勾一个模型")
+                    .help(testMissingReason ?? "测试可能消耗额度")
                 
                 testStatusRow
                 Spacer(minLength: 0)
@@ -1002,10 +978,10 @@ struct AddProviderSheet: View {
             
             // 按钮灰着时必须有一行看得见的说明（macOS 上 disabled 控件通常不响应 hover，
             // tooltip 很可能根本不显示），并且要说清缺的是 Key 还是模型
-            if let reason = testMissingReason {
-                Label(reason, systemImage: "info.circle")
+            if template != nil {
+                Text(testMissingReason ?? "测试可能消耗额度。")
                     .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkMuted)
+                    .foregroundStyle(KOKColor.inkSecondary)
             }
             
             // 模型：可以先用预设列表，也可以直接从服务商拉取
@@ -1030,11 +1006,11 @@ struct AddProviderSheet: View {
                         Button {
                             fetchModels()
                         } label: {
-                            Label("获取模型", systemImage: "arrow.down.circle")
+                            Label("获取模型", systemImage: "arrow.down.circle").fontWeight(.regular)
                         }
                         .buttonStyle(KOKLinkButtonStyle())
                         .disabled(!canFetch || fetchState == .running)
-                        .help(canFetch ? "调用模型列表接口，自动发现可用模型" : "请先填写 API Key 和接口地址")
+                        .help(canFetch ? "获取可用模型" : "需要 API Key 和接口地址")
 
                         Spacer(minLength: 0)
                     }
@@ -1045,7 +1021,7 @@ struct AddProviderSheet: View {
 
                     if models.isEmpty {
                         SettingsRawRow {
-                            Text("点「获取模型」自动拉取，或稍后手动填写。")
+                            Text("暂无模型")
                                 .font(KOKType.caption)
                                 .foregroundStyle(KOKColor.inkMuted)
                         }
@@ -1162,10 +1138,10 @@ struct AddProviderSheet: View {
     
     /// 「测试连接」还缺什么：与详情页一致，说清缺的是服务商 / Key / 接口地址 / 模型
     private var testMissingReason: String? {
-        guard let template else { return "先选一个服务商" }
-        if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "测试需要先填 API Key" }
-        if isCustom && apiURL.isEmpty { return "测试需要先填接口地址" }
-        if template.type != .deepL && pickedModels.isEmpty { return "测试需要至少勾选一个模型" }
+        guard let template else { return "未选择服务商" }
+        if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "缺少 API Key" }
+        if isCustom && apiURL.isEmpty { return "缺少接口地址" }
+        if template.type != .deepL && pickedModels.isEmpty { return "测试需选择至少一个模型" }
         return nil
     }
     
@@ -1217,8 +1193,8 @@ struct AddProviderSheet: View {
                 models = (models + fresh).sorted { $0.id < $1.id }
                 selectedModels.formUnion(fresh.map(\.id))
                 fetchState = .ok(fresh.isEmpty
-                    ? "获取到 \(discovered.count) 个模型，都已在列表中"
-                    : "获取到 \(discovered.count) 个模型，新增 \(fresh.count) 个并已勾选")
+                    ? "没有新模型"
+                    : "已新增并选中 \(fresh.count) 个模型")
             } catch {
                 guard fetchToken == token else { return }
                 fetchState = .failed(error.localizedDescription)
@@ -1298,7 +1274,7 @@ struct FetchModelsSheet: View {
                 SettingsCard {
                     HStack(spacing: 8) {
                         ProgressView().scaleEffect(0.6)
-                        Text("正在调用模型列表接口…")
+                        Text("正在获取模型…")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkSecondary)
                     }
@@ -1312,9 +1288,6 @@ struct FetchModelsSheet: View {
                         Label(message, systemImage: "exclamationmark.triangle.fill")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.warning)
-                        Text("关掉后用「手动添加」。")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkMuted)
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
@@ -1323,7 +1296,7 @@ struct FetchModelsSheet: View {
             case .loaded:
                 if candidates.isEmpty {
                     SettingsCard {
-                        Text("返回的模型都已在列表里。")
+                        Text("没有新模型")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkSecondary)
                             .padding(14)
@@ -1331,7 +1304,7 @@ struct FetchModelsSheet: View {
                     }
                 } else {
                     SettingsSectionHeader(
-                        "发现 \(candidates.count) 个新模型",
+                        "新模型",
                         hint: "已选 \(selected.count)/\(candidates.count)",
                         actionTitle: selected.count == candidates.count ? "取消全选" : "全选"
                     ) {

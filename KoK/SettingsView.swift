@@ -12,18 +12,16 @@ import Carbon
 import ServiceManagement
 import ApplicationServices
 
-/// 设置分五页：通用设置 / 权限及偏好 / 模型配置 / 高级 / 个人数据。
-/// 侧栏只留这五个入口——每页只回答一件事，不再有「显示全部设置」这种模式开关。
 enum SettingsTab: String, Hashable, CaseIterable {
-    case general, permissions, models, advanced, personal
+    case general, models, permissions, personal, advanced
 
     var title: String {
         switch self {
-        case .general: return "通用设置"
-        case .permissions: return "权限及偏好"
-        case .models: return "模型配置"
+        case .general: return "通用"
+        case .permissions: return "权限"
+        case .models: return "服务"
         case .advanced: return "高级"
-        case .personal: return "个人数据"
+        case .personal: return "历史与词典"
         }
     }
 
@@ -31,9 +29,9 @@ enum SettingsTab: String, Hashable, CaseIterable {
         switch self {
         case .general: return "slider.horizontal.3"
         case .permissions: return "lock.shield"
-        case .models: return "cpu"
+        case .models: return "square.stack.3d.up"
         case .advanced: return "ellipsis.circle"
-        case .personal: return "person.crop.circle"
+        case .personal: return "clock.arrow.circlepath"
         }
     }
 }
@@ -65,7 +63,7 @@ struct SettingsView: View {
                     case .general:
                         GeneralSettingsPage()
                     case .permissions:
-                        PermissionsPreferencesPage()
+                        PermissionsPage()
                     case .models:
                         ModelConfigPage()
                     case .advanced:
@@ -109,16 +107,11 @@ private struct SettingsSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("KoK")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(KOKColor.chromeText)
-                Text("翻译与语音输入")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(KOKColor.chromeTextSecondary)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
+            Text("KoK")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(KOKColor.chromeText)
+                .padding(.horizontal, 22)
+                .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(spacing: 4) {
                 ForEach(SettingsTab.allCases, id: \.self) { tab in
@@ -165,9 +158,11 @@ private struct SettingsSidebarItem: View {
         Button { selection = tab } label: {
             HStack(spacing: 10) {
                 Image(systemName: tab.iconName)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .frame(width: 18, alignment: .center)
-                    .opacity(isSelected ? 0.96 : 0.70)
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 14, weight: .regular))
+                    .frame(width: 18, height: 18)
+                    .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
+                    .accessibilityHidden(true)
 
                 Text(tab.title)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))

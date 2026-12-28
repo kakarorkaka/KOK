@@ -2,9 +2,10 @@
 //  SettingsStructureTests.swift
 //  KoKTests
 //
-//  设置分五页：通用设置 / 权限及偏好 / 模型配置 / 高级 / 个人数据。
+//  设置分五页：通用 / 权限 / 服务 / 高级 / 历史与词典。
 //
 
+import AppKit
 import XCTest
 
 final class SettingsStructureTests: XCTestCase {
@@ -12,22 +13,25 @@ final class SettingsStructureTests: XCTestCase {
     func testFiveTabsInTheAgreedOrder() {
         XCTAssertEqual(
             SettingsTab.allCases,
-            [.general, .permissions, .models, .advanced, .personal],
+            [.general, .models, .permissions, .personal, .advanced],
             "侧栏只留这五个入口，顺序按约定"
         )
     }
 
     func testTabTitles() {
-        XCTAssertEqual(SettingsTab.general.title, "通用设置")
-        XCTAssertEqual(SettingsTab.permissions.title, "权限及偏好")
-        XCTAssertEqual(SettingsTab.models.title, "模型配置")
+        XCTAssertEqual(SettingsTab.general.title, "通用")
+        XCTAssertEqual(SettingsTab.permissions.title, "权限")
+        XCTAssertEqual(SettingsTab.models.title, "服务")
         XCTAssertEqual(SettingsTab.advanced.title, "高级")
-        XCTAssertEqual(SettingsTab.personal.title, "个人数据")
+        XCTAssertEqual(SettingsTab.personal.title, "历史与词典")
     }
 
     func testEveryTabHasIcon() {
+        var seen = Set<String>()
         for tab in SettingsTab.allCases {
-            XCTAssertFalse(tab.iconName.isEmpty)
+            XCTAssertTrue(seen.insert(tab.iconName).inserted)
+            XCTAssertFalse(tab.iconName.hasSuffix(".fill"))
+            XCTAssertNotNil(NSImage(systemSymbolName: tab.iconName, accessibilityDescription: nil), tab.title)
         }
     }
 

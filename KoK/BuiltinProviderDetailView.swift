@@ -44,36 +44,9 @@ struct BuiltinProviderDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("内置服务", hint: "免配置")
+            SettingsSectionHeader("内置服务")
             SettingsCard {
                 VStack(spacing: 0) {
-                    SettingsRawRow {
-                        HStack(alignment: .top, spacing: 12) {
-                            ZStack {
-                                Circle()
-                                    .fill(KOKAccent.base.opacity(0.12))
-                                    .frame(width: 36, height: 36)
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(KOKAccent.strong)
-                            }
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("打开即用")
-                                    .font(KOKType.control)
-                                    .foregroundStyle(KOKColor.ink)
-                                Text("无需填写 API Key，请求经 api.openvoice.top 转发到 DeepSeek。")
-                                    .font(KOKType.caption)
-                                    .foregroundStyle(KOKColor.inkSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            Spacer(minLength: 0)
-                        }
-                    }
-
-                    SettingsRowDivider()
-
                     SettingsRow(quotaRowTitle) {
                         usageView
                     }
@@ -86,15 +59,10 @@ struct BuiltinProviderDetailView: View {
 
                     SettingsRowDivider()
 
-                    SettingsRow("测试连接") {
-                        Button {
-                            runTest()
-                        } label: {
-                            Label("测试", systemImage: "bolt")
-                        }
-                        .buttonStyle(KOKSubtleButtonStyle())
-                        .disabled(testState == .running || model == nil)
-                         .help("发一条测试请求，会占用一次额度")
+                    SettingsRow("每次测试消耗 1 次额度") {
+                        Button("测试连接") { runTest() }
+                            .buttonStyle(KOKSubtleButtonStyle())
+                            .disabled(testState == .running || model == nil)
                     }
 
                     if testState != .idle {
@@ -106,6 +74,8 @@ struct BuiltinProviderDetailView: View {
                 }
             }
 
+            SettingsNote("请求经 api.openvoice.top 转发至 DeepSeek。内置服务不保存请求正文。")
+
             SettingsSectionHeader("模型")
             SettingsCard {
                 VStack(spacing: 0) {
@@ -113,7 +83,7 @@ struct BuiltinProviderDetailView: View {
                         modelRow(model)
                     } else {
                         SettingsRawRow {
-                            Text("还没有模型")
+                            Text("暂无模型")
                                 .font(KOKType.caption)
                                 .foregroundStyle(KOKColor.inkMuted)
                         }
@@ -121,7 +91,6 @@ struct BuiltinProviderDetailView: View {
                 }
             }
 
-            SettingsNote("内置服务不保存请求正文。额度用完后，可在左侧添加自己的服务商继续使用；也可以随时切换回自己的引擎。")
         }
         .onAppear { refreshUsage() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -216,7 +185,7 @@ struct BuiltinProviderDetailView: View {
                     }
                 } else {
                     quotaText(usage.install)
-                        .help("每日按北京时间重置；额度由服务端管理")
+                        .help("每天按北京时间重置")
                 }
                 if let warning = quotaWarning(usage) {
                     Text(warning)
@@ -225,7 +194,7 @@ struct BuiltinProviderDetailView: View {
                 }
             }
         case .failed:
-            Text("额度由服务端管理")
+            Text("无法读取额度")
                 .font(KOKType.caption)
                 .foregroundStyle(KOKColor.inkMuted)
         }
@@ -234,16 +203,16 @@ struct BuiltinProviderDetailView: View {
     /// 额度紧张 / 用完时说一句能照做的话。
     private func quotaWarning(_ usage: BuiltinServiceUsage) -> String? {
         if usage.isPro, let credits = usage.credits {
-            if credits.chat.remaining <= 0 { return "本月额度已用完，可在左侧添加自己的服务商" }
+            if credits.chat.remaining <= 0 { return "已用完，下月 1 日重置" }
             if credits.chat.limit > 0, Double(credits.chat.remaining) / Double(credits.chat.limit) < 0.1 {
-                return "本月额度快用完了"
+                return "额度即将用完"
             }
             return nil
         }
         if let remaining = usage.install.remaining {
-            if remaining <= 0 { return "今日额度已用完，明天恢复；也可以添加自己的服务商" }
+            if remaining <= 0 { return "已用完，明天重置" }
             if usage.install.limit > 0, Double(remaining) / Double(usage.install.limit) < 0.2 {
-                return "今日额度快用完了"
+                return "额度即将用完"
             }
         }
         return nil
@@ -328,6 +297,7 @@ struct BuiltinProviderDetailView: View {
         testState = .running
         Task {
             let outcome = await EngineTester.test(
+                modelID: model.id,
                 name: provider.name,
                 type: provider.type,
                 apiURL: provider.apiURL,
@@ -356,16 +326,16 @@ struct BuiltinProviderDetailView: View {
             Spacer(minLength: 8)
 
             chip(
-                "译",
+                "翻译",
                 active: manager.isTranslationDefault(model.id),
-                help: "设为翻译默认"
+                help: "设为默认翻译模型"
             ) {
                 manager.selectEngine(id: model.id)
             }
             chip(
-                "聊",
+                "提问",
                 active: manager.isChatDefault(model.id),
-                help: "设为对话默认"
+                help: "设为默认提问模型"
             ) {
                 manager.selectChatEngine(id: model.id)
             }
@@ -383,7 +353,7 @@ struct BuiltinProviderDetailView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
-                .frame(width: 22, height: 20)
+                .frame(width: 34, height: 20)
                 .background(active ? KOKAccent.base : KOKColor.surfaceSubtle)
                 .foregroundStyle(active ? KOKAccent.onAccent : KOKColor.inkSecondary)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

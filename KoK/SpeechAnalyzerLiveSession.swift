@@ -163,6 +163,7 @@ final class SpeechAnalyzerLiveSession: SpeechAnalyzerSessionProtocol {
         }
 
         try await analyzer.start(inputSequence: inputSequence)
+        try Task.checkCancellation()
 
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
@@ -227,16 +228,21 @@ final class SpeechAnalyzerLiveSession: SpeechAnalyzerSessionProtocol {
         inputBuilder = nil
 
         if let analyzer {
-            try? await analyzer.finalizeAndFinishThroughEndOfInput()
+            do {
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+            } catch {
+                if !Task.isCancelled { onError?("系统语音识别中断，请检查转写内容") }
+            }
         }
 
         // 和旧路径一样，最多再等 0.6 秒拿最后一个 final 结果。
         for _ in 0..<12 {
-            if resultsFinished { break }
+            if resultsFinished || Task.isCancelled { break }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
 
         if !resultsFinished, let analyzer {
+            if !Task.isCancelled { onError?("系统语音识别收尾超时，请检查转写内容") }
             await analyzer.cancelAndFinishNow()
         }
 
@@ -253,6 +259,8 @@ final class SpeechAnalyzerLiveSession: SpeechAnalyzerSessionProtocol {
     }
 
     func cancel() {
+        onTranscript = nil
+        onError = nil
         isActive = false
         stopAudio()
         inputBuilder?.finish()

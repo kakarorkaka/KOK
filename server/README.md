@@ -145,7 +145,23 @@ sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
   `POST /v1/redeem`（`Authorization: Bearer <安装 UUID>`，body `{"code":"..."}`）。
 - 一个码只能用一次；重复使用返回 409，无效码返回 404，错误里带中文说明。
 
-发码（在服务端目录执行；需要与服务端相同的 salt）：
+单进程部署：新兑换将 `redeemed` 收据和权益一起原子替换到 `accounts.json`，写失败返回 503，不消费码。旧码的 `usedBy` 继续有效。发码文件另存兼容镜像；镜像失败时以账户收据为准，回滚旧版前必须核对并补齐镜像。损坏的账户文件会阻止启动，停服后从同一份完整备份恢复账户、码表、用量及盐，不要用空文件覆盖。发码与在线兑换错开，勿让多个实例共写。本变更不提供跨进程事务，也不改变日常扣费的延迟保存策略。
+
+### 升级与回退检查（宿主机离线执行）
+
+1. 停服务和发码任务，保留同一时点的账户、码表、用量、原盐及原版本备份。使用 `KOK_HASH_SALT` 的环境需保持原配置。已有数据但缺少盐、盐文件为空或不可读时，新版拒绝启动，不能用新生成的盐代替。
+2. 用隔离副本启动新版并核对权益。回退旧版前，先停止新版并重新备份**最新**状态；旧版保存账户会舍弃 `redeemed` 字段。以下命令从仓库根目录运行，参数均指向离线副本：
+
+```sh
+node server/check-rollback.mjs snapshot/accounts.json snapshot/redeem-codes.json
+# 仅当退出码为 2：另存补齐的码表，随后复检
+node server/check-rollback.mjs snapshot/accounts.json snapshot/redeem-codes.json snapshot/reconciled.json
+node server/check-rollback.mjs snapshot/accounts.json snapshot/reconciled.json
+```
+
+3. 无输出路径时，退出码 0 表示新版收据已在码表中，2 表示存在漏记，1 表示输入损坏、冲突或读取失败。校验不证明旧版历史本身完整。缺少收据对应的码、归属冲突或复检失败时停止回退，不覆盖原件。复检通过后，用最新账户和已核对码表的副本演练旧版启动、核对余额及已用码拒绝，再决定上线。严禁把升级前旧备份直接覆盖已有新增交易的状态。
+
+### 发码（需要与服务端相同的 salt）
 
 ```bash
 node server/make-redeem-codes.mjs --count 10 --label 内测第一批 --chat 3000 --asr 600 --days 30

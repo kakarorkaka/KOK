@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { once } from 'node:events';
 
 const PORT = intEnv('PORT', 8787);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -190,16 +190,17 @@ function loadHashSalt() {
   try {
     const existing = fs.readFileSync(saltFile, 'utf8').trim();
     if (existing) return existing;
-  } catch {
-    // 首次启动自己生成
+    throw new Error('empty salt file');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  // 已有状态时生成新盐会使原账户失联。仅允许全新目录初始化。
+  if ([USAGE_FILE, ACCOUNTS_FILE, REDEEM_CODES_FILE].some(file => fs.existsSync(file))) {
+    throw new Error('已有状态但缺少原始 salt，请从同一份备份恢复或配置原 KOK_HASH_SALT');
   }
   const salt = crypto.randomBytes(32).toString('hex');
-  try {
-    fs.mkdirSync(path.dirname(saltFile), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(saltFile, salt, { mode: 0o600 });
-  } catch (error) {
-    console.error(`[usage] 无法写入 salt 文件：${error.message}`);
-  }
+  fs.mkdirSync(path.dirname(saltFile), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(saltFile, salt, { flag: 'wx', mode: 0o600, flush: true });
   return salt;
 }
 
@@ -412,25 +413,31 @@ function loadAccounts() {
   try {
     const parsed = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
     if (parsed && parsed.accounts && typeof parsed.accounts === 'object' && !Array.isArray(parsed.accounts)) {
-      return { month: typeof parsed.month === 'string' ? parsed.month : monthKey(), accounts: parsed.accounts };
+      const redeemed = parsed.redeemed === undefined ? {} : parsed.redeemed;
+      if (!redeemed || typeof redeemed !== 'object' || Array.isArray(redeemed)) {
+        throw new Error('invalid redemption ledger');
+      }
+      return { month: typeof parsed.month === 'string' ? parsed.month : monthKey(), accounts: parsed.accounts, redeemed };
     }
+    throw new Error('invalid accounts file');
   } catch (error) {
-    if (error.code !== 'ENOENT') {
-      console.error(`[accounts] 读取失败：${error.message}`);
-    }
+    // 不以空账本覆盖损坏或不可读的权益数据。
+    if (error.code !== 'ENOENT') throw error;
   }
-  return { month: monthKey(), accounts: Object.create(null) };
+  return { month: monthKey(), accounts: Object.create(null), redeemed: {} };
 }
 
-function persistAccounts() {
+function persistAccounts(snapshot = accountsState) {
   try {
     const directory = path.dirname(ACCOUNTS_FILE);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const temporary = `${ACCOUNTS_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(accountsState), { mode: 0o600 });
+    fs.writeFileSync(temporary, JSON.stringify(snapshot), { mode: 0o600, flush: true });
     fs.renameSync(temporary, ACCOUNTS_FILE);
+    return true;
   } catch (error) {
     console.error(`[accounts] 写入失败：${error.message}`);
+    return false;
   }
 }
 
@@ -584,11 +591,13 @@ async function handleRedeem(req, res) {
   if (!entry) {
     return sendError(res, 404, 'kok_invalid_code', '兑换码无效，请检查是否输入完整。');
   }
-  if (entry.usedBy) {
+  if (entry.usedBy || accountsState.redeemed[codeHash]) {
     return sendError(res, 409, 'kok_code_used', '这个兑换码已经被使用过了。');
   }
 
-  const account = accountFor(id);
+  refreshAccounts();
+  const key = hashed(id);
+  const account = { ...(accountsState.accounts[key] ?? newAccount('free')) };
   const days = sanitizeCount(entry.proDays) || 30;
   const chatCredits = sanitizeCount(entry.chatCredits);
   const asrCredits = sanitizeCount(entry.asrCredits);
@@ -604,10 +613,22 @@ async function handleRedeem(req, res) {
   account.asrLeft = sanitizeCount(account.asrLeft) + asrCredits;
   account.asrLimit = sanitizeCount(account.asrLimit) + asrCredits;
 
-  entry.usedBy = hashed(id);
-  entry.usedAt = new Date().toISOString();
-  persistRedeemCodes(data);
-  persistAccounts();
+  // 单进程内此段无 await。权益和消费凭据以同一次 rename 提交，失败不发布内存变更。
+  const receipt = { usedBy: key, usedAt: new Date().toISOString() };
+  const next = {
+    month: accountsState.month,
+    accounts: { ...accountsState.accounts, [key]: account },
+    redeemed: { ...accountsState.redeemed, [codeHash]: receipt },
+  };
+  if (!persistAccounts(next)) {
+    return sendError(res, 503, 'kok_redemption_unavailable', '暂时无法保存兑换结果，请稍后重试。');
+  }
+  accountsState = next;
+  // 旧发码工具的兼容镜像，不作为唯一的已消费凭据。
+  Object.assign(entry, receipt);
+  try { persistRedeemCodes(data); } catch (error) {
+    console.error(`[redeem] 已入账，兑换码镜像更新失败：${error.code}`);
+  }
 
   return sendJson(res, 200, {
     ok: true,
@@ -793,6 +814,10 @@ function buildUpstreamBody(body) {
 function upstreamError(status, detail) {
   const lower = detail.toLowerCase();
 
+  if (status === 408 || status === 504) {
+    return { status: 504, code: 'kok_upstream_timeout', message: '等待内置服务响应超时，请重试。' };
+  }
+
   if (status === 400 || status === 413) {
     if (
       lower.includes('context') &&
@@ -811,7 +836,7 @@ function upstreamError(status, detail) {
     };
   }
 
-  if (status === 429) {
+  if (status === 429 && !/insufficient_quota|insufficient balance|余额不足/.test(lower)) {
     return {
       status: 503,
       code: 'kok_upstream_busy',
@@ -824,6 +849,22 @@ function upstreamError(status, detail) {
     code: 'kok_upstream_unavailable',
     message: '内置服务暂时不可用，请稍后再试或添加自己的引擎。',
   };
+}
+
+// 上游可能返回 HTTP 200 + 空体、空白译文，甚至把错误塞在 SSE 里。
+// 第一段可用正文出现前不提交响应头；后续按事件转发，不积累完整对话。
+async function* chatEvents(body) {
+  let pending = '';
+  for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+    pending += chunk;
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    for (const line of lines) {
+      if (line.startsWith('data:')) yield line.slice(5).trim();
+    }
+    if (pending.length > 1024 * 1024) throw new Error('invalid event');
+  }
+  if (pending.startsWith('data:')) yield pending.slice(5).trim();
 }
 
 // MARK: - 路由
@@ -856,7 +897,7 @@ async function handleChat(req, res) {
   const ip = clientIP(req);
   const quota = reserveQuota(id, ip);
   if (!quota.ok) {
-    return sendError(res, 429, 'kok_quota_exceeded', quota.message);
+    return sendError(res, 429, quota.reason === 'credits' ? 'kok_credits_exceeded' : 'kok_quota_exceeded', quota.message);
   }
 
   const isStream = upstreamBody.stream === true;
@@ -921,41 +962,60 @@ async function handleChat(req, res) {
     headers['X-KoK-Credits-Remaining'] = String(quota.creditsRemaining);
   }
 
-  if (!isStream) {
-    const text = await upstreamResponse.text();
-    clearTimeout(timeout);
+  const failResponse = (empty = false) => {
     if (res.writableEnded || res.destroyed) return;
-    res.writeHead(200, {
-      ...headers,
-      'Content-Type': 'application/json; charset=utf-8',
-    });
-    res.end(text);
-    return;
-  }
-
-  if (!upstreamResponse.body) {
-    clearTimeout(timeout);
-    refundQuota(id, ip, quota, 'chat');
-    return sendError(res, 503, 'kok_upstream_unavailable', '内置服务没有返回内容。');
-  }
-
-  res.writeHead(200, {
-    ...headers,
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    Connection: 'keep-alive',
-  });
-
-  const upstreamStream = Readable.fromWeb(upstreamResponse.body);
-  upstreamStream.on('error', (error) => {
-    clearTimeout(timeout);
-    if (!timedOut && !res.destroyed) {
-      console.error(`[upstream] 流中断：${error.message}`);
+    const problem = empty
+      ? { status: 502, code: 'kok_empty_response', message: '没有返回有效内容，请重试。' }
+      : upstreamError(timedOut ? 504 : 503, '');
+    if (!res.headersSent) {
+      refundQuota(id, ip, quota, 'chat');
+      return sendError(res, problem.status, problem.code, problem.message);
     }
-    if (!res.writableEnded) res.destroy();
-  });
-  upstreamStream.on('end', () => clearTimeout(timeout));
-  res.on('close', () => clearTimeout(timeout));
-  upstreamStream.pipe(res);
+    // 已经交付部分结果：用稳定的 SSE 错误通知客户端，不把半截内容当成完整结果。
+    const { code, message } = problem;
+    res.end(`data: ${JSON.stringify({ error: { code, message } })}\n\n`);
+  };
+  try {
+    if (!upstreamResponse.body) return failResponse(true);
+    if (!isStream) {
+      const text = await upstreamResponse.text();
+      if (!text.trim()) return failResponse(true);
+      const result = JSON.parse(text);
+      if (result?.error) return failResponse();
+      const answer = result?.choices?.[0]?.message?.content;
+      if (typeof answer !== 'string' || !answer.trim()) return failResponse(true);
+      return sendJson(res, 200, result, headers);
+    }
+
+    let finished = false;
+    let prefix = '';
+    for await (const data of chatEvents(upstreamResponse.body)) {
+      if (res.destroyed || res.writableEnded) return;
+      if (!data) continue;
+      if (data === '[DONE]') { finished = true; break; }
+      const event = JSON.parse(data);
+      if (event?.error) return failResponse();
+      const choice = event?.choices?.[0];
+      if (choice?.finish_reason) finished = true;
+      if (!res.headersSent) {
+        const piece = choice?.delta?.content;
+        if (typeof piece !== 'string') continue;
+        if (!piece.trim()) { prefix = (prefix + piece).slice(-4096); continue; }
+        if (prefix) choice.delta.content = prefix + piece;
+        res.writeHead(200, { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8' });
+      }
+      if (!res.write(`data: ${JSON.stringify(event)}\n\n`)) {
+        await once(res, 'drain', { signal: controller.signal });
+      }
+    }
+    if (!res.headersSent) return failResponse(true);
+    if (!finished) return failResponse();
+    res.end('data: [DONE]\n\n');
+  } catch {
+    failResponse();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // MARK: - 混元 ASR 签名

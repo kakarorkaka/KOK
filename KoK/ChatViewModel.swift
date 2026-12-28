@@ -656,7 +656,7 @@ final class ChatViewModel: ObservableObject {
                         "模型服务 \(Int(self.stallTimeout)) 秒没有响应，已中止这次请求。可以点「重试」，或换个服务。",
                         action: .retry
                     )
-                    self.markTransformFailed(cardId: cardId, message: Self.FailureNote.timeout)
+                    self.markTransformFailed(cardId: cardId, message: ConversationArchive.FailureNote.timeout)
                     self.recordUsage(.translateFailed, since: startedAt)
                     // 「重试」必须重试这次翻译：把失败记录留在这里。
                     // 不设的话 retry() 会退化成 regenerate()——删掉这张失败卡片、
@@ -701,7 +701,7 @@ final class ChatViewModel: ObservableObject {
                 if !Task.isCancelled, !received || self.content(of: cardId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let message = ServiceError.emptyResponse(config.name).localizedDescription
                     self.setError(message, action: .retry)
-                    self.markTransformFailed(cardId: cardId, message: Self.FailureNote.empty)
+                    self.markTransformFailed(cardId: cardId, message: ConversationArchive.FailureNote.empty)
                     self.recordUsage(.translateFailed, since: startedAt)
                     self.retryable = .transform(text: text, action: action)
                     self.runningTransformCardId = nil
@@ -749,7 +749,7 @@ final class ChatViewModel: ObservableObject {
                             action: recovery
                         )
                     }
-                    self.markTransformFailed(cardId: cardId, message: Self.FailureNote.generic)
+                    self.markTransformFailed(cardId: cardId, message: ConversationArchive.FailureNote.generic)
                     self.retryable = .transform(text: text, action: action)
                     self.recordUsage(.translateFailed, since: startedAt)
                 }
@@ -1158,7 +1158,8 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// ChatMessage → 可落盘的形态。刻意丢掉输入图片（截图/参考图）
+    /// ChatMessage → 可落盘的形态。转换本体在 ConversationArchive（纯逻辑，可单测）；
+    /// 保留这个入口，现有调用方与测试不用改。
     ///
     /// - Parameters:
     ///   - runningCardId: 此刻还在流式输出的那张变换卡片（没有则为 nil）
@@ -1168,58 +1169,11 @@ final class ChatViewModel: ObservableObject {
         runningCardId: UUID?,
         runningChatId: UUID?
     ) -> ConversationStore.StoredMessage? {
-        let text = message.content
-        let imageFile = message.parts.compactMap { part -> String? in
-            if case .generatedImage(let image) = part { return image.fileURL.lastPathComponent }
-            return nil
-        }.first
-        
-        // 全空的消息没必要存
-        guard !text.isEmpty || imageFile != nil else { return nil }
-        
-        return ConversationStore.StoredMessage(
-            role: message.role.rawValue,
-            text: text,
-            hidden: message.hidden,
-            transformSource: message.transformSource,
-            transformActionId: message.transformActionId,
-            // 完整完成也写成显式的 .complete：不能靠「字段缺失」表示完整，
-            // 否则恢复侧分不清它和旧版存档。
-            //
-            // 但这次请求还没跑完就落盘（退出 / 强退 / 崩溃）时绝不能写 complete：
-            // 重启后这张半截卡片会变回可以替换回原文的完整卡片。
-            transformState: message.id == runningCardId
-                ? .interrupted
-                : ConversationStore.StoredTransformState(message.transformState),
-            // 问答回答还在流式输出就落盘（退出 / 强退 / 崩溃）：恢复后要标「内容不完整」
-            incomplete: message.incomplete || message.id == runningChatId,
-            generatedImageFile: imageFile
+        ConversationArchive.storedMessage(
+            from: message,
+            runningCardId: runningCardId,
+            runningChatId: runningChatId
         )
-    }
-    
-    /// 失败卡片上写的那句说明。旧版存档没有状态字段，恢复时靠它把失败卡片认出来。
-    private enum FailureNote {
-        static let generic = "处理失败"
-        static let timeout = "超时中止"
-        static let empty = "没有返回内容"
-        static let all: Set<String> = [generic, timeout, empty]
-    }
-    
-    /// 恢复出来的变换卡片必须带着收尾状态。
-    ///
-    /// 存档里写了状态就照它还原（包括显式的 "complete" → 运行时 nil，仍然可以替换回原文）。
-    /// 只有确认是旧版存档（没有这个字段）才跑文本启发式：认得出失败说明的按失败恢复
-    /// （不可替换、不可复制），其余一律按「未完成」恢复（不可替换，只给复制和重译）。
-    private static func restoredTransformState(for item: ConversationStore.StoredMessage) -> ChatMessage.TransformState? {
-        guard item.transformSource != nil else { return nil }
-        if let stored = item.transformState { return stored.runtimeState }
-        
-        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("（"), trimmed.hasSuffix("）"), trimmed.count > 2 else {
-            return .truncated
-        }
-        let note = String(trimmed.dropFirst().dropLast())
-        return FailureNote.all.contains(note) ? .failed : .truncated
     }
     
     private func restoreConversationIfEnabled() {
@@ -1227,26 +1181,8 @@ final class ChatViewModel: ObservableObject {
         let stored = conversationStore.load()
         guard !stored.isEmpty else { return }
         
-        messages = stored.compactMap { item -> ChatMessage? in
-            guard let role = ChatMessage.Role(rawValue: item.role) else { return nil }
-            var parts: [MessagePart] = []
-            if let file = item.generatedImageFile,
-               let image = GeneratedImage.fromStoredFile(named: file, in: resultStore.imagesDirectory) {
-                parts.append(.generatedImage(image))
-            }
-            if !item.text.isEmpty {
-                parts.append(.text(item.text))
-            }
-            guard !parts.isEmpty else { return nil }
-            return ChatMessage(
-                role: role,
-                parts: parts,
-                hidden: item.hidden,
-                transformSource: item.transformSource,
-                transformActionId: item.transformActionId,
-                transformState: Self.restoredTransformState(for: item),
-                incomplete: item.incomplete ?? false
-            )
+        messages = ConversationArchive.restoredMessages(from: stored) { file in
+            GeneratedImage.fromStoredFile(named: file, in: resultStore.imagesDirectory)
         }
         Diagnostics.log("conversation: 已恢复 \(messages.count) 条消息")
         // 恢复出来的最近一张变换卡片仍可被 ⌘R / ⌘↩ 使用（来源 App 没保存，

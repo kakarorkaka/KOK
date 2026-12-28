@@ -183,6 +183,30 @@ struct LLMCompletion {
 
 // MARK: - 客户端
 
+/// 换池时停止接收新任务，但允许旧池上其他请求自然结束。
+nonisolated final class ModelSessionPool {
+    private let lock = NSLock()
+    private let make: () -> URLSession
+    private var active: URLSession
+
+    init(make: @escaping () -> URLSession) {
+        self.make = make
+        active = make()
+    }
+
+    var current: URLSession { lock.withLock { active } }
+
+    func rotate() {
+        let next = make()
+        let prior = lock.withLock {
+            let previous = active
+            active = next
+            return previous
+        }
+        prior.finishTasksAndInvalidate()
+    }
+}
+
 class LLMClient {
     
     /// 专用会话，给请求加上明确的超时。
@@ -194,11 +218,11 @@ class LLMClient {
     /// 全局共用一条会话：所有请求共享同一个连接池，
     /// 重置时才能一次把死连接清干净（看门狗中止后必须这样做，
     /// 否则下一次请求还会复用那条已经死掉的连接，永远「不返回结果」）。
-    private static var sharedSession = LLMClient.makeSession()
+    private static let pool = ModelSessionPool(make: LLMClient.makeSession)
+
+    private var session: URLSession { Self.pool.current }
     
-    private var session: URLSession { LLMClient.sharedSession }
-    
-    private static func makeSession() -> URLSession {
+    nonisolated private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
         // 等「下一份数据」的上限：流式输出期间每来一段就重新计时。
         // 正常首字节 <1s，45 秒一个字节都没有基本可以断定这条连接已经死了。
@@ -215,17 +239,12 @@ class LLMClient {
     /// URLSession 却仍然优先复用它们 —— 请求会挂在复用上一直没响应，
     /// 表现就是「点了没结果」，最后被 App 的看门狗砍掉。
     private func resetSession() {
-        // 不要为了重试一个请求而取消其他正在输出的翻译或对话。
-        let prior = LLMClient.sharedSession
-        LLMClient.sharedSession = LLMClient.makeSession()
-        prior.finishTasksAndInvalidate()
+        Self.resetConnections()
     }
     
-    /// 丢掉连接池里的所有连接，下次请求重新建连。
-    /// 看门狗中止、或请求挂在复用连接上时调用。
+    /// 看门狗只取消自己的业务 Task，其他请求可以继续使用旧池。
     static func resetConnections() {
-        sharedSession.invalidateAndCancel()
-        sharedSession = makeSession()
+        pool.rotate()
     }
     
     /// 只重试建连阶段的失败。超时和响应中断时，上游可能已经计费。
@@ -410,18 +429,21 @@ class LLMClient {
             if payload.isEmpty { continue }
             if payload == "[DONE]" { break }
             
-            guard let data = payload.data(using: .utf8) else { continue }
-            if payload.contains("\"error\"") { try Self.checkResponseBody(data, engine: config.name) }
-            guard let text = extractChunk(from: data, type: config.type),
-                  !text.isEmpty
-            else { continue }
-            
-            onChunk(text)
+            if let text = try Self.streamText(payload, type: config.type, engine: config.name) {
+                onChunk(text)
+            }
         }
+    }
+
+    static func streamText(_ payload: String, type: EngineConfig.EngineType, engine: String) throws -> String? {
+        let data = Data(payload.utf8)
+        if payload.contains("\"error\"") { try checkResponseBody(data, engine: engine) }
+        guard let text = extractChunk(from: data, type: type), !text.isEmpty else { return nil }
+        return text
     }
     
     /// 从一条 SSE 数据里取出增量文本（解析失败返回 nil，跳过该行即可）
-    private func extractChunk(from data: Data, type: EngineConfig.EngineType) -> String? {
+    private static func extractChunk(from data: Data, type: EngineConfig.EngineType) -> String? {
         switch type {
         case .openAICompatible:
             struct Chunk: Decodable {
@@ -619,6 +641,7 @@ class LLMClient {
             (data, response) = try await session.data(for: request)
         } catch {
             // 死连接：换新会话重试一次
+            try Task.checkCancellation()
             guard Self.isStaleConnectionError(error) else { throw error }
             resetSession()
             (data, response) = try await session.data(for: request)

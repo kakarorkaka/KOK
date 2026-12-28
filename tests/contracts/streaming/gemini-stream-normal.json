@@ -1,0 +1,15 @@
+{
+  "id": "gemini-stream-normal",
+  "description": "Gemini SSE with two text frames and a finish frame. Both text frames are delivered and the stream completes.",
+  "protocol": "gemini",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gem\"}]}}]}\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ini\"}]}}]}\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+  "expected": {
+    "chunks": ["Gem", "ini"],
+    "streamError": false,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

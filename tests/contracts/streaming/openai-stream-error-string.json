@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-error-string",
+  "description": "Some compatible providers put a string under the top-level error key. It is still an error after partial output, even without a code.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: {\"error\":\"upstream connection lost\"}\n\n",
+  "expected": {
+    "chunks": ["Hi"],
+    "streamError": true,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

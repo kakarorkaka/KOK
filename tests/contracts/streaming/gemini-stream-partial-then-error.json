@@ -1,0 +1,15 @@
+{
+  "id": "gemini-stream-partial-then-error",
+  "description": "Gemini partial text followed by a top-level error frame and EOF. The partial text is delivered, then the stream must surface the error.",
+  "protocol": "gemini",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gem\"}]}}]}\n\ndata: {\"error\":{\"code\":\"kok_upstream_timeout\",\"message\":\"内置服务响应超时，请稍后重试。\"}}\n\n",
+  "expected": {
+    "chunks": ["Gem"],
+    "streamError": true,
+    "errorCode": "kok_upstream_timeout",
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

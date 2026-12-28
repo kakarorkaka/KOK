@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-keepalive-comment",
+  "description": "SSE comments and a named event around a data frame. Non-data lines must be ignored and the content still delivered.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": ": keep-alive\n\nevent: message\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"still here\"}}]}\n\n: another comment\n\ndata: [DONE]\n\n",
+  "expected": {
+    "chunks": ["still here"],
+    "streamError": false,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

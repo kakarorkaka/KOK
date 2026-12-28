@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-whitespace-body",
+  "description": "HTTP 200 with only whitespace. The response-body check must report an empty response.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": " \r\n\t\n",
+  "expected": {
+    "chunks": [],
+    "streamError": false,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": true
+  }
+}

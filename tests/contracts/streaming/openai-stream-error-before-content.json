@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-error-before-content",
+  "description": "An error frame arrives before any text and EOF follows. The stream must fail, and the SSE error must not be retried as a non-streaming fallback.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"error\":{\"code\":\"kok_upstream_busy\",\"message\":\"内置服务繁忙，请稍后再试。\"}}\n\n",
+  "expected": {
+    "chunks": [],
+    "streamError": true,
+    "errorCode": "kok_upstream_busy",
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

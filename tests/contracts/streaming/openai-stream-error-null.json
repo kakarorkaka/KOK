@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-error-null",
+  "description": "A top-level error key explicitly set to null is not an error. Content alongside it must be delivered.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+  "expected": {
+    "chunks": ["ok"],
+    "streamError": false,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

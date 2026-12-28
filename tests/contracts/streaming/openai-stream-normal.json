@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-normal",
+  "description": "OpenAI-compatible SSE: role-only delta, two text deltas, finish frame and [DONE]. Both chunks must be delivered and the stream must complete.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+  "expected": {
+    "chunks": ["Hel", "lo"],
+    "streamError": false,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

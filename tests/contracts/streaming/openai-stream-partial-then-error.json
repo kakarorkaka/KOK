@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-partial-then-error",
+  "description": "The built-in relay: one text delta, then a top-level error frame with HTTP 200 and EOF (no [DONE]). The partial text is delivered, but the stream must end in an API error rather than a normal completion.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"choices\":[{\"delta\":{\"content\":\"部分内容\"}}]}\n\ndata: {\"error\":{\"code\":\"kok_upstream_unavailable\",\"message\":\"内置服务暂时不可用，请稍后再试或添加自己的引擎。\"}}\n\n",
+  "expected": {
+    "chunks": ["部分内容"],
+    "streamError": true,
+    "errorCode": "kok_upstream_unavailable",
+    "needsSettings": null,
+    "blankBody": false
+  }
+}

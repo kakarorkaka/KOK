@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-partial-then-error-quota",
+  "description": "Partial text followed by an insufficient_quota error frame. Both platforms must classify it as a settings problem after surfacing the error.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "data: {\"choices\":[{\"delta\":{\"content\":\"开始\"}}]}\n\ndata: {\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota\",\"type\":\"insufficient_quota\"}}\n\n",
+  "expected": {
+    "chunks": ["开始"],
+    "streamError": true,
+    "errorCode": "insufficient_quota",
+    "needsSettings": true,
+    "blankBody": false
+  }
+}

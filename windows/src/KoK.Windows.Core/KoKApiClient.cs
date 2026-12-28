@@ -209,10 +209,23 @@ public sealed class KoKApiClient : IDisposable
                 {
                     break;
                 }
-                var chunk = KoKStreamParser.ExtractText(payload, config.Type);
-                if (!string.IsNullOrEmpty(chunk))
+                var frame = KoKStreamParser.ReadFrame(payload, config.Type);
+                if (frame.Error is not null)
                 {
-                    yield return chunk;
+                    // HTTP 200 + in-band top-level error, e.g. the relay failing after it
+                    // already forwarded part of the answer. Keep the real status so callers
+                    // surface the error and never replay it as a non-streaming fallback.
+                    // The description was extracted from the error object, so known relay
+                    // codes show a stable Chinese hint instead of the provider's raw JSON.
+                    throw KoKServiceException.ApiError(
+                        config.Name,
+                        (int)response.StatusCode,
+                        frame.Error,
+                        includeRawDetail: false);
+                }
+                if (!string.IsNullOrEmpty(frame.Text))
+                {
+                    yield return frame.Text;
                 }
             }
         }

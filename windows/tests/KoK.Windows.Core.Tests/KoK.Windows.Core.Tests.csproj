@@ -24,4 +24,10 @@
     <ProjectReference Include="..\..\src\KoK.Windows.Core\KoK.Windows.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\..\..\tests\contracts\streaming\*.json"
+             Link="contracts\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

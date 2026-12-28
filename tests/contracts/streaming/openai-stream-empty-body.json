@@ -1,0 +1,15 @@
+{
+  "id": "openai-stream-empty-body",
+  "description": "HTTP 200 with an empty body. The response-body check must report an empty response; no fake content or error frame is involved.",
+  "protocol": "openai",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "body": "",
+  "expected": {
+    "chunks": [],
+    "streamError": false,
+    "errorCode": null,
+    "needsSettings": null,
+    "blankBody": true
+  }
+}

@@ -1,6 +1,6 @@
 # 第一次翻译
 
-1. [下载 macOS 安装包](https://api.openvoice.top/updates/downloads/KoK-5.34.dmg)（[GitHub 备用](https://github.com/kakarorkaka/KOK/releases/tag/v5.34)）。将 KoK 拖到「应用程序」，再打开它。它常驻菜单栏。
+1. [下载 macOS 安装包](https://api.openvoice.top/updates/downloads/KoK-5.38.dmg)（[GitHub 备用](https://github.com/kakarorkaka/KOK/releases/tag/v5.38)）。将 KoK 拖到「应用程序」，再打开它。它常驻菜单栏。
 2. 在备忘录里写下 `Can we move the meeting up to Friday?`，选中这句话，按 **⌘2**。
 3. 如果系统询问权限，打开「系统设置 → 隐私与安全性 → 辅助功能」，允许 KoK 读取选区和粘贴。回到备忘录重新选中并按 **⌘2**。
 4. 从译文卡片追问「move up 是提前还是推迟？」。如果只需要译文，在卡片上复制即可。[查看开发版演示（12 秒，无声）](../website/assets/demo.mp4)
@@ -22,7 +22,7 @@
 - **听写**：先把光标放到输入位置。按 Fn 开始，再按一次结束。首次使用需要麦克风权限，系统识别可能还需要语音识别权限。
 - **截图**：⌥C 框选后可以标注或翻译。首次授权屏幕录制后，退出并重新打开 KoK。
 
-## 5.38 预览：找回内容
+## 找回翻译和听写内容
 
 - 打开浮窗右上角的「结果历史」，输入原文或译文的一部分。多个词用空格隔开，例如 `Friday 周五`。点击结果查看详情，不自动请求模型。
 - 在「设置 → 历史与词典」里，可以用 `Mail 会议` 同时匹配来源应用与语音正文。筛选期间，复制和导出只包含匹配项；清除搜索后恢复全部列表。

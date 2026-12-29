@@ -79,11 +79,12 @@ struct ShortcutSettingsSection: View {
 struct ShortcutActionRow: View {
     let action: HotKeyAction
     var alternative: HotKeyManager.Shortcut?
+    var titleOverride: String? = nil
     @ObservedObject private var hotKeys = HotKeyManager.shared
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsRow(Self.title(action), subtitle: action == .chat ? "点按打开，按住提问" : nil) {
+            SettingsRow(titleOverride ?? Self.title(action), subtitle: action == .chat ? "点按打开，按住提问" : nil) {
                 ShortcutRecorder(action: action)
             }
             if hotKeys.conflictedActions.contains(action) {
@@ -130,14 +131,9 @@ struct TranslationShortcutSection: View {
     @State private var alternative: HotKeyManager.Shortcut?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("快捷键")
-            SettingsCard {
-                ShortcutActionRow(action: .translate, alternative: alternative)
-            }
-        }
-        .onAppear { refreshAlternative() }
-        .onChange(of: hotKeys.conflictedActions) { _, _ in refreshAlternative() }
+        ShortcutActionRow(action: .translate, alternative: alternative, titleOverride: "快捷键")
+            .onAppear { refreshAlternative() }
+            .onChange(of: hotKeys.conflictedActions) { _, _ in refreshAlternative() }
     }
 
     private func refreshAlternative() {
@@ -149,6 +145,7 @@ struct TranslationShortcutSection: View {
 
 /// 语音输入那一行：副标题要跟着「点按 / 按住」变。
 struct VoiceInputShortcutRow: View {
+    var title: String = "语音输入"
     @AppStorage("voice_typing_fn_mode") private var modeRaw = VoiceTypingController.FnMode.toggle.rawValue
 
     private var mode: VoiceTypingController.FnMode {
@@ -157,10 +154,10 @@ struct VoiceInputShortcutRow: View {
 
     var body: some View {
         SettingsRow(
-            "语音输入",
+            title,
             subtitle: mode == .hold
                 ? "按住说话，松开插入"
-                : "点按开始，再按插入"
+                : "按一次开始录音，再按一次结束并插入文字"
         ) {
             VoiceShortcutRecorder()
         }
@@ -189,6 +186,7 @@ struct ServiceSelectionRow<Content: View>: View {
     }
 
     var body: some View {
+        let service = title.hasSuffix("服务") ? title : title + "服务"
         SettingsRow(title, subtitle: subtitle) {
             Menu { menu() } label: {
                 Text(value).lineLimit(1).truncationMode(.middle).frame(maxWidth: 215, alignment: .trailing)
@@ -197,18 +195,19 @@ struct ServiceSelectionRow<Content: View>: View {
                 .tint(KOKColor.ink)
                 .lineLimit(1)
                 .frame(maxWidth: 250, alignment: .trailing)
-                .help("更换\(title)服务，当前为\(value)")
-                .accessibilityLabel("更换\(title)服务，当前为\(value)")
+                .help("更换\(service)，当前为\(value)")
+                .accessibilityLabel("更换\(service)，当前为\(value)")
         }
     }
 }
 
 /// 翻译服务选择；任务页与「服务」页共用同一个 EngineManager。
 struct TranslationServiceRow: View {
+    var title = "翻译"
     @ObservedObject private var manager = EngineManager.shared
 
     var body: some View {
-        ServiceSelectionRow("翻译", value: ModelSummary.serviceName(for: manager.selectedEngine, in: manager)) {
+        ServiceSelectionRow(title, value: ModelSummary.serviceName(for: manager.selectedEngine, in: manager)) {
             EngineMenuContent(groups: manager.engineGroups(chatOnly: false), selectedId: manager.selectedEngine?.id) {
                 manager.selectEngine(id: $0)
             }
@@ -319,9 +318,11 @@ struct PermissionSettingsSection: View {
                 Button("重新检查权限") { refresh() }
                 Button("重新查看使用引导") { SettingsRouter.shared.showGuide?() }
             }
-            .buttonStyle(KOKLinkButtonStyle()).padding(.top, 12)
+            .buttonStyle(KOKLinkButtonStyle())
+            .padding(.leading, KOKSettings.rowPaddingH - KOKLinkButtonStyle.horizontalInset)
+            .padding(.top, 12)
         }
-        .padding(.top, KOKSettings.sectionHeaderTopPadding)
+        .padding(.top, KOKSettings.firstGroupInset)
         .onAppear { refresh() }
         .task(id: checkingAccessibility) {
             guard checkingAccessibility else { return }

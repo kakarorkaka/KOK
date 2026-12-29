@@ -467,8 +467,8 @@ final class DesignContrastTests: XCTestCase {
     func testSettingsTabsRenderWithoutCrashing() throws {
         if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
             let router = SettingsRouter.shared
-            let previous = router.tab
-            defer { router.tab = previous }
+            let previous = (router.tab, router.task)
+            defer { router.tab = previous.0; router.task = previous.1 }
             router.tab = .general
             let rep = try XCTUnwrap(renderHosted(SettingsView().environment(\.colorScheme, .light),
                                                  size: CGSize(width: 1080, height: 720)))
@@ -477,7 +477,7 @@ final class DesignContrastTests: XCTestCase {
             for task in SettingsTask.allCases {
                 router.task = task
                 let page = try XCTUnwrap(renderHosted(SettingsView().environment(\.colorScheme, .light),
-                                                       size: CGSize(width: 940, height: 650)))
+                                                       size: CGSize(width: 1080, height: 720)))
                 try XCTUnwrap(page.representation(using: .png, properties: [:])).write(
                     to: URL(fileURLWithPath: directory).appendingPathComponent("settings-\(task.rawValue).png"))
             }
@@ -492,9 +492,16 @@ final class DesignContrastTests: XCTestCase {
             (SettingsTask.voiceInput.title, AnyView(VoiceInputSettingsPage())),
         ]
         for (name, view) in tabs {
-            let rep = renderHosted(view, size: CGSize(width: 900, height: 700))
-            XCTAssertNotNil(rep, "\(name) 页渲染失败")
-            XCTAssertGreaterThan(rep?.pixelsWide ?? 0, 0, "\(name) 页没有像素")
+            for scheme in [ColorScheme.light, .dark] {
+                let size = scheme == .light ? CGSize(width: 896, height: 720) : CGSize(width: 776, height: 590)
+                let rep = try XCTUnwrap(renderHosted(view.environment(\.colorScheme, scheme), size: size), "\(name) 页渲染失败")
+                XCTAssertEqual(rep.size, size)
+                if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"],
+                   ["通用", "权限", "翻译", "语音输入"].contains(name) {
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("settings-\(name)-\(scheme).png"))
+                }
+            }
         }
     }
 

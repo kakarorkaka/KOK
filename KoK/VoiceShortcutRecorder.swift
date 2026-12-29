@@ -12,21 +12,22 @@ struct VoiceShortcutRecorder: View {
     @ObservedObject private var shortcuts = VoiceShortcutManager.shared
     @State private var isRecording = false
     @State private var notice: String?
+    @FocusState private var recorderFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Button {
                 startRecording()
             } label: {
-                if isRecording {
-                    Text("请按快捷键…")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKAccent.strong)
-                } else {
-                    KOKShortcutKeys(shortcut: shortcuts.shortcut.displayString)
-                }
+                KOKShortcutRecorderLabel(
+                    shortcut: shortcuts.shortcut.displayString,
+                    isRecording: isRecording,
+                    recordingTitle: "请按快捷键…"
+                )
             }
-            .buttonStyle(KOKSubtleButtonStyle())
+            .buttonStyle(KOKShortcutRecorderButtonStyle(isRecording: isRecording, isFocused: recorderFocused))
+            .focusEffectDisabled()
+            .focused($recorderFocused)
             .background(
                 VoiceKeyMonitor(isRecording: $isRecording) { captured in
                     commit(captured)
@@ -41,7 +42,7 @@ struct VoiceShortcutRecorder: View {
 
             if isRecording {
                 Button("取消") { cancelRecording() }
-                    .buttonStyle(KOKSubtleButtonStyle())
+                    .buttonStyle(KOKLinkButtonStyle())
             }
             // 这一行只负责录键，和其它四个动作的快捷键行保持一致；
             // 启用 / 停用语音输入在「偏好」里用开关控制。

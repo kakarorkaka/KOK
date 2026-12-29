@@ -19,7 +19,8 @@ enum KOKSettings {
     static let sidebarWidth: CGFloat = 184
     static let rowPaddingH: CGFloat = 14
     static let rowPaddingV: CGFloat = 11
-    static let sectionHeaderTopPadding: CGFloat = 28
+    static let firstGroupInset: CGFloat = 16
+    static let sectionHeaderTopPadding: CGFloat = 22
     static let sheetSectionHeaderTopPadding: CGFloat = 16
     static let fieldLabelWidth: CGFloat = 104
 }
@@ -53,30 +54,33 @@ struct SettingsPage<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(KOKType.pageTitle)
-                .foregroundStyle(KOKColor.ink)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, KOKSettings.pagePadding + KOKSettings.rowPaddingH)
-                .padding(.top, 38)
-                .padding(.bottom, 4)
-                .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+        GeometryReader { geometry in
+            // 以完整页面计算列宽，避免常驻滚动条让正文相对固定页头横移。
+            let inset = KOKSettings.pagePadding + max(0, geometry.size.width - KOKSettings.contentMaxWidth) / 2
+            let width = max(0, geometry.size.width - 2 * inset)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(KOKType.pageTitle)
+                    .foregroundStyle(KOKColor.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, inset + KOKSettings.rowPaddingH)
+                    .padding(.top, 32)
+                    .padding(.bottom, 4)
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        content
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            content
+                        }
+                        .frame(width: width, alignment: .leading)
+                        .padding(.leading, inset)
+                        .padding(.bottom, 30)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, KOKSettings.pagePadding)
-                    .padding(.bottom, 30)
-                    .frame(maxWidth: KOKSettings.contentMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .onAppear { consumeScrollTarget(proxy) }
-                .onChange(of: scrollTarget?.wrappedValue) { _, _ in
-                    consumeScrollTarget(proxy)
+                    .onAppear { consumeScrollTarget(proxy) }
+                    .onChange(of: scrollTarget?.wrappedValue) { _, _ in
+                        consumeScrollTarget(proxy)
+                    }
                 }
             }
         }
@@ -262,7 +266,7 @@ struct SettingsRow<Trailing: View>: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(KOKType.control)
+                    .font(KOKType.settingsLabel)
                     .foregroundStyle(isEnabled ? KOKColor.ink : KOKColor.inkMuted)
                 if let subtitle {
                     Text(subtitle)
@@ -362,7 +366,7 @@ struct SettingsPermissionRow: View {
                 .contentTransition(.symbolEffect(.replace))
 
             Text(title)
-                .font(KOKType.control)
+                .font(KOKType.settingsLabel)
                 .foregroundStyle(KOKColor.ink)
 
             Spacer(minLength: 8)
@@ -487,6 +491,7 @@ struct SettingsTextEditor: View {
 // MARK: - 文字链接按钮
 
 struct KOKLinkButtonStyle: ButtonStyle {
+    static let horizontalInset: CGFloat = 5
     var color: Color = KOKAccent.strong
 
     func makeBody(configuration: Configuration) -> some View {
@@ -503,7 +508,7 @@ struct KOKLinkButtonStyle: ButtonStyle {
             configuration.label
                 .font(KOKType.label.weight(.semibold))
                 .foregroundStyle(color.opacity(isEnabled ? (configuration.isPressed ? 0.62 : 1) : 0.45))
-                .padding(.horizontal, 5)
+                .padding(.horizontal, KOKLinkButtonStyle.horizontalInset)
                 .padding(.vertical, 3)
                 .background(
                     hovering && isEnabled ? KOKColor.hoverFill : Color.clear,

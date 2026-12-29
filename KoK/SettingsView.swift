@@ -269,30 +269,24 @@ private struct SettingsSidebarItem: View {
                     .accessibilityHidden(true)
 
                 Text(entry.title)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
 
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .frame(height: 38)
+            .frame(height: 34)
             .background {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? KOKColor.pressedFill : (hovering ? KOKColor.hoverFill : Color.clear))
             }
             .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(KOKColor.hairline, lineWidth: 1)
-                }
-            }
-            .overlay {
                 if isFocused {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(Color.accentColor, lineWidth: 2)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -315,6 +309,7 @@ struct ShortcutRecorder: View {
     @ObservedObject var manager = HotKeyManager.shared
     @State private var isRecording = false
     @State private var notice: String?
+    @FocusState private var recorderFocused: Bool
     
     var keyString: String {
         guard let shortcut = manager.shortcut(for: action) else {
@@ -328,15 +323,15 @@ struct ShortcutRecorder: View {
             Button(action: {
                 startRecording()
             }) {
-                if isRecording {
-                    Text("请输入快捷键…")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKAccent.strong)
-                } else {
-                    KOKShortcutKeys(shortcut: keyString)
-                }
+                KOKShortcutRecorderLabel(
+                    shortcut: keyString,
+                    isRecording: isRecording,
+                    recordingTitle: "请输入快捷键…"
+                )
             }
-            .buttonStyle(KOKSubtleButtonStyle())
+            .buttonStyle(KOKShortcutRecorderButtonStyle(isRecording: isRecording, isFocused: recorderFocused))
+            .focusEffectDisabled()
+            .focused($recorderFocused)
             .background(
                 KeyMonitor(isRecording: $isRecording, action: action) { key, modifiers in
                     let result = manager.assignShortcut(action, key: key, modifiers: modifiers)
@@ -355,7 +350,7 @@ struct ShortcutRecorder: View {
             
             if isRecording {
                 Button("取消") { cancelRecording() }
-                    .buttonStyle(KOKSubtleButtonStyle())
+                    .buttonStyle(KOKLinkButtonStyle())
             }
             
             if let notice {

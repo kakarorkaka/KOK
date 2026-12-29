@@ -126,7 +126,8 @@ enum KOKClipboard {
 enum KOKType {
     static let translation = Font.system(size: 17)
     static let display = Font.system(size: 18.5, weight: .semibold)
-    static let pageTitle = Font.system(size: 30, weight: .semibold)
+    static let pageTitle = Font.system(size: 24, weight: .semibold)
+    static let settingsLabel = Font.system(size: 13)
     static let pageSubtitle = Font.system(size: 13, weight: .regular)
     static let hero = Font.system(size: 34, weight: .bold)
     static let section = Font.system(size: 20, weight: .semibold)
@@ -692,6 +693,32 @@ struct KOKShortcutKeys: View {
     }
 }
 
+/// 设置页快捷键录制器的标签：静置只显示单层键帽，不包外框；
+/// 录制时改用强调文字和一个录制圆点，清楚区分「等待输入」。
+struct KOKShortcutRecorderLabel: View {
+    let shortcut: String
+    let isRecording: Bool
+    let recordingTitle: String
+
+    var body: some View {
+        if isRecording {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(KOKColor.recording)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+
+                Text(recordingTitle)
+                    .font(KOKType.settingsLabel.weight(.medium))
+                    .foregroundStyle(KOKAccent.strong)
+                    .lineLimit(1)
+            }
+        } else {
+            KOKShortcutKeys(shortcut: shortcut)
+        }
+    }
+}
+
 struct KOKWaveform: View {
     let level: CGFloat
     var bars: Int = 5
@@ -831,6 +858,54 @@ struct KOKSubtleButtonStyle: ButtonStyle {
                 .kokAnimation(KOKMotion.feedback, value: hovering)
                 .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
                 .kokAnimation(KOKMotion.feedback, value: isEnabled)
+        }
+    }
+}
+
+/// 设置页快捷键录制器的交互外壳：常驻态没有外框，悬停 / 按下只铺一层淡底，
+/// 键盘聚焦时才出现强调色焦点环；录制态用淡强调底衬托标签。
+/// 面板不使用这个样式，保持自己的按钮外观。
+struct KOKShortcutRecorderButtonStyle: ButtonStyle {
+    var isRecording = false
+    var isFocused = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, isRecording: isRecording, isFocused: isFocused)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        let isRecording: Bool
+        let isFocused: Bool
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        private var fill: Color {
+            if isRecording {
+                return KOKAccent.base.opacity(configuration.isPressed ? 0.20 : (hovering ? 0.16 : 0.11))
+            }
+            if configuration.isPressed { return KOKColor.pressedFill }
+            return hovering ? KOKColor.hoverFill : .clear
+        }
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, 8)
+                .frame(minHeight: 30)
+                .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(KOKAccent.base, lineWidth: 2)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onHover { if hovering != $0 { hovering = $0 } }
+                .opacity(isEnabled ? 1 : 0.45)
+                .kokAnimation(KOKMotion.feedback, value: hovering)
+                .kokAnimation(KOKMotion.feedback, value: configuration.isPressed)
+                .kokAnimation(KOKMotion.feedback, value: isFocused)
+                .kokAnimation(KOKMotion.feedback, value: isRecording)
         }
     }
 }

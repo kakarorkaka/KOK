@@ -27,6 +27,61 @@ private struct ChatServiceRow: View {
     }
 }
 
+/// 服务设置里的整行跳转：沿用普通行的排版，整行可点，键盘聚焦时显示焦点框。
+private struct ServiceSettingsNavigationRow<Trailing: View>: View {
+    let title: String
+    let subtitle: String?
+    let accessibilityValue: String
+    let accessibilityHint: String
+    let action: () -> Void
+    private let trailing: Trailing
+
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+
+    init(
+        _ title: String,
+        subtitle: String? = nil,
+        accessibilityValue: String,
+        accessibilityHint: String,
+        action: @escaping () -> Void,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.accessibilityValue = accessibilityValue
+        self.accessibilityHint = accessibilityHint
+        self.action = action
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            SettingsRow(title, subtitle: subtitle) { trailing }
+                .background(
+                    hovering ? KOKColor.hoverFill : Color.clear,
+                    in: RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focused($focused)
+        .focusEffectDisabled()
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                    .stroke(Color.accentColor, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onHover { hovering = $0 }
+        .kokAnimation(KOKMotion.feedback, value: hovering)
+        .accessibilityLabel(title)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint(accessibilityHint)
+    }
+}
+
 struct LLMProvidersCard: View {
     @ObservedObject private var manager = EngineManager.shared
     @State private var editing: Provider?
@@ -45,26 +100,18 @@ struct LLMProvidersCard: View {
             }
             SettingsCard {
                 VStack(spacing: 0) {
-                    Button {
-                        expanded.toggle()
-                    } label: {
-                        SettingsRow("服务商与密钥", subtitle: "接口地址、模型与 API Key") {
-                            HStack(spacing: 8) {
-                                Text("\(manager.providers.count) 个")
-                                    .font(KOKType.caption)
-                                    .foregroundStyle(KOKColor.inkSecondary)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(KOKColor.inkMuted)
-                                    .rotationEffect(.degrees(expanded ? 180 : 0))
-                            }
-                        }
-                        .contentShape(Rectangle())
+                    ServiceSettingsNavigationRow(
+                        "服务商与密钥",
+                        subtitle: "接口地址、模型与 API Key",
+                        accessibilityValue: "\(manager.providers.count) 个服务商，\(expanded ? "已展开" : "已收起")",
+                        accessibilityHint: "显示或收起接口地址、模型与 API Key 设置",
+                        action: { expanded.toggle() }
+                    ) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(KOKColor.inkMuted)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("服务商与密钥，\(manager.providers.count) 个服务商")
-                    .accessibilityValue(expanded ? "已展开" : "已收起")
-                    .accessibilityHint("显示接口地址、模型与 API Key 设置")
 
                     if expanded {
                         ForEach(Array(manager.providers.enumerated()), id: \.element.id) { _, provider in
@@ -246,7 +293,7 @@ struct VoiceBehaviorCard: View {
             VStack(spacing: 0) {
                 VoiceInputEnableRow()
                 SettingsRowDivider()
-                VoiceInputShortcutRow()
+                VoiceInputShortcutRow(title: "快捷键")
 
                 if voiceShortcuts.shortcut.isEnabled {
                     SettingsRowDivider()
@@ -265,7 +312,7 @@ struct VoiceBehaviorCard: View {
 
                 SettingsRowDivider()
                 SettingsToggleRow(
-                    "整理语音输入",
+                    "自动整理",
                     subtitle: "关闭后直接输入识别结果",
                     isOn: $voiceTypingPolish
                 )
@@ -289,7 +336,7 @@ struct VoiceBehaviorCard: View {
                     }
 
                     SettingsRowDivider()
-                    SettingsToggleRow("按目标 App 调整语气", isOn: $voiceTypingAppTone)
+                    SettingsToggleRow("根据应用调整语气", isOn: $voiceTypingAppTone)
 
                     SettingsRowDivider()
                     DisclosureGroup("更多整理选项") {
@@ -329,6 +376,12 @@ struct VoiceChatCard: View {
 struct ModelConfigPage: View {
     @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
 
+    private var voiceShortcutStatus: String {
+        voiceShortcuts.shortcut.isEnabled
+            ? "当前快捷键：\(voiceShortcuts.shortcut.displayString)"
+            : "已停用"
+    }
+
     var body: some View {
         SettingsPage(SettingsTab.models.title) {
             SettingsSectionHeader("当前服务")
@@ -338,8 +391,20 @@ struct ModelConfigPage: View {
 
             VoiceModelCard()
 
-            SettingsSectionHeader("语音输入", hint: voiceShortcuts.shortcut.isEnabled ? voiceShortcuts.shortcut.displayString : "已停用",
-                                  actionTitle: "快捷键与文字整理…") { SettingsRouter.shared.task = .voiceInput }
+            SettingsSectionHeader("语音输入")
+            SettingsCard {
+                ServiceSettingsNavigationRow(
+                    "快捷键与文字整理",
+                    subtitle: voiceShortcutStatus,
+                    accessibilityValue: voiceShortcutStatus,
+                    accessibilityHint: "打开快捷键与文字整理设置",
+                    action: { SettingsRouter.shared.task = .voiceInput }
+                ) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KOKAccent.strong)
+                }
+            }
 
             SettingsSectionHeader("语音提问")
             VoiceChatCard()

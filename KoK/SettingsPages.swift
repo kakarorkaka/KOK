@@ -14,6 +14,7 @@ struct GeneralSettingsPage: View {
                     .buttonStyle(KOKSubtleButtonStyle())
                 }
             }
+            .padding(.top, KOKSettings.firstGroupInset)
             ShortcutSettingsSection()
             SettingsSectionHeader("启动")
             SettingsCard { LaunchAtLoginRow() }
@@ -29,15 +30,21 @@ struct GeneralSettingsPage: View {
 struct TranslationSettingsPage: View {
     var body: some View {
         SettingsPage(SettingsTask.translation.title) {
-            TranslationShortcutSection()
-            SettingsSectionHeader("翻译方向")
-            SettingsCard { TranslationDirectionRow(model: ChatPanelController.shared.viewModel) }
-
-            SettingsSectionHeader("翻译服务", actionTitle: "管理服务商…") {
+            SettingsCard {
+                TranslationShortcutSection()
+                SettingsRowDivider()
+                TranslationDirectionRow(model: ChatPanelController.shared.viewModel)
+                SettingsRowDivider()
+                TranslationServiceRow(title: "翻译服务")
+            }
+            .padding(.top, KOKSettings.firstGroupInset)
+            SettingsNote("翻译时，选中的文字会发给所选服务。更改目标语言不会重新发送当前原文。")
+            Button("管理服务商…") {
                 SettingsRouter.shared.tab = .models
             }
-            SettingsCard { TranslationServiceRow() }
-            SettingsNote("下次翻译时，选中文字会发给所选服务。更改方向不会重新发送当前原文。")
+            .buttonStyle(KOKLinkButtonStyle())
+            .padding(.leading, KOKSettings.rowPaddingH - KOKLinkButtonStyle.horizontalInset)
+            .padding(.top, 8)
         }
     }
 }
@@ -59,16 +66,12 @@ private struct TranslationDirectionRow: View {
 
 /// 「语音输入」任务页：启用、快捷键、整理开关与选项、识别和整理服务都在这一页。
 struct VoiceInputSettingsPage: View {
-    @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
     @AppStorage("voice_typing_polish") private var polish = true
 
     var body: some View {
         SettingsPage(SettingsTask.voiceInput.title) {
-            SettingsSectionHeader(
-                "输入与整理",
-                hint: voiceShortcuts.shortcut.isEnabled ? "快捷键 \(voiceShortcuts.shortcut.displayString)" : "已停用"
-            )
             VoiceBehaviorCard()
+                .padding(.top, KOKSettings.firstGroupInset)
 
             SettingsSectionHeader("识别服务", actionTitle: "管理服务商…") {
                 SettingsRouter.shared.tab = .models
@@ -79,7 +82,7 @@ struct VoiceInputSettingsPage: View {
             if polish {
                 SettingsSectionHeader("整理服务")
                 SettingsCard { VoiceCleanupServiceRow() }
-                SettingsNote("整理时，识别出的文字会发给所选整理服务。关闭「整理语音输入」即可跳过。")
+                SettingsNote("识别出的文字会发给整理服务。关闭「自动整理」即可跳过。")
             }
         }
         .keepsVoiceInputShortcutRunning()

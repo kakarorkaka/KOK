@@ -1057,7 +1057,10 @@ final class ChatViewModel: ObservableObject {
         case .notActivated:
             reason = mode == .insertAtCaret ? "无法确认插入位置" : "无法确认原选区"
         }
-        let next = copyToPasteboard(text) ? "\(what)已复制到剪贴板，请手动粘贴" : "剪贴板不可用，请手动复制\(what)"
+        let clipboardBusy = WriteBack.hasPendingPaste(on: pasteboard)
+            || (pasteboard.name == NSPasteboard.general.name && SelectionProvider.borrowingClipboard)
+        let next = clipboardBusy ? "\(what)仍在 KoK，请手动复制"
+            : (copyToPasteboard(text) ? "\(what)已复制到剪贴板，请手动粘贴" : "剪贴板不可用，请手动复制\(what)")
         setError("\(reason)，\(next)", action: outcome == .needsAccessibility ? .grantAccessibility : nil)
         onNeedsForeground?()
     }

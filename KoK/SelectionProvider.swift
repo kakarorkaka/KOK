@@ -40,7 +40,7 @@ enum SelectionProvider {
     static let maxTextLength = 20_000
 
     // 系统剪贴板只有一份。旧任务即便被取消，也先等已发出的复制操作完成恢复。
-    private static var borrowingClipboard = false
+    private(set) static var borrowingClipboard = false
     
     /// 模拟 ⌘C 抓取选中内容；没选中任何东西时返回空 Capture。
     /// - Parameter timeout: 等待剪贴板变化的最长时间
@@ -53,6 +53,18 @@ enum SelectionProvider {
               NSWorkspace.shared.frontmostApplication == originalApp else { return Capture(failure: .focusChanged) }
         borrowingClipboard = true
         defer { borrowingClipboard = false }
+        // 写回延迟恢复不能被当作刚刚复制的选区，否则原剪贴板可能被发送给模型。
+        let pendingOrigin = WriteBack.hasPendingPaste(on: .general) ? WriteBackTarget.capture(in: originalApp) : nil
+        if let pendingOrigin, let text = pendingOrigin.selectedText {
+            guard pendingOrigin.stillMatches(), NSWorkspace.shared.frontmostApplication == originalApp,
+                  AXIsProcessTrusted(), !IsSecureEventInputEnabled(), !Task.isCancelled else {
+                return Capture(failure: .focusChanged)
+            }
+            return Capture(text: text, sourceApp: originalApp, writeBackTarget: pendingOrigin)
+        }
+        await WriteBack.waitForPendingPaste(on: .general)
+        guard !Task.isCancelled else { return Capture() }
+        if let pendingOrigin, !pendingOrigin.stillMatches() { return Capture(failure: .focusChanged) }
         let capture = await Task { @MainActor in
             await captureOnce(from: originalApp, timeout: timeout)
         }.value
@@ -84,15 +96,23 @@ enum SelectionProvider {
               pasteboard.changeCount == before else { return Capture() }
         guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
         guard AXIsProcessTrusted() else { return Capture(failure: .permission) }
-        postCopyCommand()
+        guard postCommand(key: 0x08) else { return Capture(failure: .unsupported) }
         
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if pasteboard.changeCount != before {
-                guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture(failure: .focusChanged) }
-                guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
                 let capturedChangeCount = pasteboard.changeCount
+                guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
+                guard NSWorkspace.shared.frontmostApplication == sourceApp else {
+                    // 焦点切走后，仅当原控件证明内容是刚才的选区才归还，不能覆盖用户新复制的内容。
+                    if let origin, !origin.isCaret, let text = pasteboard.string(forType: .string),
+                       origin.matches(source: text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                        snapshot.restoreIfUnchanged(expected: capturedChangeCount, to: pasteboard)
+                    }
+                    return Capture(failure: .focusChanged)
+                }
                 var capture = read(from: pasteboard)
+                guard pasteboard.changeCount == capturedChangeCount else { return Capture(failure: .focusChanged) }
                 if capture.text == nil { capture.failure = .unsupported }
                 capture.sourceApp = sourceApp
                 if !capture.truncated, let text = capture.text, origin?.matches(source: text) == true {
@@ -105,9 +125,8 @@ enum SelectionProvider {
                 // 给来源 App 一点时间把多种类型写完，再把用户原来的剪贴板还回去
                 try? await Task.sleep(nanoseconds: 20_000_000)
                 // 原来那张如果是 KoK 自己写的图片（例如刚截的图），恢复之后要重新登记归属
-                if snapshot.restoreIfUnchanged(expected: capturedChangeCount), let existingOwnImage {
-                    ClipboardImageProvenance.noteWrite(to: pasteboard, label: existingOwnImage.label)
-                }
+                guard snapshot.restoreIfUnchanged(expected: capturedChangeCount) else { return Capture(failure: .focusChanged) }
+                guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
                 return capture
             }
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -120,6 +139,10 @@ enum SelectionProvider {
         // 文本此时严格不用旧内容——否则会把上次复制的文字误当成选中内容。
         // 图片只认 KoK 自己在这一次会话里写进剪贴板的那张（⌥C 截图 / 从 KoK 复制图片）：
         // 用户很久以前复制的图片不该被当成这次的上下文。
+        guard pasteboard.changeCount == before, NSWorkspace.shared.frontmostApplication == sourceApp else {
+            return Capture(failure: .focusChanged)
+        }
+        guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
         if let existingOwnImage {
             Diagnostics.log("capture: 采用 KoK 自己写入剪贴板的图片作为上下文（\(existingOwnImage.label)）"
                             + "  \(existingOwnImage.image.dimensionText)  \(existingOwnImage.image.sizeText)")
@@ -196,11 +219,11 @@ enum SelectionProvider {
     // MARK: - 模拟 ⌘C / ⌘V
 
     /// 模拟 ⌘V（替换选中文本用：把结果粘回原 App 的选区上）
-    static func simulatePaste() {
+    static func simulatePaste() -> Bool {
         postCommand(key: 0x09)   // V
     }
     
-    private static func postCommand(key: CGKeyCode) {
+    private static func postCommand(key: CGKeyCode) -> Bool {
         let source = CGEventSource(stateID: .hidSystemState)
         let cmdKey: CGKeyCode = 0x37
         
@@ -208,7 +231,7 @@ enum SelectionProvider {
               let keyDown = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false),
               let cmdUp = CGEvent(keyboardEventSource: source, virtualKey: cmdKey, keyDown: false)
-        else { return }
+        else { return false }
         
         cmdDown.flags = .maskCommand
         keyDown.flags = .maskCommand
@@ -219,10 +242,7 @@ enum SelectionProvider {
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)
         cmdUp.post(tap: .cghidEventTap)
-    }
-    
-    private static func postCopyCommand() {
-        postCommand(key: 0x08)   // C
+        return true
     }
 }
 
@@ -234,17 +254,29 @@ enum SelectionProvider {
 /// 但只认这一次自己写进去的：用户很久以前复制的图片不能被当成这次的上下文。
 @MainActor
 enum ClipboardImageProvenance {
-    private static var lastWrite: (changeCount: Int, label: String)?
+    struct Ticket: Equatable {
+        let id: UUID
+        let label: String
+    }
+    private static var lastWrite: (name: NSPasteboard.Name, changeCount: Int, ticket: Ticket)?
     
     /// KoK 自己把图片写进剪贴板之后调用
     static func noteWrite(to pasteboard: NSPasteboard, label: String) {
-        lastWrite = (pasteboard.changeCount, label)
+        restore(Ticket(id: UUID(), label: label), on: pasteboard)
+    }
+
+    static func restore(_ ticket: Ticket, on pasteboard: NSPasteboard) {
+        lastWrite = (pasteboard.name, pasteboard.changeCount, ticket)
+    }
+
+    static func ticket(on pasteboard: NSPasteboard) -> Ticket? {
+        guard let lastWrite, lastWrite.name == pasteboard.name, lastWrite.changeCount == pasteboard.changeCount else { return nil }
+        return lastWrite.ticket
     }
     
     /// 剪贴板此刻还是不是 KoK 自己刚写进去的那张图
     static func labelIfOwned(by pasteboard: NSPasteboard) -> String? {
-        guard let lastWrite, lastWrite.changeCount == pasteboard.changeCount else { return nil }
-        return lastWrite.label
+        ticket(on: pasteboard)?.label
     }
     
     static func reset() { lastWrite = nil }
@@ -256,8 +288,10 @@ enum ClipboardImageProvenance {
 /// 借完把用户原来的内容放回去——「翻译一下」不该顺手清掉刚复制的东西。
 struct ClipboardSnapshot {
     private let items: [[NSPasteboard.PasteboardType: Data]]
+    private let imageTicket: ClipboardImageProvenance.Ticket?
     
     init(_ pasteboard: NSPasteboard = .general) {
+        imageTicket = ClipboardImageProvenance.ticket(on: pasteboard)
         items = (pasteboard.pasteboardItems ?? []).map { item in
             var storage: [NSPasteboard.PasteboardType: Data] = [:]
             for type in item.types {
@@ -288,6 +322,8 @@ struct ClipboardSnapshot {
         }
         guard !restored.isEmpty else { return true }
         
-        return pasteboard.writeObjects(restored)
+        guard pasteboard.writeObjects(restored) else { return false }
+        if let imageTicket { ClipboardImageProvenance.restore(imageTicket, on: pasteboard) }
+        return true
     }
 }

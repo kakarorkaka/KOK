@@ -42,8 +42,8 @@ struct VoiceShortcutRecorder: View {
             // 这一行只负责录键，和其它四个动作的快捷键行保持一致；
             // 启用 / 停用语音输入在「偏好」里用开关控制。
 
-            if let notice {
-                Text(notice)
+            if let message = notice ?? shortcuts.shortcutIssue {
+                Text(message)
                     .foregroundStyle(KOKColor.inkSecondary)
                     .lineLimit(2)
                     .font(KOKType.caption)
@@ -68,6 +68,7 @@ struct VoiceShortcutRecorder: View {
 
     private func commit(_ captured: VoiceInputShortcut) {
         switch shortcuts.update(captured) {
+        case .rejected(let issue): notice = issue
         case .applied(let swappedWith):
             if let swappedWith {
                 notice = "已与「\(swappedWith.title)」交换"

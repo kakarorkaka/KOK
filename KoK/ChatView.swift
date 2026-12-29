@@ -12,8 +12,9 @@ import UniformTypeIdentifiers
 struct ChatView: View {
     @ObservedObject var viewModel: ChatViewModel
     var onDismiss: (() -> Void)?
-    /// 结果区内容超出视口时上报溢出量，由面板控制器决定是否长高。
-    var onTranscriptOverflowChange: ((CGFloat) -> Void)?
+    var onTranslationHeightChange: ((UUID, CGFloat) -> Void)?
+    private static let toolbarHeight: CGFloat = 44
+    private static let restingEditorHeight: CGFloat = 1
 
     /// 空状态里显示真实快捷键（用户可能在设置里改过）
     @ObservedObject private var hotKeys = HotKeyManager.shared
@@ -33,7 +34,6 @@ struct ChatView: View {
     /// 主线程 100% 空转、界面彻底卡死（实测 3 小时 45 分 100% CPU）。
     /// 放进普通类实例后，改字段不会触发视图刷新，这条回路就断了。
     @State private var scrollState = ScrollState()
-    @State private var transcriptMetrics = TranscriptMetrics()
 
     final class ScrollState {
         var isAtBottom = true
@@ -43,8 +43,9 @@ struct ChatView: View {
         var lastScrollAt = Date.distantPast
     }
 
-    final class TranscriptMetrics {
-        var overflow: CGFloat = 0
+    private nonisolated struct ResultMeasurement: Equatable, Sendable {
+        let id: UUID
+        let height: CGFloat
     }
 
     private let bottomAnchor = "chat-bottom"
@@ -117,7 +118,7 @@ struct ChatView: View {
                     }
                     // 使用同一个原生编辑器接收首键与输入法组字，切换时不重建或重放按键。
                     inputBar
-                        .frame(height: isReading ? 1 : nil)
+                        .frame(height: isReading ? Self.restingEditorHeight : nil)
                         .opacity(isReading ? 0 : 1)
                         .allowsHitTesting(!isReading)
                         .accessibilityHidden(isReading)
@@ -141,10 +142,6 @@ struct ChatView: View {
         .onChange(of: viewModel.captureHint != nil) { _, showingManualInput in
             if showingManualInput { inputFocused = false }
             else if isReading { focusInput() }
-        }
-        .onChange(of: viewModel.isStreaming) { _, streaming in
-            // 流式期间不逐 token 改窗口高度；一轮结束后再按最终内容长高。
-            if !streaming { reportTranscriptOverflow() }
         }
         .onChange(of: viewModel.input) { _, newValue in
             // 开始打字 = 从「翻译」切到「提问」。翻译是主入口，
@@ -188,9 +185,6 @@ struct ChatView: View {
         .kokAnimation(KOKMotion.state, value: viewModel.messages.count)
         .kokAnimation(KOKMotion.state, value: visibleMessages.isEmpty)
         .kokAnimation(KOKMotion.state, value: viewModel.activeAction)
-        .onChange(of: viewModel.displayedMessages.last?.transformState == .failed) { _, failed in
-            if failed { onTranscriptOverflowChange?(0) }
-        }
         .kokAnimation(KOKMotion.state, value: viewModel.errorMessage)
         .kokAnimation(KOKMotion.state, value: viewModel.voiceError)
         .kokAnimation(KOKMotion.state, value: viewModel.context != nil)
@@ -272,7 +266,7 @@ struct ChatView: View {
             .accessibilityLabel("关闭")
         }
         .padding(.horizontal, 12)
-        .frame(height: 44)
+        .frame(height: Self.toolbarHeight)
         .kokAnimation(KOKMotion.state, value: canOpenHistory)
         .kokAnimation(KOKMotion.state, value: viewModel.activeAction)
         .kokAnimation(KOKMotion.state, value: viewModel.messages.isEmpty)
@@ -316,8 +310,8 @@ struct ChatView: View {
             }
         } label: {
             Text(viewModel.selectedEngineName)
-                .font(KOKType.control)
-                .foregroundStyle(KOKColor.ink)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(toolbarInk)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
@@ -330,7 +324,7 @@ struct ChatView: View {
         // 让它只占当前引擎名需要的宽度，其余区域交还给 HStack 的拖动手势。
         .fixedSize(horizontal: true, vertical: false)
         .tint(toolbarInk)
-        .help("切换服务")
+        .help("切换服务 · \(viewModel.selectedEngineName)")
         .accessibilityLabel("切换服务，当前 \(viewModel.selectedEngineName)")
     }
 
@@ -370,42 +364,64 @@ struct ChatView: View {
 
     // MARK: - 消息区
     
+    private func transcriptRow(_ message: ChatMessage, isLast: Bool) -> some View {
+        MessageRow(
+            message: message, standalone: standalone,
+            // 只有「正在流式的那一条」才算流式：否则一有请求在跑，
+            // 历史消息上的复制 / 替换按钮会全部消失
+            isStreaming: viewModel.isStreaming && isLast,
+            failure: inlineFailure(for: message),
+            isCurrentTransform: isReading && message.id == viewModel.currentTransformCardId,
+            isSpeakingSource: viewModel.speakingPronunciation == .source(message.id),
+            isSpeakingResult: viewModel.speakingPronunciation == .result(message.id),
+            onCopy: { viewModel.copyToPasteboard($0) },
+            onPreview: { viewModel.preview($0) },
+            onReplace: { viewModel.replaceSelection(cardId: message.id) },
+            onApply: { viewModel.applyAnswer(messageId: message.id) },
+            onAskFollowUp: { viewModel.askAboutCurrentCard() },
+            onRetranslate: { viewModel.retranslate(cardId: message.id) },
+            onSpeakSource: {
+                viewModel.presentPronunciationOutcome(viewModel.pronounceSource(of: message))
+            },
+            onSpeakResult: {
+                viewModel.presentPronunciationOutcome(viewModel.pronounceResult(of: message))
+            }
+        )
+    }
+
     private var transcript: some View {
         // 一次求值后复用：以前 ForEach 的每一行都重新读取 visibleMessages，长对话是 O(n²)。
         let messages = viewModel.displayedMessages
+        let resultID = standalone && !viewModel.isStreaming && viewModel.voiceError == nil
+            && (viewModel.errorMessage == nil || messages.last.flatMap(inlineFailure(for:)) != nil)
+            ? viewModel.currentTransformCardId : nil
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                        MessageRow(
-                            message: message, standalone: standalone,
-                            // 只有「正在流式的那一条」才算流式：否则一有请求在跑，
-                            // 历史消息上的复制 / 替换按钮会全部消失
-                            isStreaming: viewModel.isStreaming && index == messages.count - 1,
-                            failure: inlineFailure(for: message),
-                            isCurrentTransform: isReading && message.id == viewModel.currentTransformCardId,
-                            isSpeakingSource: viewModel.speakingPronunciation == .source(message.id),
-                            isSpeakingResult: viewModel.speakingPronunciation == .result(message.id),
-                            onCopy: { viewModel.copyToPasteboard($0) },
-                            onPreview: { viewModel.preview($0) },
-                            onReplace: { viewModel.replaceSelection(cardId: message.id) },
-                            onApply: { viewModel.applyAnswer(messageId: message.id) },
-                            onAskFollowUp: { viewModel.askAboutCurrentCard() },
-                            onRetranslate: { viewModel.retranslate(cardId: message.id) },
-                            onSpeakSource: {
-                                viewModel.presentPronunciationOutcome(viewModel.pronounceSource(of: message))
-                            },
-                            onSpeakResult: {
-                                viewModel.presentPronunciationOutcome(viewModel.pronounceResult(of: message))
+                Group {
+                    if standalone, let message = messages.last {
+                        // 单张翻译必须按完整内容测量；懒加载会沿用旧卡片的估算高度。
+                        transcriptRow(message, isLast: true)
+                            .id(message.id)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                                transcriptRow(message, isLast: index == messages.count - 1)
+                                    .transition(messageTransition)
                             }
-                        )
-                        .transition(messageTransition)
+                            Color.clear.frame(height: 1).id(bottomAnchor)
+                        }
                     }
-
-                    Color.clear.frame(height: 1).id(bottomAnchor)
                 }
-                .padding(12)
+                .padding(.horizontal, 12)
+                .padding(.vertical, standalone ? 8 : 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: ResultMeasurement?.self) { geometry in
+                    resultID.map { ResultMeasurement(id: $0, height: geometry.size.height) }
+                } action: { measurement in
+                    guard let measurement else { return }
+                    onTranslationHeightChange?(measurement.id, measurement.height + Self.toolbarHeight + Self.restingEditorHeight)
+                }
             }
             // 不再强制浅色 knob 或常显轨道：滚动指示器交给系统按实际外观决定。
             .scrollContentBackground(.hidden)
@@ -434,12 +450,6 @@ struct ChatView: View {
             } action: { _, atBottom in
                 scrollState.isAtBottom = atBottom
                 if scrollState.userScrolling { scrollState.followTail = atBottom }
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentSize.height - geometry.containerSize.height)
-            } action: { _, overflow in
-                transcriptMetrics.overflow = overflow
-                reportTranscriptOverflow()
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height > 8
@@ -490,11 +500,6 @@ struct ChatView: View {
     /// 「变换卡片」的原文是一条隐藏消息（内容已经显示在卡片里了），不渲染
     private var visibleMessages: [ChatMessage] {
         viewModel.displayedMessages
-    }
-
-    private func reportTranscriptOverflow() {
-        guard viewModel.activeAction == .translate, !viewModel.isStreaming else { return }
-        onTranscriptOverflowChange?(transcriptMetrics.overflow)
     }
 
     private var emptyState: some View {
@@ -1465,6 +1470,7 @@ struct HistoryPopover: View {
     @Binding var isPresented: Bool
     /// 点了「清空」之后进入二次确认：写清楚要删多少条、多少张图
     @State private var confirmingClear = false
+    @State private var query = ""
 
     private var imageCount: Int { viewModel.history.filter(\.isImage).count }
 
@@ -1487,12 +1493,14 @@ struct HistoryPopover: View {
     }
 
     private var listView: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let records = PersonalSearch.results(viewModel.history, matching: query)
+        let filtering = PersonalSearch.hasQuery(query)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("结果历史")
                     .font(KOKType.title)
                     .foregroundStyle(KOKColor.ink)
-                Text("最近 100 条")
+                Text(filtering ? "\(records.count) / \(viewModel.history.count) 条" : "最近 100 条")
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.inkSecondary)
                 Spacer()
@@ -1501,7 +1509,7 @@ struct HistoryPopover: View {
                         .buttonStyle(IconButtonStyle())
                         .font(KOKType.caption)
                         .foregroundStyle(KOKColor.inkSecondary)
-                } else if !viewModel.history.isEmpty {
+                } else if !viewModel.history.isEmpty && !filtering {
                     Button("清空") { confirmingClear = true }
                         .buttonStyle(IconButtonStyle())
                         .font(KOKType.caption)
@@ -1512,6 +1520,11 @@ struct HistoryPopover: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
 
+            if !confirmingClear && !viewModel.history.isEmpty {
+                PersonalSearchField(placeholder: "搜索原文、结果或服务…", text: $query,
+                                    accessibilityLabel: "搜索结果历史", clearLabel: "清除结果搜索")
+                    .padding(.horizontal, 12).padding(.bottom, 10)
+            }
             if confirmingClear {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("将删除 \(viewModel.history.count) 条记录和 \(imageCount) 张图片。删除后 3 秒内可以撤销。")
@@ -1556,13 +1569,13 @@ struct HistoryPopover: View {
                 Divider()
             }
 
-            if viewModel.history.isEmpty {
+            if records.isEmpty {
                 VStack {
                     Spacer()
-                    Text("还没有结果")
+                    Text(filtering ? "没有匹配的结果" : "还没有结果")
                         .foregroundStyle(KOKColor.inkSecondary)
                         .font(KOKType.caption)
-                    Text("处理过的内容会自动留在这里")
+                    Text(filtering ? "试试减少关键词，或清除搜索" : "处理过的内容会自动留在这里")
                         .foregroundStyle(KOKColor.inkMuted)
                         .font(KOKType.caption)
                     Spacer()
@@ -1571,13 +1584,16 @@ struct HistoryPopover: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(viewModel.history) { record in
+                        ForEach(records) { record in
                             HistoryRow(record: record, viewModel: viewModel)
                             Divider().padding(.leading, 12)
                         }
                     }
-                }
+                }.id(query)
             }
+        }
+        .onChange(of: viewModel.history.isEmpty) { _, empty in
+            if empty { query = ""; confirmingClear = false }
         }
     }
 }

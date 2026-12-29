@@ -70,6 +70,13 @@ final class VoiceDictionaryStore: ObservableObject {
         }
     }
 
+    func removeExactTerms(_ targets: [String]) {
+        let selected = Set(targets)
+        let before = terms.count
+        terms.removeAll { selected.contains($0) }
+        if terms.count != before { save() }
+    }
+
     func clear() {
         guard !terms.isEmpty else { return }
         terms.removeAll()

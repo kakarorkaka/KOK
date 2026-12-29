@@ -75,6 +75,12 @@ final class VoiceTypingController {
 
     /// 语音输入的整理不应该让用户觉得「卡住了」；超过这个时间就先插入原始转写。
     private static let polishTimeoutSeconds: TimeInterval = 8
+    /// 交给整理流程自身的预算略小于硬截止时间：正常情况下流程先按预算退回原文，
+    /// 只有它没能按时返回（底层请求不响应取消等）才由硬截止兜底。
+    private static let polishRequestBudgetSeconds: TimeInterval = 7.5
+    /// 等待识别收尾的最长时间。各识别服务自己会先收尾；这里只拦住收尾调用卡住不返回，
+    /// 到点后保留已经听到的内容，交给用户核对，绝不无限停在「正在转写」。
+    private static let transcriptionTimeoutSeconds: TimeInterval = 10
     /// 快速启动直接显示听写；连接较慢时也要在一轮交互内反馈，不能假装已经开录。
     static let preparingHUDDelay: TimeInterval = 0.06
 
@@ -113,7 +119,9 @@ final class VoiceTypingController {
         guard model.phase == .idle, finalizeTask == nil, !isPressed else { return }
 
         // 和 ⌘3 的语音提问互斥：两边同时开 AVAudioEngine 会抢麦克风。
-        if ChatPanelController.shared.viewModel.isListening
+        if ScreenshotCapture.isActive || LongScreenshotController.shared.isActive
+            || ChatPanelController.shared.hasPendingChatPress
+            || ChatPanelController.shared.viewModel.isListening
             || ChatPanelController.shared.viewModel.isTranscribing {
             return
         }
@@ -307,9 +315,35 @@ final class VoiceTypingController {
             }
 
             let sttStart = Date()
-            let raw = await self.voice.finish()
+            let transcription = await VoiceRecoveryPolicy.runWithDeadline(seconds: Self.transcriptionTimeoutSeconds) { [weak self] in
+                guard let self else { return "" }
+                return await self.voice.finish()
+            }
             let sttEnd = Date()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
+
+            let raw: String
+            switch transcription {
+            case .value(let text):
+                raw = text
+            case .expired, .cancelled:
+                // 收尾卡住：先留住屏幕上已经听到的文字，再停掉识别器。
+                let retained = self.voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.voice.cancel()
+                if retained.isEmpty {
+                    self.fail("语音识别收尾超时，请再说一次")
+                } else {
+                    // 同「识别中断」：不整理、不自动插入、不写历史，留给用户核对。
+                    self.recordMetric(
+                        target: target, recordingStart: recordingStart, releaseAt: releaseAt,
+                        sttStart: sttStart, sttEnd: sttEnd, llmLatency: nil, insertLatency: nil,
+                        usage: nil, rawChars: retained.count, finalChars: nil, modelName: nil,
+                        disabledThinking: nil, usedAI: false, aiApplied: false, outcome: .failed
+                    )
+                    self.fallback(retained, message: "识别收尾超时，已将听到的文字保留在 KoK 输入框，请核对")
+                }
+                return
+            }
 
             let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleaned.isEmpty, self.voice.errorMessage != nil {
@@ -352,11 +386,14 @@ final class VoiceTypingController {
             var disabledThinking: Bool?
             var usedAI = false
             var aiApplied = false
+            /// 整理没有产出可用稿时的原因；此时 finalText 一定还是原始转写。
+            var polishFallback: VoiceRecoveryPolicy.PolishFallback?
 
             if self.shouldPolish, let config = self.engineManager.voiceCleanupEngine {
                 usedAI = true
                 modelName = config.modelName
-                disabledThinking = self.cleanupDisableThinking
+                let disableThinking = self.cleanupDisableThinking
+                disabledThinking = disableThinking
                 self.model.phase = .polishing
                 let context = VoicePolishContext(
                     level: VoicePolishLevel.current(),
@@ -366,23 +403,38 @@ final class VoiceTypingController {
                     appToneEnabled: self.appToneEnabled
                 )
                 let llmStart = Date()
-                let outcome = await VoicePolishFlow.run(
-                    raw: cleaned,
-                    context: context,
-                    config: config,
-                    disableThinking: self.cleanupDisableThinking,
-                    timeout: Self.polishTimeoutSeconds
-                )
-                llmLatency = Date().timeIntervalSince(llmStart)
-                usage = outcome.usage
-                if let polished = outcome.text, !polished.isEmpty {
-                    finalText = polished
-                    aiApplied = finalText != cleaned
+                // 整理流程自己的超时依赖 Task 组取消；底层请求不按时退出时它不会按时返回。
+                // 这里再套一层硬截止：到点直接拿原文继续，绝不无限停在「正在整理」。
+                let result = await VoiceRecoveryPolicy.runWithDeadline(seconds: Self.polishTimeoutSeconds) {
+                    await VoicePolishFlow.run(
+                        raw: cleaned,
+                        context: context,
+                        config: config,
+                        disableThinking: disableThinking,
+                        timeout: Self.polishRequestBudgetSeconds
+                    )
                 }
-                if outcome.failure != nil || outcome.repairAttempted {
+                llmLatency = Date().timeIntervalSince(llmStart)
+                let outcome: VoicePolishOutcome?
+                switch result {
+                case .value(let value):
+                    outcome = value
+                    usage = value.usage
+                case .expired, .cancelled:
+                    outcome = nil
+                }
+                // 只有通过保真校验的整理稿才会替换原文；其余情况一律保留原始转写。
+                let resolution = VoiceRecoveryPolicy.resolve(raw: cleaned, outcome: outcome)
+                finalText = resolution.text
+                aiApplied = resolution.aiApplied
+                polishFallback = resolution.fallback
+                if let outcome, outcome.failure != nil || outcome.repairAttempted {
                     Diagnostics.log(
                         "voice-typing: polish level=\(context.level.rawValue) repairAttempted=\(outcome.repairAttempted) fallback=\(outcome.failure != nil)"
                     )
+                }
+                if let polishFallback {
+                    Diagnostics.log("voice-typing: polish fallback reason=\(VoiceRecoveryPolicy.fallbackLabel(polishFallback))")
                 }
             }
 
@@ -463,10 +515,22 @@ final class VoiceTypingController {
                 self.model.phase = .done
                 self.hud.hide(after: 1.0)
                 self.scheduleReset(after: 1.25)
+                if let notice = VoiceRecoveryPolicy.fallbackNotice(polishFallback) {
+                    // 整理没完成时插入的是原始转写：明确告诉用户该核对，
+                    // 不能让它看起来像整理成功。沿用状态栏轻提示（与截图等后台流程相同），
+                    // 不打开 KoK 面板，也不触发任何写回。
+                    StatusToast.shared.show(
+                        message: notice,
+                        systemImage: "text.cursor",
+                        tint: KOKColor.warning,
+                        duration: 2.6
+                    )
+                }
             case .noTarget, .needsAccessibility, .secureInput:
+                let reason = fallbackMessage ?? "文字已放进输入框"
                 self.fallback(
                     finalText,
-                    message: fallbackMessage ?? "文字已放进输入框",
+                    message: polishFallback == nil ? reason : "\(reason)。保留的是原始转写，请核对。",
                     needsAccessibility: needsAccessibility
                 )
             }

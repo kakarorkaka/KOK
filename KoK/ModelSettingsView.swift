@@ -264,16 +264,24 @@ struct VoiceRecognitionConfiguration: View {
 /// 启用 / 停用语音输入：开关而不是快捷键行里的按钮，保持各行形状一致。
 struct VoiceInputEnableRow: View {
     @ObservedObject private var shortcuts = VoiceShortcutManager.shared
+    @State private var issue: String?
 
     private var binding: Binding<Bool> {
         Binding(
             get: { shortcuts.shortcut.isEnabled },
-            set: { _ = shortcuts.setEnabled($0) }
+            set: { enabled in
+                switch shortcuts.setEnabled(enabled) {
+                case .applied: issue = nil
+                case .rejected(let reason): issue = reason
+                case .conflict(let other): issue = "快捷键已用于「\(other.title)」，请重新录制"
+                }
+            }
         )
     }
 
     var body: some View {
-        SettingsToggleRow("启用语音输入", isOn: binding)
+        SettingsToggleRow("启用语音输入", subtitle: issue, isOn: binding)
+            .onChange(of: shortcuts.shortcut) { _, _ in issue = nil }
     }
 }
 

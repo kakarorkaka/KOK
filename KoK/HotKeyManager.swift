@@ -201,6 +201,41 @@ class HotKeyManager: ObservableObject {
             return mapping[key] ?? String(describing: key).uppercased()
         }
     }
+
+    private static let shortcutModifiers: NSEvent.ModifierFlags = [
+        .command, .option, .control, .shift,
+    ]
+
+    /// 所有普通快捷键共用的限制，与动作无关。语音输入的 Fn 走独立通路，不经过这里的 Key。
+    static func rejectionMessage(for shortcut: Shortcut) -> String? {
+        let normalized = Shortcut(
+            key: shortcut.key,
+            modifiers: shortcut.modifiers.intersection(shortcutModifiers)
+        )
+        if normalized.key == .escape {
+            return "Esc 用于取消，请换一个组合"
+        }
+        if normalized.modifiers.isEmpty {
+            return "快捷键至少需要 ⌘、⌥、⌃ 或 ⇧ 中的一个修饰键"
+        }
+        if normalized.isReservedForWindow {
+            return "⌘W、⌘Q 用于关闭和退出，请换一个组合"
+        }
+        return nil
+    }
+
+    static func rejectionMessage(for key: Key, modifiers: NSEvent.ModifierFlags) -> String? {
+        rejectionMessage(for: Shortcut(
+            key: key,
+            modifiers: modifiers.intersection(shortcutModifiers)
+        ))
+    }
+
+    /// 仅用于已保存的非法组合提示；合法但与系统/其它应用冲突时返回 nil。
+    func unavailableShortcutMessage(for action: HotKeyAction) -> String? {
+        guard let shortcut = shortcuts[action] else { return nil }
+        return Self.rejectionMessage(for: shortcut)
+    }
     
     init(system: HotKeySystem = LiveHotKeySystem()) {
         self.system = system
@@ -237,19 +272,16 @@ class HotKeyManager: ObservableObject {
     
     /// 注册（或替换）某个动作的快捷键。旧实例释放时会自动注销。
     func register(_ action: HotKeyAction, key: Key, modifiers: NSEvent.ModifierFlags) {
-        let modifiers = modifiers.intersection([.command, .option, .control, .shift])
+        let modifiers = modifiers.intersection(Self.shortcutModifiers)
+        let shortcut = Shortcut(key: key, modifiers: modifiers)
+        // 非法组合不能替换正在生效的旧快捷键，更不能注册进系统。
+        guard Self.rejectionMessage(for: shortcut) == nil else { return }
+
         // 先注销再探测，避免重录同一组合时把自己当成冲突；废弃句柄不能再触发动作。
         if let old = hotKeys.removeValue(forKey: action) {
             old.keyDownHandler = nil
             old.keyUpHandler = nil
             old.isPaused = true
-        }
-        let shortcut = Shortcut(key: key, modifiers: modifiers)
-        if action == .screenshot && (shortcut.isReservedForWindow || modifiers.isEmpty || key == .escape) {
-            // 旧版误录的组合仅展示，不能抢占关闭、退出或裸按键，也不推测用户原本的选择。
-            shortcuts[action] = shortcut
-            conflictedActions.insert(action)
-            return
         }
 
         // 先探一次：注册动作本身不会告诉我们「这个组合已经被别人占了」。
@@ -384,35 +416,44 @@ class HotKeyManager: ObservableObject {
         key: Key,
         modifiers: NSEvent.ModifierFlags
     ) -> ShortcutAssignment {
-        let normalized = modifiers.intersection([.command, .option, .control, .shift])
+        let normalized = modifiers.intersection(Self.shortcutModifiers)
         let candidate = Shortcut(key: key, modifiers: normalized)
-        if action == .screenshot && (candidate.isReservedForWindow || normalized.isEmpty || key == .escape) {
-            return .rejected("请换一个组合，保留关闭和退出快捷键")
+        if let message = Self.rejectionMessage(for: candidate) {
+            return .rejected(message)
         }
 
         if let voice = VoiceShortcutManager.shared.hotKeyShortcut,
            voice.isSame(as: candidate) {
             if action == .screenshot { return .rejected("该组合已用于语音输入") }
-            if let previous = shortcuts[action] {
-                register(action, key: key, modifiers: normalized)
-                VoiceShortcutManager.shared.adoptHotKey(key: previous.key, modifiers: previous.modifiers)
-                return .swappedWithVoiceInput
+            guard let previous = exchangeSource(for: action) else {
+                return .rejected("当前快捷键不可用，请先重新录制后再交换")
             }
+            register(action, key: key, modifiers: normalized)
+            VoiceShortcutManager.shared.adoptHotKey(key: previous.key, modifiers: previous.modifiers)
+            return .swappedWithVoiceInput
         }
 
         if let other = shortcuts.first(where: { $0.key != action && $0.value.isSame(as: candidate) })?.key {
             if action == .screenshot || other == .screenshot {
                 return .rejected("该组合已用于「\(other.title)」，请换一个组合")
             }
-            if let previous = shortcuts[action] {
-                register(other, key: previous.key, modifiers: previous.modifiers)
+            guard let previous = exchangeSource(for: action) else {
+                return .rejected("当前快捷键不可用，请先重新录制后再交换")
             }
+            register(other, key: previous.key, modifiers: previous.modifiers)
             register(action, key: key, modifiers: normalized)
             return .swapped(other)
         }
 
         register(action, key: key, modifiers: normalized)
         return .applied
+    }
+
+    /// 交换时不能把当前已失效的快捷键转交给另一个动作。
+    private func exchangeSource(for action: HotKeyAction) -> Shortcut? {
+        guard let previous = shortcuts[action],
+              Self.rejectionMessage(for: previous) == nil else { return nil }
+        return previous
     }
 
     /// 录制快捷键时暂停所有监听，避免误触发
@@ -440,11 +481,15 @@ class HotKeyManager: ObservableObject {
     }
     
     private func loadShortcut(for action: HotKeyAction) {
-        var keyCode = UserDefaults.standard.integer(forKey: keyCodeKey(action))
-        var modifierRaw = UserDefaults.standard.integer(forKey: modifiersKey(action))
+        let defaults = UserDefaults.standard
+        // Carbon 的 A 键码就是 0。必须区分「从未保存」和「保存了裸 A」。
+        var stored = defaults.object(forKey: keyCodeKey(action)) != nil
+        var keyCode = defaults.integer(forKey: keyCodeKey(action))
+        var modifierRaw = defaults.integer(forKey: modifiersKey(action))
         
         // 迁移 1.x 的单快捷键配置，保证老用户已设置的 ⌥D 不丢失
-        if action == .translate, keyCode == 0, modifierRaw == 0 {
+        if action == .translate, !stored, modifierRaw == 0 {
+            stored = defaults.object(forKey: "shortcut_keycode") != nil
             keyCode = UserDefaults.standard.integer(forKey: "shortcut_keycode")
             modifierRaw = UserDefaults.standard.integer(forKey: "shortcut_modifiers")
         }
@@ -452,16 +497,25 @@ class HotKeyManager: ObservableObject {
         // 内置默认值变更：仅当保存的组合恰好是「历史默认值」时才跟随升级，
         // 用户自己改过的组合不动。
         let storedVersion = UserDefaults.standard.integer(forKey: Self.defaultsVersionKey)
-        if storedVersion < Self.defaultsVersion,
-           let key = Key(carbonKeyCode: UInt32(keyCode)),
+        if storedVersion < Self.defaultsVersion, let code = UInt32(exactly: keyCode),
+           let key = Key(carbonKeyCode: code),
            Self.isDeprecatedDefault(action, key: key, modifierRaw: modifierRaw) {
             let fallback = action.defaultShortcut
             register(action, key: fallback.key, modifiers: fallback.modifiers)
             return
         }
         
-        if (keyCode != 0 || modifierRaw != 0), let key = Key(carbonKeyCode: UInt32(keyCode)) {
-            register(action, key: key, modifiers: NSEvent.ModifierFlags(rawValue: UInt(modifierRaw)))
+        if stored, let code = UInt32(exactly: keyCode), let key = Key(carbonKeyCode: code) {
+            let modifiers = NSEvent.ModifierFlags(rawValue: UInt(exactly: modifierRaw) ?? 0)
+                .intersection(Self.shortcutModifiers)
+            let shortcut = Shortcut(key: key, modifiers: modifiers)
+            if Self.rejectionMessage(for: shortcut) != nil {
+                // 旧版可能存过非法组合：只展示并标记不可用，不改写旧持久化值，也不自动重绑。
+                shortcuts[action] = shortcut
+                conflictedActions.insert(action)
+                return
+            }
+            register(action, key: key, modifiers: modifiers)
             return
         }
         

@@ -11,6 +11,40 @@ import XCTest
 
 @MainActor
 final class PanelHeightTests: XCTestCase {
+    // 与其它离屏渲染测试相同，避免在 XCTest 退出当前异步用例时析构 NSHostingView。
+    private static var retained: [ChatPanelController] = []
+
+    func testActualPanelSettlesAtShortLongAndShortAgain() async throws {
+        _ = NSApplication.shared
+        let controller = ChatPanelController()
+        Self.retained.append(controller)
+        let panel = try XCTUnwrap(controller.panel)
+        let model = controller.viewModel
+        model.activeAction = .translate
+        controller.resizeForTranslation()
+        for count in [1, 140, 1] {
+            model.messages = [ChatMessage(role: .assistant,
+                parts: [.text(String(repeating: "周五见。", count: count))],
+                transformSource: "Friday", transformActionId: ChatAction.translate.rawValue)]
+            model.adoptLatestTransformCardAsCurrent()
+            let host = try XCTUnwrap(panel.contentView)
+            for _ in 0..<12 {
+                // 离屏 NSHostingView 不会像可见窗口那样自动绘制下一帧。
+                host.needsLayout = true
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try await Task.sleep(for: .milliseconds(45))
+            }
+            if count == 1 {
+                XCTAssertGreaterThanOrEqual(panel.frame.height, 168)
+                XCTAssertLessThan(panel.frame.height, 205)
+            } else {
+                XCTAssertEqual(panel.frame.height, 420, accuracy: 1)
+            }
+        }
+    }
+
     func testTranslationResetsOversizedChatFrameAndWrapsContent() throws {
         _ = NSApplication.shared
         let controller = ChatPanelController()
@@ -27,51 +61,50 @@ final class PanelHeightTests: XCTestCase {
             panel.contentView?.layoutSubtreeIfNeeded()
             XCTAssertEqual(panel.frame.size, NSSize(width: 480, height: 220))
             let height = ChatPanelController.translationTargetHeight(
-                current: panel.frame.height, overflow: count == 1 ? 0 : 900)
+                current: panel.frame.height, measured: count == 1 ? 160 : 900, manual: false)
             controller.setPanelHeight(height, animated: false)
             panel.contentView?.layoutSubtreeIfNeeded()
             XCTAssertEqual(panel.frame.width, 480)
-            XCTAssertEqual(panel.frame.height, count == 1 ? 220 : 420)
+            XCTAssertEqual(panel.frame.height, count == 1 ? 168 : 420)
         }
     }
 
     func testShortResultStaysCompact() {
         XCTAssertEqual(
-            ChatPanelController.translationTargetHeight(current: 240, overflow: 0),
-            240
+            ChatPanelController.translationTargetHeight(current: 420, measured: 165, manual: false),
+            168
         )
     }
 
-    func testResultGrowsByOverflow() {
+    func testMeasuredHeightRoundsUpWithoutCompoundingDuringAnimation() {
         XCTAssertEqual(
-            ChatPanelController.translationTargetHeight(current: 240, overflow: 80),
+            ChatPanelController.translationTargetHeight(current: 240, measured: 319.2, manual: false),
             320
         )
     }
 
     func testResultStopsAtConversationHeight() {
         XCTAssertEqual(
-            ChatPanelController.translationTargetHeight(current: 240, overflow: 600),
+            ChatPanelController.translationTargetHeight(current: 240, measured: 600, manual: false),
             420
         )
         XCTAssertEqual(
-            ChatPanelController.translationTargetHeight(current: 380, overflow: 200),
+            ChatPanelController.translationTargetHeight(current: 380, measured: 580, manual: false),
             420
         )
     }
 
     func testManuallyLargerWindowIsNotShrunk() {
         XCTAssertEqual(
-            ChatPanelController.translationTargetHeight(current: 500, overflow: 80),
+            ChatPanelController.translationTargetHeight(current: 500, measured: 180, manual: true),
             500
         )
     }
 
-    func testHeightStartsAtCompactWhenCurrentIsSmaller() {
-        XCTAssertEqual(
-            ChatPanelController.translationTargetHeight(current: 200, overflow: 20),
-            240
-        )
+    func testInvalidMeasurementsKeepExistingHeight() {
+        for value: CGFloat in [0, -1, .nan, .infinity] {
+            XCTAssertEqual(ChatPanelController.translationTargetHeight(current: 210, measured: value, manual: false), 210)
+        }
     }
 
     func testFirstTextKeyAndPasteOpenQuestionButNavigationAndCommandsDoNot() {

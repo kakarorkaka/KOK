@@ -76,6 +76,27 @@ final class VoiceStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.entries.first?.targetApp, "备忘录")
     }
 
+    func testFilteredHistoryExportDoesNotIncludeOtherRecords() {
+        defaults.set(VoiceHistoryRetention.oneWeek.rawValue, forKey: VoiceHistoryStore.retentionKey)
+        let store = keep(VoiceHistoryStore(fileURL: tempDirectory.appendingPathComponent("export.json"), defaults: defaults))
+        store.add(text: "周五会议", targetApp: "Mail")
+        store.add(text: "私人会议", targetApp: "Notes")
+        let result = store.exportText(matching: "会议 mail")
+        XCTAssertTrue(result.contains("周五会议"))
+        XCTAssertFalse(result.contains("私人会议"))
+        XCTAssertEqual(store.exportText(matching: "无匹配"), "")
+        XCTAssertTrue(store.exportText().contains("私人会议"))
+    }
+
+    func testBatchDeleteUsesConfirmedTermsNotLaterMatches() {
+        let store = keep(VoiceDictionaryStore(defaults: defaults))
+        store.replaceAll(["KoK Mac", "KoK Voice", "Safari"])
+        let selection = PersonalSearch.dictionary(store.terms, matching: "kok")
+        XCTAssertTrue(store.add("KoK Later"))
+        store.removeExactTerms(selection)
+        XCTAssertEqual(keep(VoiceDictionaryStore(defaults: defaults)).terms, ["Safari", "KoK Later"])
+    }
+
     func testHistoryRetentionNeverDoesNotStore() {
         defaults.set(VoiceHistoryRetention.never.rawValue, forKey: VoiceHistoryStore.retentionKey)
         let url = tempDirectory.appendingPathComponent("never.json")

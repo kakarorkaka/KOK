@@ -43,15 +43,16 @@ final class ChatPanelController: PanelController {
     override var persistenceKey: String { "chat" }
     override var wantsSizePersistence: Bool { true }
     override var preferredHeight: CGFloat { 420 }
-    override var minimumSize: NSSize { NSSize(width: 360, height: 220) }
+    override var minimumSize: NSSize { NSSize(width: 360, height: Self.readingMinimum) }
     override var maximumSize: NSSize { NSSize(width: 1000, height: 1000) }
     
     /// 翻译卡片只需要一张紧凑的卡；语音聆听再收成 HUD；提问/追问展开。
     private static let compactHeight: CGFloat = 220
     private static let voiceHeight: CGFloat = 320
     private static let conversationHeight: CGFloat = 420
-    /// 翻译态按内容长高时，已经需要过的目标高度；避免动画期间重复触发，也避免手动拉高后被缩回。
-    private var translationAutoHeightTarget: CGFloat = 0
+    private static let readingMinimum: CGFloat = 168
+    private var translationHeightTask: Task<Void, Never>?
+    private var manuallySizedTranslation = false
     /// 新翻译还在抓选区、旧卡片仍留在视图里时，先不要把旧内容的高度算到下一次面板上。
     private var isPreparingTransform = false
     /// 用户手动拉高过的会话高度：语音 / 翻译往返后要能回到它，而不是被程序化尺寸覆盖。
@@ -66,6 +67,7 @@ final class ChatPanelController: PanelController {
     private static let slowTapGrace: TimeInterval = 0.5
     
     private var holdTask: Task<Void, Never>?
+    var hasPendingChatPress: Bool { holdTask != nil }
     private var isHolding = false
 
     /// 截图复制成功后，恢复原剪贴板的入口只在状态栏菜单里临时保留，不弹提示。
@@ -73,7 +75,7 @@ final class ChatPanelController: PanelController {
 
     private struct PendingScreenshotClipboardRestore {
         let snapshot: ClipboardSnapshot
-        let changeCount: Int
+        let ticket: ClipboardImageProvenance.Ticket
         let expiresAt: Date
     }
 
@@ -108,13 +110,8 @@ final class ChatPanelController: PanelController {
         contentView.onDismiss = { [weak self] in
             self?.hideWindow()
         }
-        contentView.onTranscriptOverflowChange = { [weak self] overflow in
-            // 让 SwiftUI 完成这一轮布局后再改窗口高度，避免在视图更新中重入布局。
-            let cardID = self?.viewModel.currentTransformCardId
-            DispatchQueue.main.async {
-                guard self?.viewModel.currentTransformCardId == cardID else { return }
-                self?.growTranslationForOverflow(overflow)
-            }
+        contentView.onTranslationHeightChange = { [weak self] id, height in
+            self?.scheduleTranslationHeight(id: id, measured: height)
         }
         installContent(contentView)
         bindViewModel()
@@ -125,7 +122,11 @@ final class ChatPanelController: PanelController {
     }
 
     override func userDidResizePanel() {
-        guard viewModel.activeAction != .translate else { return }
+        guard viewModel.activeAction != .translate else {
+            manuallySizedTranslation = true
+            translationHeightTask?.cancel()
+            return
+        }
         conversationWidth = panel?.frame.width ?? preferredWidth
         super.userDidResizePanel()
         conversationHeightFloor = max(Self.conversationHeight, panel?.frame.height ?? 0)
@@ -194,9 +195,16 @@ final class ChatPanelController: PanelController {
         viewModel.$currentTransformCardId
             .dropFirst()
             .sink { [weak self] cardID in
-                guard let self, cardID != nil, self.viewModel.activeAction == .translate else { return }
-                self.translationAutoHeightTarget = 0
-                self.setPanelHeight(Self.compactHeight)
+                guard let self, let cardID, self.viewModel.activeAction == .translate else { return }
+                self.translationHeightTask?.cancel()
+                self.manuallySizedTranslation = false
+                // @Published 的 willSet 里同步改窗口会重入旧卡片布局，下一张可能漏测。
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.viewModel.currentTransformCardId == cardID,
+                          self.viewModel.activeAction == .translate, self.viewModel.isStreaming,
+                          !self.manuallySizedTranslation else { return }
+                    self.setPanelHeight(Self.compactHeight)
+                }
             }
             .store(in: &cancellables)
 
@@ -242,6 +250,7 @@ final class ChatPanelController: PanelController {
     /// - 待确认的一轮语音：清掉这一轮的转写 / 上下文 chip / 顶部提示
     /// 用户自己打的字、从翻译卡片「追问」带进来的上下文不受影响。
     override func hideWindow() {
+        cancelChatPress()
         viewModel.cancelVoiceSession()
         // 面板收起后不再出声；这句话由本地朗读按钮 / 全局快捷键触发。
         viewModel.stopPronunciation()
@@ -251,7 +260,8 @@ final class ChatPanelController: PanelController {
     // MARK: - 高度
     
     func resizeForTranslation() {
-        translationAutoHeightTarget = 0
+        translationHeightTask?.cancel()
+        manuallySizedTranslation = false
         if let panel {
             var frame = panel.frame
             frame.origin.y = frame.maxY - Self.compactHeight
@@ -260,35 +270,26 @@ final class ChatPanelController: PanelController {
         }
     }
 
-    /// 按内容溢出量计算翻译态目标高度。只用于长高，且永远不超过对话态高度；
-    /// 用户手动拉得更高时返回当前高度。
-    static func translationTargetHeight(current: CGFloat, overflow: CGFloat) -> CGFloat {
-        let base = max(current, Self.compactHeight)
-        let target = base + max(0, overflow)
-        return max(current, min(Self.conversationHeight, target))
+    /// 测量整张卡片，而不是在动画途中的窗口高度上反复累加溢出量。
+    static func translationTargetHeight(current: CGFloat, measured: CGFloat, manual: Bool) -> CGFloat {
+        guard !manual, measured.isFinite, measured > 0 else { return current }
+        return min(conversationHeight, max(readingMinimum, ceil(measured)))
     }
 
-    /// 翻译态的内容超出视口时向上试探，最多展开到对话态高度；
-    /// 只增长、不因后续内容变短或手动缩小而自动缩回。
-    private func growTranslationForOverflow(_ overflow: CGFloat) {
-        guard viewModel.activeAction == .translate, !viewModel.isStreaming else { return }
-        guard !isPreparingTransform else { return }
-        guard let panel else { return }
-        // Ignore delayed overflow measurements from the preceding card on failure.
-        if viewModel.displayedMessages.last?.transformState == .failed {
-            if panel.frame.height > Self.compactHeight + 0.5, !panel.inLiveResize {
-                translationAutoHeightTarget = 0
-                setPanelHeight(Self.compactHeight, animated: false)
-            }
-            return
+    private func scheduleTranslationHeight(id: UUID, measured: CGFloat) {
+        guard viewModel.currentTransformCardId == id else { return }
+        translationHeightTask?.cancel()
+        translationHeightTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(55))
+            guard !Task.isCancelled, let self, let panel, !panel.inLiveResize,
+                  (panel as? FloatingPanel)?.isResizingFromEdge != true,
+                  viewModel.currentTransformCardId == id, viewModel.activeAction == .translate,
+                  !viewModel.isStreaming, !viewModel.isListening, !viewModel.isTranscribing,
+                  !isPreparingTransform else { return }
+            let height = Self.translationTargetHeight(current: panel.frame.height, measured: measured,
+                                                      manual: manuallySizedTranslation)
+            setPanelHeight(height, animated: panel.isVisible)
         }
-        guard overflow.isFinite, overflow > 0.5 else { return }
-        let current = panel.frame.height
-        let target = Self.translationTargetHeight(current: current, overflow: overflow)
-        guard target > current + 0.5 else { return }
-        guard target > translationAutoHeightTarget + 0.5 else { return }
-        translationAutoHeightTarget = target
-        setPanelHeight(target, animated: panel.isVisible)
     }
     
     private func resizeForVoice() {
@@ -370,6 +371,8 @@ final class ChatPanelController: PanelController {
     /// 抓取选中内容并按当前动作处理。抓取期间不主动显示面板，
     /// 免得把面板自己截进选区，也免得抢走原 App 的焦点。
     func triggerTransform() {
+        guard !VoiceTypingController.shared.isActive, !ScreenshotCapture.isActive,
+              !LongScreenshotController.shared.isActive else { return }
         // 面板开着的时候按 ⌘2，先让位，否则模拟 ⌘C 会打在 KoK 自己身上
         if isVisible { hideWindow() }
         isPreparingTransform = true
@@ -511,16 +514,15 @@ final class ChatPanelController: PanelController {
     /// 按下：面板先以不抢焦点的方式弹出（按住时要模拟 ⌘C，焦点必须留在原 App），
     /// 同时启动判别计时器。
     func chatKeyDown() {
-        guard !VoiceTypingController.shared.isActive else { return }
-        guard !isHolding else { return }
+        guard holdTask == nil, !VoiceTypingController.shared.isActive,
+              !ScreenshotCapture.isActive, !LongScreenshotController.shared.isActive else { return }
         
         resizeForConversation()
         showWindow(activate: false, makeKey: false)
         
-        holdTask?.cancel()
         holdTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.holdThreshold * 1_000_000_000))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self?.isVisible == true else { return }
             self?.isHolding = true
             self?.viewModel.activeAction = .chat
             // 先让 activeAction 的展开跑完，再把面板收成聆听 HUD
@@ -531,6 +533,9 @@ final class ChatPanelController: PanelController {
     
     /// 松开：按住了就结束录音发送；没按住就是点按，补上焦点。
     func chatKeyUp() {
+        guard let press = holdTask else { return }
+        holdTask = nil
+        press.cancel()
         if isHolding {
             isHolding = false
             
@@ -543,10 +548,14 @@ final class ChatPanelController: PanelController {
                 viewModel.endVoiceAndSend()
             }
         } else {
-            holdTask?.cancel()
-            holdTask = nil
             focusPanel()
         }
+    }
+
+    private func cancelChatPress() {
+        holdTask?.cancel()
+        holdTask = nil
+        isHolding = false
     }
     
     private func focusPanel() {
@@ -562,7 +571,7 @@ final class ChatPanelController: PanelController {
     
     /// 独立截图：框选后进入 KoK 自己的标注浮层，确认复制或保存。
     func captureScreenshot() {
-        guard !ScreenshotCapture.isActive,
+        guard holdTask == nil, !ScreenshotCapture.isActive,
               !LongScreenshotController.shared.isActive,
               !VoiceTypingController.shared.isActive,
               !viewModel.isListening,
@@ -621,9 +630,11 @@ final class ChatPanelController: PanelController {
     /// 截图复制成功：只闪一下状态栏图标，不弹提示；恢复原剪贴板的出口临时留在状态栏菜单。
     private func handleScreenshotCopied(_ result: ScreenshotCapture.CopyResult) {
         StatusToast.shared.flashStatusIcon()
+        guard NSPasteboard.general.changeCount == result.changeCount,
+              let ticket = ClipboardImageProvenance.ticket(on: .general) else { return }
         pendingScreenshotClipboardRestore = PendingScreenshotClipboardRestore(
             snapshot: result.snapshot,
-            changeCount: result.changeCount,
+            ticket: ticket,
             expiresAt: Date().addingTimeInterval(Self.screenshotClipboardRestoreLifetime)
         )
 
@@ -647,13 +658,14 @@ final class ChatPanelController: PanelController {
               Date() < pending.expiresAt else {
             return false
         }
-        return NSPasteboard.general.changeCount == pending.changeCount
+        return ClipboardImageProvenance.ticket(on: .general) == pending.ticket
     }
 
     /// 从状态栏菜单恢复截图复制前的剪贴板内容。
     func restoreScreenshotClipboard() {
         guard let pending = pendingScreenshotClipboardRestore else { return }
-        let restored = pending.snapshot.restoreIfUnchanged(expected: pending.changeCount)
+        let current = NSPasteboard.general.changeCount
+        let restored = hasScreenshotClipboardRestore && pending.snapshot.restoreIfUnchanged(expected: current)
         clearScreenshotClipboardRestore()
 
         if restored {

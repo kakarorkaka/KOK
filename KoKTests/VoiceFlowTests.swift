@@ -644,6 +644,36 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertEqual(fakeVoice.cancelCount, cancelsAfterStop, "语音结束后不影响别的 App 的 Esc")
     }
 
+    func testPressCancelledBeforeThresholdNeverReopensOnRelease() async throws {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+        let initialFocus = viewModel.focusRequest
+        controller.chatKeyDown()
+        XCTAssertTrue(controller.hasPendingChatPress)
+        controller.hideWindow()
+        XCTAssertFalse(controller.hasPendingChatPress)
+        try await Task.sleep(for: .milliseconds(250))
+        controller.chatKeyUp()
+        XCTAssertFalse(viewModel.isListening)
+        XCTAssertEqual(viewModel.focusRequest, initialFocus)
+        XCTAssertEqual(spy.installCount, 0)
+    }
+
+    func testEscapeDuringHeldQuestionConsumesSubsequentRelease() {
+        let spy = MonitorSpy()
+        let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)
+        let controller = makeController(monitor: monitor)
+        controller.chatKeyDown()
+        viewModel.beginVoice(captureSelection: false)
+        spy.installedHandler?(keyEvent(keyCode: 53))
+        let before = viewModel.focusRequest
+        controller.chatKeyUp()
+        XCTAssertFalse(controller.hasPendingChatPress)
+        XCTAssertEqual(viewModel.focusRequest, before)
+        XCTAssertFalse(viewModel.isListening)
+    }
+
     func testClosingPanelDuringRecordingCancelsVoiceAndRemovesMonitor() {
         let spy = MonitorSpy()
         let monitor = makeRetainedMonitor(install: spy.install, remove: spy.remove)

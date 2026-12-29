@@ -120,8 +120,12 @@ final class VoiceHistoryStore: ObservableObject {
     }
 
     /// 导出成可读的纯文本，方便备份和迁移。
-    func exportText() -> String {
-        entries.map { entry in
+    func exportText(matching query: String = "") -> String {
+        Self.formatExport(PersonalSearch.history(entries, matching: query))
+    }
+
+    static func formatExport(_ selection: [VoiceHistoryEntry]) -> String {
+        selection.map { entry in
             let stamp = entry.createdAt.formatted(date: .numeric, time: .shortened)
             let app = entry.targetApp.isEmpty ? "未知 App" : entry.targetApp
             return "[\(stamp)] \(app)\n\(entry.text)"

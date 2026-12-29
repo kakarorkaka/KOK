@@ -32,6 +32,7 @@ enum VoiceInputShortcut: Equatable {
 
 enum VoiceShortcutUpdateResult: Equatable {
     case applied(swappedWith: HotKeyAction?)
+    case rejected(String)
     /// 当前快捷键是 Fn（旧组合不能分配给另一个动作）时，只能拒绝，
     /// 否则就要把 Fn 也变成任意动作都能用的快捷键，超出这次修改范围。
     case conflict(HotKeyAction)
@@ -42,6 +43,8 @@ final class VoiceShortcutManager: ObservableObject {
     static let shared = VoiceShortcutManager()
 
     @Published private(set) var shortcut: VoiceInputShortcut
+    /// 当前语音快捷键本身不可用时的原因；与「被其它动作占用」分开提示。
+    @Published private(set) var shortcutIssue: String?
 
     private static let keyCodeKey = "voice_input_shortcut_keycode"
     private static let modifiersKey = "voice_input_shortcut_modifiers"
@@ -56,7 +59,9 @@ final class VoiceShortcutManager: ObservableObject {
     private var temporarilySuspended = false
 
     private init() {
-        self.shortcut = Self.loadShortcut()
+        let shortcut = Self.loadShortcut()
+        self.shortcut = shortcut
+        self.shortcutIssue = Self.validationMessage(for: shortcut)
     }
 
     /// App 启动时调用。之前由 FunctionKeyMonitor 单独启动，现在统一从这里进入。
@@ -84,7 +89,16 @@ final class VoiceShortcutManager: ObservableObject {
 
     var hotKeyShortcut: HotKeyManager.Shortcut? {
         guard case .hotKey(let key, let modifiers) = shortcut else { return nil }
-        return HotKeyManager.Shortcut(key: key, modifiers: modifiers)
+        return HotKeyManager.Shortcut(
+            key: key,
+            modifiers: modifiers.intersection([.command, .option, .control, .shift])
+        )
+    }
+
+    /// Fn 是独立通路，不做普通组合键的限制；.none 表示停用，也不是非法值。
+    static func validationMessage(for shortcut: VoiceInputShortcut) -> String? {
+        guard case .hotKey(let key, let modifiers) = shortcut else { return nil }
+        return HotKeyManager.rejectionMessage(for: key, modifiers: modifiers)
     }
 
     /// 试听或录制时暂时停掉当前语音触发，结束后按新状态恢复。
@@ -104,6 +118,9 @@ final class VoiceShortcutManager: ObservableObject {
 
     @discardableResult
     func update(_ newShortcut: VoiceInputShortcut) -> VoiceShortcutUpdateResult {
+        if let issue = Self.validationMessage(for: newShortcut) {
+            return .rejected(issue)
+        }
         if newShortcut == shortcut {
             applyCurrentShortcut()
             return .applied(swappedWith: nil)
@@ -117,19 +134,19 @@ final class VoiceShortcutManager: ObservableObject {
             return .applied(swappedWith: nil)
 
         case .hotKey(let key, let modifiers):
-            let normalized = modifiers.intersection(.deviceIndependentFlagsMask)
+            let normalized = modifiers.intersection([.command, .option, .control, .shift])
             let candidate = HotKeyManager.Shortcut(key: key, modifiers: normalized)
 
             if let other = HotKeyManager.shared.shortcuts.first(where: {
                 $0.value.isSame(as: candidate)
             })?.key {
                 if other == .screenshot { return .conflict(other) }
-                if case .hotKey(let oldKey, let oldModifiers) = shortcut {
-                    // 双方都有普通组合：直接交换，用户不需要再手工改另一个动作。
-                    HotKeyManager.shared.register(other, key: oldKey, modifiers: oldModifiers)
-                } else {
+                guard let previous = hotKeyShortcut,
+                      Self.validationMessage(for: shortcut) == nil else {
                     return .conflict(other)
                 }
+                // 双方都有可用普通组合：直接交换，用户不需要再手工改另一个动作。
+                HotKeyManager.shared.register(other, key: previous.key, modifiers: previous.modifiers)
                 persist(.hotKey(key, normalized))
                 shortcut = .hotKey(key, normalized)
                 applyCurrentShortcut()
@@ -158,7 +175,9 @@ final class VoiceShortcutManager: ObservableObject {
 
     /// 从「普通动作」的快捷键录制器换过来的快捷键。
     func adoptHotKey(key: Key, modifiers: NSEvent.ModifierFlags) {
-        let normalized = modifiers.intersection(.deviceIndependentFlagsMask)
+        let normalized = modifiers.intersection([.command, .option, .control, .shift])
+        // 调用方交换前已校验；这里再兜底，非法组合不能落入语音快捷键。
+        guard Self.validationMessage(for: .hotKey(key, normalized)) == nil else { return }
         persist(.hotKey(key, normalized))
         shortcut = .hotKey(key, normalized)
         applyCurrentShortcut()
@@ -175,6 +194,8 @@ final class VoiceShortcutManager: ObservableObject {
     // MARK: - 应用快捷键
 
     private func applyCurrentShortcut() {
+        let issue = Self.validationMessage(for: shortcut)
+        shortcutIssue = issue
         if hotKey != nil { VoiceTypingController.shared.functionKeyMonitorStopped() }
         hotKey = nil
         guard started, !temporarilySuspended else { return }
@@ -184,7 +205,11 @@ final class VoiceShortcutManager: ObservableObject {
             FunctionKeyMonitor.shared.setEnabled(true)
         case .hotKey(let key, let modifiers):
             FunctionKeyMonitor.shared.setEnabled(false)
-            let hotKey = HotKey(key: key, modifiers: modifiers)
+            guard issue == nil else { return }
+            let hotKey = HotKey(
+                key: key,
+                modifiers: modifiers.intersection([.command, .option, .control, .shift])
+            )
             hotKey.keyDownHandler = { [weak self] in
                 self?.handleKeyDown()
             }
@@ -202,9 +227,10 @@ final class VoiceShortcutManager: ObservableObject {
     static func loadShortcut(from defaults: UserDefaults = .standard) -> VoiceInputShortcut {
         let keyCode = defaults.integer(forKey: keyCodeKey)
         let modifierRaw = defaults.integer(forKey: modifiersKey)
-        if (keyCode != 0 || modifierRaw != 0),
-           let key = Key(carbonKeyCode: UInt32(keyCode)) {
-            return .hotKey(key, NSEvent.ModifierFlags(rawValue: UInt(modifierRaw)))
+        // 旧版语音设置用 (0, 0) 表示没有自定义组合，仍以 Fn 开关为准。
+        if (keyCode != 0 || modifierRaw != 0), defaults.object(forKey: keyCodeKey) != nil {
+            guard let code = UInt32(exactly: keyCode), let key = Key(carbonKeyCode: code) else { return .none }
+            return .hotKey(key, NSEvent.ModifierFlags(rawValue: UInt(exactly: modifierRaw) ?? 0))
         }
         let enabled = defaults.object(forKey: legacyFnEnabledKey) as? Bool ?? true
         return enabled ? .functionKey : .none
@@ -232,8 +258,8 @@ final class VoiceShortcutManager: ObservableObject {
         if defaults.bool(forKey: lastWasFnKey) { return .functionKey }
         let keyCode = defaults.integer(forKey: lastKeyCodeKey)
         let modifierRaw = defaults.integer(forKey: lastModifiersKey)
-        guard let key = Key(carbonKeyCode: UInt32(keyCode)) else { return .functionKey }
-        return .hotKey(key, NSEvent.ModifierFlags(rawValue: UInt(modifierRaw)))
+        guard let code = UInt32(exactly: keyCode), let key = Key(carbonKeyCode: code) else { return .functionKey }
+        return .hotKey(key, NSEvent.ModifierFlags(rawValue: UInt(exactly: modifierRaw) ?? 0))
     }
 
     private func persist(_ newShortcut: VoiceInputShortcut) {

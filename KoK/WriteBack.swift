@@ -31,6 +31,25 @@ enum WriteBack {
     }
     private static var pending: [NSPasteboard.Name: PendingRestore] = [:]
 
+    /// 再次划词或截图时，不能把尚未归还的临时译文误当成用户原来的剪贴板。
+    /// 只继承同一版本；用户后来复制的内容始终优先。原延迟任务保留到真正发生下一次写入。
+    static func originalSnapshot(on pasteboard: NSPasteboard) -> ClipboardSnapshot {
+        if let previous = pending[pasteboard.name], previous.changeCount == pasteboard.changeCount {
+            return previous.original
+        }
+        return ClipboardSnapshot(pasteboard)
+    }
+
+    static func waitForPendingPaste(on pasteboard: NSPasteboard) async {
+        while hasPendingPaste(on: pasteboard) {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+        }
+    }
+
+    static func hasPendingPaste(on pasteboard: NSPasteboard) -> Bool {
+        pending[pasteboard.name]?.changeCount == pasteboard.changeCount
+    }
+
     enum Mode {
         case replaceSelection
         case insertAtCaret
@@ -57,7 +76,7 @@ enum WriteBack {
         var isSecureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
         var frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
         var activate: (NSRunningApplication) -> Void = { $0.activate() }
-        var paste: () -> Void = { SelectionProvider.simulatePaste() }
+        var paste: (() -> Void)? = nil
         var hasInsertionPoint: (pid_t) -> Bool = { pid in
             guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
             return WriteBackTarget.capture(in: app, caretOnly: true)?.isCaret == true
@@ -95,6 +114,9 @@ enum WriteBack {
     ) async -> Outcome {
         let environment = injected ?? .live
         guard !Task.isCancelled else { return .notActivated }
+        while SelectionProvider.borrowingClipboard && pasteboard.name == NSPasteboard.general.name {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return .notActivated }
+        }
         guard let target, !target.isTerminated else { return .noTarget }
         if let origin {
             guard origin.app == target, origin.isCaret == (mode == .insertAtCaret) else { return .notActivated }
@@ -112,14 +134,12 @@ enum WriteBack {
             }
         }
 
+        while SelectionProvider.borrowingClipboard && pasteboard.name == NSPasteboard.general.name {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return .notActivated }
+        }
         let name = pasteboard.name
         let initialVersion = pasteboard.changeCount
-        let snapshot: ClipboardSnapshot
-        if let previous = pending[name], previous.changeCount == initialVersion {
-            snapshot = previous.original
-        } else {
-            snapshot = ClipboardSnapshot(pasteboard)
-        }
+        let snapshot = originalSnapshot(on: pasteboard)
         // 仅无界面抢焦点的听写允许现场确认光标。翻译与问答必须比对原控件和原选区。
         let confirmed = origin.map(environment.verifyOrigin) ?? environment.hasInsertionPoint(target.processIdentifier)
         guard confirmed, !Task.isCancelled, !target.isTerminated,
@@ -145,7 +165,13 @@ enum WriteBack {
             snapshot.restoreIfUnchanged(expected: writtenChangeCount, to: restorePasteboard)
         }
         pending[name] = PendingRestore(changeCount: writtenChangeCount, original: snapshot, task: task)
-        environment.paste()
+        if let paste = environment.paste {
+            paste()
+        } else if !SelectionProvider.simulatePaste() {
+            pending.removeValue(forKey: name)?.task.cancel()
+            snapshot.restoreIfUnchanged(expected: writtenChangeCount, to: pasteboard)
+            return .notActivated
+        }
 
         return .written
     }

@@ -124,7 +124,7 @@ enum ScreenshotCapture {
         label: String = "截图"
     ) throws -> CopyResult {
         let pasteboard = NSPasteboard.general
-        let snapshot = ClipboardSnapshot(pasteboard)
+        let snapshot = WriteBack.originalSnapshot(on: pasteboard)
 
         // 同时给 PNG 和 TIFF：大多数 App 吃 PNG，少数老 App / 设计工具认 TIFF。
         let item = NSPasteboardItem()

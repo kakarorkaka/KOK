@@ -76,6 +76,13 @@ struct WriteBackTarget: Equatable {
 
     var isCaret: Bool { range.length == 0 && range.location != NSNotFound }
 
+    /// 仅用于上一次粘贴尚待归还剪贴板时。只读已有 AX 选区，不触碰整个输入框。
+    var selectedText: String? {
+        guard !isCaret, let text = selection?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty, text.count <= SelectionProvider.maxTextLength else { return nil }
+        return text
+    }
+
     func matches(source: String) -> Bool {
         guard !isCaret, !source.isEmpty, let selection else { return false }
         return selection.trimmingCharacters(in: .whitespacesAndNewlines) == source

@@ -373,4 +373,118 @@ final class HotKeyRegistrationTests: XCTestCase {
         XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, "⌘3")
         XCTAssertEqual(manager.shortcut(for: .chat)?.displayString, "⌘2")
     }
+
+    // MARK: - 普通快捷键与语音组合键共用不可用边界
+
+    func testEveryActionRejectsReservedBareAndEscapeShortcuts() throws {
+        try withIsolatedHotKeyDefaults {
+            let system = FakeSystem()
+            let manager = makeManager(system)
+            let invalid: [(key: Key, modifiers: NSEvent.ModifierFlags, hint: String)] = [
+                (.w, .command, "⌘W"),
+                (.q, .command, "⌘Q"),
+                (.a, [], "修饰键"),
+                (.escape, [], "Esc"),
+                (.escape, .command, "Esc"),
+            ]
+
+            for action in HotKeyAction.allCases {
+                let original = try XCTUnwrap(manager.shortcut(for: action))
+                let madeBefore = system.made.count
+                for candidate in invalid {
+                    guard case .rejected(let message) = manager.assignShortcut(
+                        action, key: candidate.key, modifiers: candidate.modifiers
+                    ) else {
+                        XCTFail("\(action.rawValue) 不应接受非法组合")
+                        continue
+                    }
+                    XCTAssertTrue(message.contains(candidate.hint), "拒绝原因应说明具体限制：\(message)")
+                    XCTAssertEqual(manager.shortcut(for: action)?.displayString, original.displayString)
+                    XCTAssertEqual(system.made.count, madeBefore, "拒绝时不应创建或替换系统注册")
+                }
+            }
+        }
+    }
+
+    func testInvalidRegistrationCannotRetireTheWorkingShortcut() throws {
+        try withIsolatedHotKeyDefaults {
+            let system = FakeSystem()
+            let manager = makeManager(system)
+            let original = try XCTUnwrap(manager.shortcut(for: .translate))
+            let old = try XCTUnwrap(system.made.first {
+                $0.key.carbonKeyCode == original.key.carbonKeyCode
+                    && $0.modifiers == original.modifiers
+            })
+            let madeBefore = system.made.count
+
+            manager.register(.translate, key: .w, modifiers: .command)
+
+            XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, original.displayString)
+            XCTAssertEqual(system.made.count, madeBefore)
+            XCTAssertFalse(old.isPaused, "非法替换不应注销正在使用的旧快捷键")
+        }
+    }
+
+    func testLegacyInvalidActionShortcutsAreShownButNotRegisteredOrRewritten() {
+        withIsolatedHotKeyDefaults {
+            let defaults = UserDefaults.standard
+            defaults.set(Int(Key.a.carbonKeyCode), forKey: "shortcut_translate_keycode")
+            defaults.set(0, forKey: "shortcut_translate_modifiers")
+            defaults.set(Int(Key.escape.carbonKeyCode), forKey: "shortcut_chat_keycode")
+            defaults.set(NSEvent.ModifierFlags.option.rawValue, forKey: "shortcut_chat_modifiers")
+            defaults.set(Int(Key.q.carbonKeyCode), forKey: "shortcut_screenshot_keycode")
+            defaults.set(NSEvent.ModifierFlags.command.rawValue, forKey: "shortcut_screenshot_modifiers")
+            defaults.set(Int(Key.w.carbonKeyCode), forKey: "shortcut_speak_keycode")
+            defaults.set(NSEvent.ModifierFlags.command.rawValue, forKey: "shortcut_speak_modifiers")
+
+            let system = FakeSystem()
+            let manager = makeManager(system)
+
+            XCTAssertTrue(manager.conflictedActions.contains(.translate))
+            XCTAssertTrue(manager.conflictedActions.contains(.chat))
+            XCTAssertTrue(manager.conflictedActions.contains(.screenshot))
+            XCTAssertTrue(manager.conflictedActions.contains(.speak))
+            XCTAssertTrue(system.made.isEmpty, "旧持久化非法值不得注册进系统")
+            XCTAssertTrue(manager.unavailableShortcutMessage(for: .translate)?.contains("修饰键") == true)
+            XCTAssertTrue(manager.unavailableShortcutMessage(for: .chat)?.contains("Esc") == true)
+            XCTAssertTrue(manager.unavailableShortcutMessage(for: .screenshot)?.contains("⌘W") == true)
+            XCTAssertTrue(manager.unavailableShortcutMessage(for: .speak)?.contains("⌘Q") == true)
+            XCTAssertEqual(defaults.integer(forKey: "shortcut_translate_keycode"), Int(Key.a.carbonKeyCode))
+            XCTAssertEqual(defaults.integer(forKey: "shortcut_chat_modifiers"),
+                           Int(NSEvent.ModifierFlags.option.rawValue))
+            XCTAssertEqual(defaults.integer(forKey: "shortcut_screenshot_keycode"), Int(Key.q.carbonKeyCode))
+            XCTAssertEqual(defaults.integer(forKey: "shortcut_speak_modifiers"),
+                           Int(NSEvent.ModifierFlags.command.rawValue))
+        }
+    }
+
+    func testSwapDoesNotPropagateALegacyInvalidShortcutToAnotherAction() {
+        withIsolatedHotKeyDefaults {
+            let defaults = UserDefaults.standard
+            defaults.set(Int(Key.w.carbonKeyCode), forKey: "shortcut_translate_keycode")
+            defaults.set(NSEvent.ModifierFlags.command.rawValue, forKey: "shortcut_translate_modifiers")
+            let system = FakeSystem()
+            let manager = makeManager(system)
+            let madeBefore = system.made.count
+
+            guard case .rejected = manager.assignShortcut(.translate, key: .three, modifiers: .command) else {
+                return XCTFail("当前快捷键不可用时不能交换，把旧值转给其它动作")
+            }
+
+            XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, "⌘W")
+            XCTAssertEqual(manager.shortcut(for: .chat)?.displayString, "⌘3")
+            XCTAssertEqual(system.made.count, madeBefore)
+        }
+    }
+
+    func testVoiceFnAndDisabledBypassReservedShortcutRules() {
+        XCTAssertNil(VoiceShortcutManager.validationMessage(for: .functionKey))
+        XCTAssertNil(VoiceShortcutManager.validationMessage(for: .none))
+        XCTAssertNil(VoiceShortcutManager.validationMessage(for: .hotKey(.w, [.command, .shift])))
+
+        XCTAssertNotNil(VoiceShortcutManager.validationMessage(for: .hotKey(.w, [.command])))
+        XCTAssertNotNil(VoiceShortcutManager.validationMessage(for: .hotKey(.q, [.command])))
+        XCTAssertNotNil(VoiceShortcutManager.validationMessage(for: .hotKey(.a, [])))
+        XCTAssertNotNil(VoiceShortcutManager.validationMessage(for: .hotKey(.escape, [.option])))
+    }
 }

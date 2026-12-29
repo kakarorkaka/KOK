@@ -386,8 +386,8 @@ final class DesignContrastTests: XCTestCase {
             model.adoptLatestTransformCardAsCurrent()
             for width in [360, 408, 480] {
                 let name = (editable ? "editable-" : "") + String(width)
-                try capture(model, name: name, width: width, height: 220, scheme: .dark)
-                try capture(model, name: "light-" + name, width: width, height: 220, scheme: .light)
+                try capture(model, name: name, width: width, height: 168, scheme: .dark)
+                try capture(model, name: "light-" + name, width: width, height: 168, scheme: .light)
                 // 窗口两侧各 12pt，卡片内边距各 16pt。比较复制前后真实按钮栏布局。
                 let available = CGFloat(width - 56)
                 var measurements: [CGSize] = []

@@ -50,5 +50,13 @@ final class VoiceShortcutTests: XCTestCase {
         defaults.set(0, forKey: "voice_input_shortcut_modifiers")
         defaults.set(true, forKey: "voice_typing_fn_enabled")
         XCTAssertEqual(VoiceShortcutManager.loadShortcut(from: defaults), .functionKey)
+        defaults.set(false, forKey: "voice_typing_fn_enabled")
+        XCTAssertEqual(VoiceShortcutManager.loadShortcut(from: defaults), .none)
+    }
+
+    func testZeroKeyCodeWithOptionIsARealShortcut() {
+        defaults.set(0, forKey: "voice_input_shortcut_keycode")
+        defaults.set(NSEvent.ModifierFlags.option.rawValue, forKey: "voice_input_shortcut_modifiers")
+        XCTAssertEqual(VoiceShortcutManager.loadShortcut(from: defaults), .hotKey(.a, .option))
     }
 }

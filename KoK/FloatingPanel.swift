@@ -11,6 +11,7 @@ class FloatingPanel: NSPanel {
     
     private let resizeEdgeThreshold: CGFloat = 6
     private var resizeDirection: ResizeDirection = .none
+    var isResizingFromEdge: Bool { resizeDirection != .none }
     private var initialMouseLocation: NSPoint = .zero
     private var initialFrame: NSRect = .zero
     /// 只有用户真的拖动边缘调整过大小才播报；程序化改高度不会触发。

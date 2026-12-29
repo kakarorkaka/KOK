@@ -357,6 +357,48 @@ final class WriteBackTests: XCTestCase {
         try await waitUntil { self.pasteboard.string(forType: .string) == "外部复制49" }
     }
 
+    #if DEBUG
+    func testPendingPasteCanOnlyUseBoundedNonemptyText() {
+        XCTAssertEqual(WriteBackTarget.preview(source: "  新选区\n").selectedText, "新选区")
+        XCTAssertNil(WriteBackTarget.preview(source: "").selectedText)
+        XCTAssertNil(WriteBackTarget.preview(source: "   ").selectedText)
+        XCTAssertNil(WriteBackTarget.preview(source: String(repeating: "a", count: SelectionProvider.maxTextLength + 1)).selectedText)
+    }
+    #endif
+
+    func testSelectionWaitsForTemporaryPasteAndKeepsNewCopies() async {
+        let env = environment(clipboardRestoreDelay: 0.04)
+        pasteboard.clearContents()
+        pasteboard.setString("原来的内容", forType: .string)
+        await WriteBack.write("临时译文", into: target, pasteboard: pasteboard, environment: env)
+        let snapshot = WriteBack.originalSnapshot(on: pasteboard)
+        await WriteBack.waitForPendingPaste(on: pasteboard)
+        XCTAssertEqual(pasteboard.string(forType: .string), "原来的内容")
+        await WriteBack.write("下一次", into: target, pasteboard: pasteboard, environment: env)
+        let temporary = pasteboard.changeCount
+        pasteboard.clearContents()
+        pasteboard.setString("用户刚复制的内容", forType: .string)
+        await WriteBack.waitForPendingPaste(on: pasteboard)
+        XCTAssertFalse(snapshot.restoreIfUnchanged(expected: temporary, to: pasteboard))
+        XCTAssertEqual(pasteboard.string(forType: .string), "用户刚复制的内容")
+    }
+
+    func testRestoredScreenshotRetainsIdentityButExternalCopyDoesNot() throws {
+        defer { ClipboardImageProvenance.reset() }
+        pasteboard.clearContents()
+        pasteboard.setData(Data([0, 1, 2]), forType: .png)
+        ClipboardImageProvenance.noteWrite(to: pasteboard, label: "截图")
+        let ticket = try XCTUnwrap(ClipboardImageProvenance.ticket(on: pasteboard))
+        let snapshot = ClipboardSnapshot(pasteboard)
+        pasteboard.clearContents()
+        pasteboard.setString("划词", forType: .string)
+        XCTAssertTrue(snapshot.restoreIfUnchanged(expected: pasteboard.changeCount, to: pasteboard))
+        XCTAssertEqual(ClipboardImageProvenance.ticket(on: pasteboard), ticket)
+        pasteboard.clearContents()
+        pasteboard.setData(Data([0, 1, 2]), forType: .png)
+        XCTAssertNil(ClipboardImageProvenance.ticket(on: pasteboard))
+    }
+
     // MARK: - 辅助
 
     private func environment(

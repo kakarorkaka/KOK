@@ -128,6 +128,24 @@ final class ErrorActionTests: XCTestCase {
         XCTAssertTrue(viewModel.displayedMessages.isEmpty, "这次没抓到文字，翻译模式不能把旧译文当成新结果")
         XCTAssertNil(viewModel.currentTransformCardId)
         XCTAssertFalse(viewModel.hasTransformCard, "旧历史卡片不能响应这次动作的替换快捷键")
+        viewModel.activeAction = .chat
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertNil(viewModel.errorAction)
+    }
+
+    func testCaptureNoticesAreNeutralAndNeverSubmitInvalidInput() {
+        viewModel.activeAction = .translate
+        for (failure, word) in [(SelectionProvider.Failure.secure, "安全"), (.timeout, "及时"), (.unsupported, "纯文字")] {
+            viewModel.handleCaptureFailure(accessibilityTrusted: true, failure: failure)
+            XCTAssertTrue(viewModel.captureHint?.contains(word) == true)
+            XCTAssertNil(viewModel.errorMessage)
+        }
+        viewModel.translateManualText("   ")
+        viewModel.translateManualText(String(repeating: "a", count: SelectionProvider.maxTextLength + 1))
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertFalse(viewModel.isStreaming)
+        viewModel.noteRoundWithoutCapture()
+        XCTAssertNil(viewModel.captureHint)
     }
 
     func testCaptureFailureWithAccessibilityKeepsHistoryAndChat() {

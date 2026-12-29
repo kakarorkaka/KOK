@@ -270,7 +270,8 @@ struct PermissionSettingsSection: View {
     @State private var voiceAuthorized = false
     @State private var screenRecordingAuthorized = false
     @State private var axTrusted = false
-    @State private var screenRecordingNeedsRestart = false
+    @State private var didRequestScreenRecording = false
+    @State private var checkingAccessibility = false
 
     private var voicePermissionTitle: String {
         VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风"
@@ -280,7 +281,15 @@ struct PermissionSettingsSection: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsCard {
                 VStack(spacing: 0) {
-                    SettingsPermissionRow(title: voicePermissionTitle, granted: voiceAuthorized) {
+                    SettingsPermissionRow(title: "辅助功能（取词与粘贴）", granted: axTrusted,
+                                          actionTitle: "打开系统设置") {
+                        Permissions.grantAccessibility()
+                        checkingAccessibility = true
+                        refresh()
+                    }
+                    SettingsRowDivider()
+                    SettingsPermissionRow(title: voicePermissionTitle, granted: voiceAuthorized,
+                                          actionTitle: Permissions.voiceSettingsRequired ? "打开系统设置" : "开启") {
                         Task {
                             await Permissions.grantVoice()
                             refresh()
@@ -288,26 +297,40 @@ struct PermissionSettingsSection: View {
                     }
                     SettingsRowDivider()
                     SettingsPermissionRow(title: "屏幕录制（截图）", granted: screenRecordingAuthorized,
-                                          actionTitle: screenRecordingNeedsRestart ? "重启 KoK" : "授权") {
-                        if screenRecordingNeedsRestart {
-                            AppRelauncher.relaunch()
+                                          actionTitle: didRequestScreenRecording ? "打开系统设置" : "开启") {
+                        if didRequestScreenRecording {
+                            Permissions.open(.screenCapture)
                         } else {
                             Permissions.grantScreenRecording()
-                            screenRecordingNeedsRestart = true
+                            didRequestScreenRecording = true
                             refresh()
                         }
                     }
-                    SettingsRowDivider()
-                    SettingsPermissionRow(title: "辅助功能（取词与粘贴）", granted: axTrusted) {
-                        Permissions.grantAccessibility()
-                        refresh()
-                    }
                 }
             }
+            if checkingAccessibility && !axTrusted {
+                SettingsNote("在「辅助功能」列表中打开 KoK 的开关。返回这里时会重新检查。")
+            }
+            if didRequestScreenRecording && !screenRecordingAuthorized {
+                SettingsNote("如果已在系统设置中开启屏幕录制，保存当前工作后退出并重新打开 KoK。")
+            }
             SettingsNote("云端识别会将录音发送至腾讯云。开启语音整理后，转写文本会发送至整理服务。")
+            HStack(spacing: 16) {
+                Button("重新检查权限") { refresh() }
+                Button("重新查看使用引导") { SettingsRouter.shared.showGuide?() }
+            }
+            .buttonStyle(KOKLinkButtonStyle()).padding(.top, 12)
         }
         .padding(.top, KOKSettings.sectionHeaderTopPadding)
         .onAppear { refresh() }
+        .task(id: checkingAccessibility) {
+            guard checkingAccessibility else { return }
+            for _ in 0..<60 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if Permissions.accessibilityTrusted { refresh(); break }
+            }
+            checkingAccessibility = false
+        }
         // 去系统设置勾完权限回来，状态要立刻变绿：不能只在 onAppear 刷一次
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
@@ -320,8 +343,11 @@ struct PermissionSettingsSection: View {
     private func refresh() {
         voiceAuthorized = Permissions.voicePermissionSatisfied
         screenRecordingAuthorized = Permissions.screenRecordingGranted
-        if screenRecordingAuthorized { screenRecordingNeedsRestart = false }
-        axTrusted = Permissions.accessibilityTrusted
+        if screenRecordingAuthorized { didRequestScreenRecording = false }
+        let trusted = Permissions.accessibilityTrusted
+        if checkingAccessibility && trusted { VoiceShortcutManager.shared.ensureRunning() }
+        axTrusted = trusted
+        if axTrusted { checkingAccessibility = false }
     }
 }
 

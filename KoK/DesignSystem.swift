@@ -146,10 +146,12 @@ enum KOKType {
 // MARK: - 固定品牌与语义色
 
 enum KOKColor {
-    // 单卡阅读使用不透明纸面，避免桌面颜色干扰；对话仍使用固定石墨底。
-    static let readingPaper = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .kok(hex: 0x272729) : .white
-    })
+    // 单卡阅读使用不透明纸面，避免桌面颜色干扰；两种外观都跟随系统深浅色。
+    static let readingPaper = Color(nsColor: .kokPaperTop)
+    /// 对话 / 翻译 / 空态 / 错误态共用的纸面渐变端点。
+    /// 浅色是暖白纸面，深色是暖石墨；两端都先铺近乎不透明的底，正文对比度不交给壁纸。
+    static let panelTop = Color(nsColor: .kokPanelTop)
+    static let panelBottom = Color(nsColor: .kokPanelBottom)
     /// 品牌石墨：与方案 A 的交互石墨同族，但给图标留出更亮的高光。
     static let brandStart = Color(nsColor: .kok(hex: 0x5A5D64))
     static let brandMid = Color(nsColor: .kok(hex: 0x2A2C31))
@@ -167,16 +169,15 @@ enum KOKColor {
     static let paperTop = Color(nsColor: .kokPaperTop)
     static let paperBottom = Color(nsColor: .kokPaperBottom)
 
-    /// 固定深色 chrome 上的文字/线条；浅色外观下仍维持石墨玻璃。
-    static let chromeText = Color.white.opacity(0.94)
-    static let chromeTextSecondary = Color.white.opacity(0.62)
-    static let chromeTextMuted = Color.white.opacity(0.50)
-    static let chromeHairline = Color.white.opacity(0.12)
-    static let chromeFill = Color.white.opacity(0.10)
-    static let chromeFillStrong = Color.white.opacity(0.16)
-    /// 深色玻璃内容底部的渐隐遮罩；不能再用浅色外观的 windowFallback。
-    static let chromeScrim = Color.black.opacity(0.55)
-    static let sidebarBackground = Color(nsColor: .kokSidebarBackground)
+    /// chrome（设置侧栏、浮层）的文字 / 线条 / 填充：浅色为深墨、深色为浅白，随系统外观解析。
+    static let chromeText = Color(nsColor: .kokChromeText)
+    static let chromeTextSecondary = Color(nsColor: .kokChromeTextSecondary)
+    static let chromeTextMuted = Color(nsColor: .kokChromeTextMuted)
+    static let chromeHairline = Color(nsColor: .kokChromeHairline)
+    static let chromeFill = Color(nsColor: .kokChromeFill)
+    static let chromeFillStrong = Color(nsColor: .kokChromeFillStrong)
+    /// 预览大图背后的遮罩：浅色浅一些，深色保持原来的浓度。
+    static let chromeScrim = Color(nsColor: .kokChromeScrim)
     static let keycapFill = Color(nsColor: .kokKeycapFill)
     static let keycapBorder = Color(nsColor: .kokKeycapBorder)
     static let codeBackground = Color(nsColor: .kokCodeBackground)
@@ -184,8 +185,8 @@ enum KOKColor {
     static let inlineCodeBackground = Color(nsColor: .kokInlineCodeBackground)
     static let inlineCodeBorder = Color(nsColor: .kokInlineCodeBorder)
     static let disabledFill = Color(nsColor: .kokDisabledFill)
-    /// 对话气泡只用在不透明的深色主面板上，固定用浅色叠加，不跟随系统外观。
-    static let bubbleFill = Color.white.opacity(0.085)
+    /// 对话气泡：浅色用淡墨、深色用淡白，落在同色系纸面上，随系统外观解析。
+    static let bubbleFill = Color(nsColor: .kokBubbleFill)
 
     static let hairline = Color(nsColor: .kokHairline)
     static let borderStrong = Color(nsColor: .kokBorderStrong)
@@ -214,6 +215,32 @@ enum KOKAccent {
     /// 实心强调色上的前景色：浅色石墨配白字，深色石墨配深字。
     static var onAccent: Color { Color(nsColor: .kokThemeOnAccent) }
 }
+
+#if DEBUG
+/// 动态语义色的原始 NSColor。
+/// 对比度测试按指定外观解析它，不经过位图渲染，避免色彩空间转换把中间调拉亮。
+enum KOKColorToken {
+    static let ink = NSColor.kokInk
+    static let inkSecondary = NSColor.kokSecondaryText
+    static let inkMuted = NSColor.kokMutedText
+    static let chromeText = NSColor.kokChromeText
+    static let chromeTextSecondary = NSColor.kokChromeTextSecondary
+    static let chromeTextMuted = NSColor.kokChromeTextMuted
+    static let panelTop = NSColor.kokPanelTop
+    static let panelBottom = NSColor.kokPanelBottom
+    static let bubbleFill = NSColor.kokBubbleFill
+
+    /// 在指定外观下把动态色解析成 sRGB。
+    static func resolved(_ color: NSColor, appearance: NSAppearance.Name) -> NSColor {
+        var result = color
+        NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+            result = color.usingColorSpace(.sRGB) ?? color
+        }
+        return result
+    }
+}
+
+#endif
 
 // MARK: - NSColor 外观与对比度辅助
 
@@ -286,7 +313,40 @@ private extension NSColor {
     static let kokSurfaceSubtle = kok(lightHex: 0xF3F0EB, darkHex: 0x1F1D1A)
     static let kokPaperTop = kok(lightHex: 0xFBFAF8, darkHex: 0x1D1B19)
     static let kokPaperBottom = kok(lightHex: 0xF4F1EC, darkHex: 0x191715)
-    static let kokSidebarBackground = kok(lightHex: 0x15171A, darkHex: 0x111316)
+    static let kokPanelTop = kokPaperTop
+    static let kokPanelBottom = kokPaperBottom
+    static let kokChromeText = kok(
+        light: kok(hex: 0x1C1A18, alpha: 0.94),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.94)
+    )
+    static let kokChromeTextSecondary = kok(
+        light: kok(hex: 0x625D57, alpha: 0.95),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.62)
+    )
+    static let kokChromeTextMuted = kok(
+        light: kok(hex: 0x6D6760, alpha: 1.0),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.50)
+    )
+    static let kokChromeHairline = kok(
+        light: kok(hex: 0x1C1A18, alpha: 0.10),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.12)
+    )
+    static let kokChromeFill = kok(
+        light: kok(hex: 0x1C1A18, alpha: 0.055),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.10)
+    )
+    static let kokChromeFillStrong = kok(
+        light: kok(hex: 0x1C1A18, alpha: 0.10),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.16)
+    )
+    static let kokChromeScrim = kok(
+        light: kok(hex: 0x000000, alpha: 0.30),
+        dark: kok(hex: 0x000000, alpha: 0.55)
+    )
+    static let kokBubbleFill = kok(
+        light: kok(hex: 0x1C1A18, alpha: 0.065),
+        dark: kok(hex: 0xFFFFFF, alpha: 0.085)
+    )
     static let kokKeycapFill = kok(lightHex: 0xFFFFFF, darkHex: 0x2B2825)
     static let kokKeycapBorder = kok(lightHex: 0x1C1A18, darkHex: 0xF6F0E8, alpha: 0.14)
     static let kokCodeBackground = kok(lightHex: 0xF3F0EB, darkHex: 0x1B1917)
@@ -358,24 +418,32 @@ extension EnvironmentValues {
     }
 }
 
-/// 深色石墨玻璃：侧栏与主面板共用。
+/// 自适应玻璃：浅色外观是暖白纸面，深色是石墨；两种外观都先铺近乎不透明的底，
+/// 玻璃只负责透光与高光，文字对比度不交给壁纸。
 struct KOKChromeGlassBackground: View {
     var cornerRadius: CGFloat = 0
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
         let increased = contrast == .increased
         ZStack {
-            // 先铺近乎不透明的石墨底：glassEffect 的 tint 只是染色，桌面一浅整块就会变中灰，
-            // 而 chrome 上的文字是固定白色。玻璃只负责透光与高光，不再决定可读性。
+            // 先铺近乎不透明的纸面底：glassEffect 的 tint 只是染色，桌面一变整块就会失真。
+            // 玻璃只负责透光与高光，不再决定可读性。
             shape.fill(
                 LinearGradient(
-                    colors: [
-                        Color(nsColor: .kok(hex: 0x25282E)).opacity(reduceTransparency ? 1 : 0.95),
-                        Color(nsColor: .kok(hex: 0x111317)).opacity(reduceTransparency ? 1 : 0.97),
-                    ],
+                    colors: isDark
+                        ? [
+                            Color(nsColor: .kok(hex: 0x25282E)).opacity(reduceTransparency ? 1 : 0.95),
+                            Color(nsColor: .kok(hex: 0x111317)).opacity(reduceTransparency ? 1 : 0.97),
+                        ]
+                        : [
+                            KOKColor.paperTop.opacity(reduceTransparency ? 1 : 0.94),
+                            KOKColor.paperBottom.opacity(reduceTransparency ? 1 : 0.96),
+                        ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -384,57 +452,69 @@ struct KOKChromeGlassBackground: View {
                 if #available(macOS 26.0, *) {
                     shape
                         .fill(Color.black.opacity(0.001))
-                        .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: shape)
+                        .glassEffect(
+                            .regular.tint(isDark ? Color.black.opacity(0.52) : Color.white.opacity(0.65)),
+                            in: shape
+                        )
                 } else {
                     shape.fill(.ultraThinMaterial)
                 }
             }
             shape.fill(
                 LinearGradient(
-                    colors: [Color.white.opacity(0.10), Color.black.opacity(0.18)],
+                    colors: isDark
+                        ? [Color.white.opacity(0.10), Color.black.opacity(0.18)]
+                        : [Color.white.opacity(0.35), Color.black.opacity(0.035)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             )
             shape.strokeBorder(
-                Color.white.opacity(increased ? 0.48 : 0.16),
+                isDark
+                    ? Color.white.opacity(increased ? 0.48 : 0.16)
+                    : Color(nsColor: .kok(hex: 0x1C1A18)).opacity(increased ? 0.34 : 0.10),
                 lineWidth: increased ? 1.5 : 1
             )
         }
-        .environment(\.colorScheme, .dark)
     }
 }
 
-/// 对话主面板：先用近乎不透明的暖石墨底锚定明暗，再让玻璃只提供轻微的透光与高光。
+/// 对话主面板：浅色用暖白纸面、深色用暖石墨，先用近乎不透明的底锚定明暗，
+/// 再让玻璃只提供轻微的透光与高光。对话、翻译、空态与错误态都用它，切换动作不跳色。
 ///
 /// macOS 26 的 `glassEffect` 的 tint 只是染色，不是一块深色板：背后的桌面一浅，
-/// 整块面板就会变成中灰，而对话区固定用浅色文字，白字会被洗掉对比度。
-/// 所以这里不能只调 tint；必须先铺自己的深底，玻璃不再决定正文的可读性。
+/// 整块面板就会偏色或被洗掉对比度。所以这里不能只调 tint；必须先铺自己的纸面底，
+/// 玻璃不再决定正文的可读性。
 struct KOKChatPanelBackground: View {
     var cornerRadius: CGFloat = KOKRadius.window
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
         let increased = contrast == .increased
         ZStack {
             if !reduceTransparency {
                 if #available(macOS 26.0, *) {
                     shape
                         .fill(Color.black.opacity(0.001))
-                        .glassEffect(.regular.tint(Color.black.opacity(0.58)), in: shape)
+                        .glassEffect(
+                            .regular.tint(isDark ? Color.black.opacity(0.58) : Color.white.opacity(0.40)),
+                            in: shape
+                        )
                 } else {
                     shape.fill(.ultraThinMaterial)
                 }
             }
 
-            // 固定暖石墨：无论桌面是纯白还是深色，正文都落在这块深底上。
+            // 动态纸面：无论桌面是纯白还是深色，正文都落在这块自带明暗的纸上。
             shape.fill(
                 LinearGradient(
                     colors: [
-                        Color(nsColor: .kok(hex: 0x22201D)).opacity(reduceTransparency ? 1 : 0.95),
-                        Color(nsColor: .kok(hex: 0x151412)).opacity(reduceTransparency ? 1 : 0.96),
+                        KOKColor.panelTop.opacity(reduceTransparency ? 1 : 0.96),
+                        KOKColor.panelBottom.opacity(reduceTransparency ? 1 : 0.97),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -444,22 +524,21 @@ struct KOKChatPanelBackground: View {
             // 薄薄一层顶部高光；玻璃感来自边缘，而不是让壁纸决定对比度。
             shape.fill(
                 LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.05),
-                        Color.clear,
-                        Color.black.opacity(0.10),
-                    ],
+                    colors: isDark
+                        ? [Color.white.opacity(0.05), Color.clear, Color.black.opacity(0.10)]
+                        : [Color.white.opacity(0.28), Color.clear, Color.black.opacity(0.025)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
 
             shape.strokeBorder(
-                Color.white.opacity(increased ? 0.42 : 0.14),
+                isDark
+                    ? Color.white.opacity(increased ? 0.42 : 0.14)
+                    : Color(nsColor: .kok(hex: 0x1C1A18)).opacity(increased ? 0.32 : 0.10),
                 lineWidth: increased ? 1.5 : 1
             )
         }
-        .environment(\.colorScheme, .dark)
     }
 }
 

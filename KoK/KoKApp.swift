@@ -37,7 +37,7 @@ struct KoKApp: App {
     }
 }
 
-class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegate, NSWindowDelegate {
 
     var statusItem: NSStatusItem?
     /// Sparkle 更新器：负责后台检查、下载、验签和安装。
@@ -55,12 +55,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     private var heartbeatTimer: Timer?
     private var settingsWindow: NSWindow?
     private var settingsCloseObserver: NSObjectProtocol?
-    private var onboardingPopover: NSPopover?
+    private var onboardingWindow: NSWindow?
     #if DEBUG
     private var debugRenderObserver: NSObjectProtocol?
     #endif
     
     func applicationDidFinishLaunching(_ notification: Notification) {
+        KOKAppearance.saved().apply()
         // 1. 引擎配置必须立刻加载：它负责把旧版扁平结构迁移成「服务商 → 模型」，
         //    越早跑越不容易和用户的首次操作撞上。实测耗时 < 10ms。
         _ = EngineManager.shared
@@ -279,44 +280,55 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         }
     }
     
-    /// 首次启动：在状态栏旁弹一个引导卡片，只出现一次
+    /// 独立窗口在切换到系统设置时仍保留进度，不置顶遮挡授权开关。
     private func showOnboardingIfNeeded() {
+        SettingsRouter.shared.showGuide = { [weak self] in self?.showOnboarding() }
         guard !UserDefaults.standard.bool(forKey: "onboarding_shown") else { return }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self, let button = self.statusItem?.button else { return }
-            
-            let popover = NSPopover()
-            popover.behavior = .transient
-            // 尊重「减少动态效果」：系统设置里关掉动画的用户不该被弹出动画打扰。
-            popover.animates = !KOKWindowMotion.prefersReducedMotion
-            popover.contentViewController = NSHostingController(
-                rootView: OnboardingView(
-                    onOpenSettings: { [weak self] tab in
-                        self?.markOnboardingShown()
-                        self?.onboardingPopover?.close()
-                        self?.showSettings(tab: tab)
-                    },
-                    onDismiss: { [weak self] in
-                        self?.markOnboardingShown()
-                        self?.onboardingPopover?.close()
-                    },
-                    onTrySample: { [weak self] in
-                        self?.markOnboardingShown()
-                        self?.onboardingPopover?.close()
-                        ChatPanelController.shared.presentOnboardingSample()
-                    }
-                )
-            )
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            self.onboardingPopover = popover
-        }
+        showOnboarding()
     }
-    
-    /// 点了「知道了」或「打开设置」才记为已看过。
-    /// 原先在弹窗显示前就写成 true：启动瞬间切走、或弹窗被误点外部收掉，就永远没有第二次了。
-    /// 误点外部不算「看过」，所以只在两个按钮里写。
-    private func markOnboardingShown() {
+
+    private func showOnboarding() {
+        if let window = onboardingWindow {
+            bringSettingsToFront(window)
+            return
+        }
+        let guide = OnboardingView(
+            onOpenSettings: { [weak self] tab in
+                self?.onboardingWindow?.close()
+                self?.showSettings(tab: tab)
+            },
+            onDismiss: { [weak self] in self?.onboardingWindow?.close() },
+            onTrySample: { [weak self] in
+                guard let self, let window = self.onboardingWindow else { return }
+                let panel = ChatPanelController.shared
+                guard panel.viewModel.canStartGuideSample, !VoiceTypingController.shared.isActive else {
+                    let alert = NSAlert()
+                    alert.messageText = "请先完成当前任务或处理草稿"
+                    alert.informativeText = "示例不会替换你的草稿。你可以稍后从「设置 → 通用」重新打开引导。"
+                    alert.beginSheetModal(for: window)
+                    return
+                }
+                window.close()
+                panel.presentOnboardingSample()
+            }
+        )
+        let size = OnboardingCopy.windowSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "KoK 使用引导"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.contentView = NSHostingView(rootView: guide.frame(width: size.width, height: size.height))
+        window.center()
+        onboardingWindow = window
+        bringSettingsToFront(window)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === onboardingWindow else { return }
+        onboardingWindow = nil
+        UsageMetricsStore.shared.record(.onboardingCompleted)
+        if settingsWindow == nil { NSApp.setActivationPolicy(.accessory) }
         UserDefaults.standard.set(true, forKey: "onboarding_shown")
     }
     
@@ -403,7 +415,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             defer: false
         )
         window.title = "KoK 设置"
-        // Quiet Instrument：深色石墨玻璃 chrome + 暖白纸面内容，标题栏不再画一条实色底。
+        // 侧栏与内容区使用同一外观，标题栏不再画一条实色底。
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -428,7 +440,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             object: window,
             queue: .main
         ) { [weak self] _ in
-            NSApp.setActivationPolicy(.accessory)
+            if self?.onboardingWindow == nil { NSApp.setActivationPolicy(.accessory) }
             self?.settingsWindow = nil
             if let observer = self?.settingsCloseObserver {
                 NotificationCenter.default.removeObserver(observer)

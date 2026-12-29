@@ -317,6 +317,8 @@ final class ChatPanelController: PanelController {
     /// 输入框里已经选中文字时，⌘C 让给系统复制，不抢用户的操作。
     private func handlePanelShortcut(_ event: NSEvent) -> Bool {
         guard panel?.isKeyWindow == true else { return false }
+        // 空选区下输入的是待翻译原文，不应触发首键追问或旧结果写回。
+        if viewModel.activeAction == .translate, viewModel.captureHint != nil { return false }
         if viewModel.activeAction == .translate, !viewModel.isListening, !viewModel.isTranscribing,
            viewModel.previewImage == nil,
            Self.startsQuestion(keyCode: event.keyCode, modifiers: event.modifierFlags,
@@ -450,20 +452,12 @@ final class ChatPanelController: PanelController {
         }
     }
 
-    /// 首次引导的「试一次」：打开面板并预填一句示例，用户按回车就能看到第一次译文。
+    /// 仅在用户点击「翻译示例」时调用。不抓取外部选区，也不走对话服务。
     func presentOnboardingSample() {
-        viewModel.activeAction = .chat
-        if viewModel.input.isEmpty {
-            viewModel.input = "请翻译成中文：Hello, this is a quick test."
-        }
-        resizeForConversation()
-        if !isVisible {
-            showWindow(activate: true)
-        } else {
-            panel?.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-        }
-        viewModel.requestFocus()
+        guard viewModel.canStartGuideSample else { return }
+        resizeForTranslation()
+        viewModel.startGuideSample()
+        viewModel.onNeedsForeground?()
     }
 
     // MARK: - 入口二：⌘3（点按打开 / 按住说话）

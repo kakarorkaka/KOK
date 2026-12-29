@@ -27,8 +27,11 @@ struct TranslationCard: View {
     var standalone = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 对话里保留的历史翻译卡片：只收紧边距，操作项（含朗读）全部保留。
+    private var isHistoryCard: Bool { !standalone && !isCurrent }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: isHistoryCard ? 8 : 10) {
             if let source = message.transformSource {
                 sourceRow(source)
                 Divider()
@@ -68,10 +71,17 @@ struct TranslationCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(standalone ? 6 : 16)
+        .padding(standalone ? 6 : (isHistoryCard ? 12 : 16))
         .background {
             if !standalone {
-                RoundedRectangle(cornerRadius: KOKRadius.card).fill(KOKColor.surface)
+                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                    .fill(KOKColor.surface)
+            }
+        }
+        .overlay {
+            if !standalone {
+                RoundedRectangle(cornerRadius: KOKRadius.card, style: .continuous)
+                    .stroke(KOKColor.hairline, lineWidth: 1)
             }
         }
     }
@@ -131,6 +141,7 @@ struct TranslationCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(failure.detail)
                 .font(KOKType.body)
+                .foregroundStyle(KOKColor.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             if let title = failure.actionTitle {

@@ -3,6 +3,17 @@ import SwiftUI
 struct GeneralSettingsPage: View {
     var body: some View {
         SettingsPage(SettingsTab.general.title) {
+            SettingsCard {
+                VStack(spacing: 0) {
+                    AppearanceSettingsRow()
+                    SettingsRowDivider()
+                    SettingsRow("权限与使用引导") {
+                        Button("查看权限") { SettingsRouter.shared.tab = .permissions }
+                        Button("重新查看引导") { SettingsRouter.shared.showGuide?() }
+                    }
+                    .buttonStyle(KOKSubtleButtonStyle())
+                }
+            }
             ShortcutSettingsSection()
             SettingsSectionHeader("启动")
             SettingsCard { LaunchAtLoginRow() }

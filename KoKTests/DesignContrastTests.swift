@@ -2,12 +2,13 @@
 //  DesignContrastTests.swift
 //  KoKTests
 //
-//  Quiet Instrument 的两条硬约束：
-//  1. chrome 上的固定浅色文字，在**最亮的桌面**下也必须达到 WCAG AA；
-//  2. 任何靠玻璃的表面都必须自带不透明底，不能让壁纸决定正文对比度。
+//  Quiet Instrument 的硬约束：
+//  1. chrome / 纸面 / 气泡上的文字，在浅色与深色外观下都必须达到 WCAG AA；
+//  2. 任何靠玻璃的表面都必须自带不透明底，不能让壁纸决定正文对比度；
+//  3. 主面板跟随系统外观，对话、翻译与无结果空态共用同一张动态纸面，切换不跳色。
 //
-//  第一条用纯数值断言；第二条用离屏渲染后在纯白背景上取中心像素，
-//  像素仍然够暗才算通过（这条正是之前「浅色桌面整块变中灰」的回归护栏）。
+//  数值对比度按外观解析动态语义色后计算（不走位图渲染的色彩空间）；
+//  第二条用离屏渲染后取中心像素，在相反颜色的桌面上仍然保持应有明暗才算通过。
 //
 
 import XCTest
@@ -56,23 +57,64 @@ final class DesignContrastTests: XCTestCase {
         )
     }
 
-    /// chrome 玻璃现在的底：石墨渐变的两端。
-    private let chromeBaseTop = NSColor(srgbRed: 0x25 / 255, green: 0x28 / 255, blue: 0x2E / 255, alpha: 1)
-    private let chromeBaseBottom = NSColor(srgbRed: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255, alpha: 1)
+    /// chrome 玻璃的底：浅色是暖白纸面，深色是石墨渐变的两端。
+    private let chromeLightTop = NSColor(srgbRed: 0xFB / 255, green: 0xFA / 255, blue: 0xF8 / 255, alpha: 1)
+    private let chromeLightBottom = NSColor(srgbRed: 0xF4 / 255, green: 0xF1 / 255, blue: 0xEC / 255, alpha: 1)
+    private let chromeDarkTop = NSColor(srgbRed: 0x25 / 255, green: 0x28 / 255, blue: 0x2E / 255, alpha: 1)
+    private let chromeDarkBottom = NSColor(srgbRed: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255, alpha: 1)
 
-    func testChromeTextMeetsAAOnBothEndsOfTheGraphiteBase() {
-        for base in [chromeBaseTop, chromeBaseBottom] {
-            let text = blend(NSColor.white.withAlphaComponent(0.94), over: base)
-            XCTAssertGreaterThanOrEqual(contrast(text, base), 4.5, "chrome 正文在石墨底上必须达到 AA")
+    func testChromeSemanticTextMeetsAAInBothAppearances() {
+        let cases: [(NSAppearance.Name, [NSColor])] = [
+            (.aqua, [chromeLightTop, chromeLightBottom]),
+            (.darkAqua, [chromeDarkTop, chromeDarkBottom]),
+        ]
+        for (appearance, bases) in cases {
+            for base in bases {
+                for (name, token) in [
+                    ("正文", KOKColorToken.chromeText),
+                    ("次级", KOKColorToken.chromeTextSecondary),
+                    ("弱化", KOKColorToken.chromeTextMuted),
+                ] {
+                    let text = KOKColorToken.resolved(token, appearance: appearance)
+                    XCTAssertGreaterThanOrEqual(
+                        contrast(blend(text, over: base), base), 4.5,
+                        "chrome \(name)文字在\(appearance == .darkAqua ? "深色" : "浅色") chrome 底上必须达到 AA"
+                    )
+                }
+            }
         }
     }
 
-    func testChromeSecondaryAndMutedTextMeetAA() {
-        for base in [chromeBaseTop, chromeBaseBottom] {
-            let secondary = blend(NSColor.white.withAlphaComponent(0.62), over: base)
-            let muted = blend(NSColor.white.withAlphaComponent(0.50), over: base)
-            XCTAssertGreaterThanOrEqual(contrast(secondary, base), 4.5)
-            XCTAssertGreaterThanOrEqual(contrast(muted, base), 4.5)
+    func testPanelSemanticTextMeetsAAInBothAppearances() {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            for baseToken in [KOKColorToken.panelTop, KOKColorToken.panelBottom] {
+                let base = KOKColorToken.resolved(baseToken, appearance: appearance)
+                for (name, token) in [
+                    ("正文", KOKColorToken.ink),
+                    ("次级", KOKColorToken.inkSecondary),
+                    ("弱化", KOKColorToken.inkMuted),
+                ] {
+                    let text = KOKColorToken.resolved(token, appearance: appearance)
+                    XCTAssertGreaterThanOrEqual(
+                        contrast(blend(text, over: base), base), 4.5,
+                        "\(appearance == .darkAqua ? "深色" : "浅色")纸面上的\(name)文字必须达到 AA"
+                    )
+                }
+            }
+        }
+    }
+
+    func testUserBubbleTextMeetsAAInBothAppearances() {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            // 气泡盖在面板顶部纸面上；先算出实际混色结果，再与墨色比较。
+            let paper = KOKColorToken.resolved(KOKColorToken.panelTop, appearance: appearance)
+            let fill = KOKColorToken.resolved(KOKColorToken.bubbleFill, appearance: appearance)
+            let bubble = blend(fill, over: paper)
+            let ink = KOKColorToken.resolved(KOKColorToken.ink, appearance: appearance)
+            XCTAssertGreaterThanOrEqual(
+                contrast(ink, bubble), 4.5,
+                "\(appearance == .darkAqua ? "深色" : "浅色")气泡里的正文必须达到 AA"
+            )
         }
     }
 
@@ -120,14 +162,30 @@ final class DesignContrastTests: XCTestCase {
         return luminance(color)
     }
 
-    func testChromeGlassStaysDarkOverAWhiteDesktop() throws {
-        let value = try centerLuminance(of: KOKChromeGlassBackground())
-        XCTAssertLessThan(value, 0.10, "chrome 玻璃在纯白桌面上也必须保持深色，否则白字会失去对比")
+    func testChromeGlassFollowsSystemAppearanceOverOppositeDesktops() throws {
+        let light = try centerLuminance(
+            of: KOKChromeGlassBackground().environment(\.colorScheme, .light),
+            backdrop: .black
+        )
+        XCTAssertGreaterThan(light, 0.55, "浅色 chrome 即使放在纯黑桌面上也必须保持暖白纸面")
+
+        let dark = try centerLuminance(
+            of: KOKChromeGlassBackground().environment(\.colorScheme, .dark)
+        )
+        XCTAssertLessThan(dark, 0.10, "深色 chrome 玻璃在纯白桌面上也必须保持深色")
     }
 
-    func testChatPanelStaysDarkOverAWhiteDesktop() throws {
-        let value = try centerLuminance(of: KOKChatPanelBackground())
-        XCTAssertLessThan(value, 0.10, "对话面板必须自带暖石墨底，不能让壁纸决定正文对比度")
+    func testChatPanelFollowsSystemAppearanceOverOppositeDesktops() throws {
+        let light = try centerLuminance(
+            of: KOKChatPanelBackground().environment(\.colorScheme, .light),
+            backdrop: .black
+        )
+        XCTAssertGreaterThan(light, 0.60, "浅色主面板不能依赖桌面，必须自带暖白纸面")
+
+        let dark = try centerLuminance(
+            of: KOKChatPanelBackground().environment(\.colorScheme, .dark)
+        )
+        XCTAssertLessThan(dark, 0.10, "深色主面板必须自带暖石墨底，不能让壁纸决定正文对比度")
     }
 
     func testWarmGlassHUDStaysDarkInDarkAppearance() throws {
@@ -143,6 +201,149 @@ final class DesignContrastTests: XCTestCase {
             backdrop: .black
         )
         XCTAssertGreaterThan(value, 0.55, "HUD 在浅色外观下应该保持暖白纸面")
+    }
+
+    // MARK: - 无选区中性提示 / 对话与翻译同底
+
+    func testCaptureHintReplacesEmptyStateCopyWithoutPermissionGuidance() {
+        let hint = "没有读到选中的文字。可能是没有选中，或这个 App 不支持用 ⌘C 读取。请手动复制纯文字，再点「粘贴并翻译」。"
+        let copy = PanelStartCopy.displayed(needsService: false, asking: false, hint: hint)
+        XCTAssertEqual(copy.title, "翻译选中文字")
+        XCTAssertEqual(copy.instruction, hint, "中性提示必须替换通用操作说明，避免重复")
+        XCTAssertNil(copy.privacyNote, "捕获失败提示不附带权限引导")
+        XCTAssertNil(copy.actionTitle)
+        XCTAssertFalse(copy.instruction?.contains("辅助功能") ?? true)
+        XCTAssertFalse(copy.instruction?.contains("选中后按快捷键") ?? true)
+
+        // 基础翻译空态不再宣称「首次用到时才请求权限」：引导里可以提前授权。
+        let base = PanelStartCopy.make(needsService: false, asking: false)
+        XCTAssertFalse((base.privacyNote ?? "").contains("首次用到"))
+        XCTAssertFalse((base.privacyNote ?? "").contains("辅助功能"))
+        XCTAssertTrue((base.privacyNote ?? "").contains("翻译服务"))
+
+        // 没有可用服务时仍以服务恢复为先，不被捕获提示覆盖。
+        XCTAssertEqual(
+            PanelStartCopy.displayed(needsService: true, asking: false, hint: hint),
+            PanelStartCopy.make(needsService: true, asking: false)
+        )
+        // 没有捕获提示时保持原空态说明。
+        XCTAssertEqual(
+            PanelStartCopy.displayed(needsService: false, asking: false, hint: nil),
+            PanelStartCopy.make(needsService: false, asking: false)
+        )
+    }
+
+    func testCaptureHintViewRendersInBothAppearances() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let view = PanelStartView(
+                needsService: false,
+                asking: false,
+                shortcut: "⌘2",
+                openSettings: {},
+                hint: "没有读到选中的文字。可能是没有选中，或这个 App 不支持用 ⌘C 读取。请手动复制纯文字，再点「粘贴并翻译」。",
+                onPaste: {}, onTranslate: { _ in }
+            )
+            .environment(\.colorScheme, scheme)
+            let rep = try XCTUnwrap(renderHosted(view, size: CGSize(width: 360, height: 166)))
+            XCTAssertGreaterThan(rep.pixelsWide, 0)
+        }
+    }
+
+    /// 对话、翻译结果、无选区空态必须共用同一张动态纸面：
+    /// 取面板左侧只露出背景的位置，比对浅 / 深两种外观下的实际像素亮度。
+    func testChatAndTranslationShareTheSameDynamicPanelInBothAppearances() throws {
+        let manager = EngineManager.shared
+        let previous = (manager.providers, manager.selectedEngineId, manager.chatEngineId)
+        defer { (manager.providers, manager.selectedEngineId, manager.chatEngineId) = previous }
+        let model = ProviderModel(id: UUID(), name: "离线示例", modelName: "test", isEnabled: true)
+        manager.providers = [Provider(id: UUID(), name: "测试", type: .openAICompatible,
+                                      apiURL: "https://example.invalid", apiKey: "test", isEnabled: true, models: [model])]
+        manager.selectedEngineId = model.id
+        manager.chatEngineId = model.id
+        func backgroundLuminance(_ model: ChatViewModel, scheme: ColorScheme) throws -> CGFloat {
+            let size = CGSize(width: 420, height: 320)
+            let rep = try XCTUnwrap(
+                renderHosted(ChatView(viewModel: model).environment(\.colorScheme, scheme), size: size)
+            )
+            // 左侧 6pt 是面板背景留白；高度中点避开顶部工具栏与底部渐隐。
+            let x = Int((CGFloat(rep.pixelsWide) * 6 / size.width).rounded())
+            let y = rep.pixelsHigh / 2
+            let color = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            return luminance(color)
+        }
+
+        let translate = ChatViewModel()
+        translate.activeAction = .translate
+        translate.messages = [ChatMessage(
+            role: .assistant,
+            parts: [.text("我们能把会议改到周五吗？")],
+            transformSource: "Could we move the meeting to Friday?",
+            transformActionId: ChatAction.translate.rawValue
+        )]
+        translate.adoptLatestTransformCardAsCurrent()
+
+        let noSelection = ChatViewModel()
+        XCTAssertFalse(noSelection.needsEngineSetup)
+        noSelection.usageRecorder = { _, _, _ in }
+        noSelection.activeAction = .translate
+        noSelection.handleCaptureFailure(accessibilityTrusted: true)
+
+        for scheme in [ColorScheme.light, .dark] {
+            let chat = ChatViewModel()
+            chat.activeAction = .chat
+            if let folder = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
+                for (name, model) in [("empty", noSelection), ("chat", chat), ("translation", translate)] {
+                    let image = try XCTUnwrap(renderHosted(ChatView(viewModel: model).environment(\.colorScheme, scheme),
+                                                           size: CGSize(width: 480, height: name == "chat" ? 420 : 220)))
+                    let path = URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(scheme).png")
+                    try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: path)
+                }
+            }
+            let chatLuminance = try backgroundLuminance(chat, scheme: scheme)
+            let resultLuminance = try backgroundLuminance(translate, scheme: scheme)
+            let emptyLuminance = try backgroundLuminance(noSelection, scheme: scheme)
+            XCTAssertEqual(
+                chatLuminance, resultLuminance, accuracy: 0.02,
+                "对话切到翻译结果时面板背景不能跳色（\(scheme == .dark ? "深色" : "浅色")）"
+            )
+            XCTAssertEqual(
+                chatLuminance, emptyLuminance, accuracy: 0.02,
+                "无选区空态与对话必须共用同一张纸面（\(scheme == .dark ? "深色" : "浅色")）"
+            )
+        }
+    }
+
+    func testHistoricalTranslationCardUsesTighterPaddingThanCurrent() throws {
+        let message = ChatMessage(
+            role: .assistant,
+            parts: [.text("我们能把会议改到周五吗？")],
+            transformSource: "Could we move the meeting to Friday?",
+            transformActionId: ChatAction.translate.rawValue
+        )
+        func height(isCurrent: Bool) throws -> CGFloat {
+            let card = TranslationCard(
+                message: message,
+                isStreaming: false,
+                isCurrent: isCurrent,
+                isSpeakingSource: false,
+                isSpeakingResult: false,
+                failure: nil,
+                onCopy: {},
+                copied: false,
+                onReplace: {},
+                onAskFollowUp: {},
+                onRetranslate: {},
+                onSpeakSource: {},
+                onSpeakResult: {}
+            )
+            let renderer = ImageRenderer(content: card)
+            renderer.proposedSize = ProposedViewSize(width: 460, height: nil)
+            return try XCTUnwrap(renderer.nsImage).size.height
+        }
+        let current = try height(isCurrent: true)
+        let history = try height(isCurrent: false)
+        XCTAssertGreaterThan(history, 0)
+        XCTAssertLessThan(history, current, "历史翻译卡片应比当前卡片收紧边距")
     }
 
     // MARK: - 渲染冒烟：关键界面不能崩
@@ -208,6 +409,7 @@ final class DesignContrastTests: XCTestCase {
                 model.beginTypedQuestion()
                 model.input = "这里的 move 是什么意思？"
                 try capture(model, name: "followup", width: 480, height: 420, scheme: .dark)
+                try capture(model, name: "followup-light", width: 480, height: 420, scheme: .light)
             }
         }
     }
@@ -255,7 +457,11 @@ final class DesignContrastTests: XCTestCase {
             service.debugConfigure(transcript: "周五之前先跑测试，不要发布。", level: 0.7)
             try snapshot(VoiceTypingHUDView(model: hud, voice: service).environment(\.colorScheme, .dark), "hud-\(phase)", 344, 96)
         }
-        try snapshot(OnboardingView(onOpenSettings: { _ in }, onDismiss: {}), "welcome", 360, 370)
+        let welcome = OnboardingView(onOpenSettings: { _ in }, onDismiss: {}, onTrySample: {},
+                                     accessibilityGranted: false, serviceAvailable: true)
+        for scheme in [ColorScheme.light, .dark] {
+            try snapshot(welcome.environment(\.colorScheme, scheme), "welcome-\(scheme)", 520, 460)
+        }
     }
 
     func testSettingsTabsRenderWithoutCrashing() throws {

@@ -72,6 +72,7 @@ enum Permissions {
         default: microphone = false
         }
         
+        guard microphone else { return (false, !includeSpeech || speechStatus == .authorized) }
         let speech: Bool
         if !includeSpeech {
             speech = true
@@ -121,29 +122,27 @@ enum Permissions {
     /// 抽成纯函数是为了能测——测试不能真的去申请权限。
     static func voiceGrantTarget(
         microphone: AVAuthorizationStatus,
-        speech: SFSpeechRecognizerAuthorizationStatus
+        speech: SFSpeechRecognizerAuthorizationStatus,
+        needsSpeech: Bool = true
     ) -> SystemSettingsPane? {
         if microphone == .denied || microphone == .restricted { return .microphone }
-        if speech == .denied || speech == .restricted { return .speechRecognition }
+        if needsSpeech, microphone == .authorized, speech == .denied || speech == .restricted { return .speechRecognition }
         return nil
     }
     
+    static var voiceSettingsRequired: Bool {
+        voiceGrantTarget(microphone: microphoneStatus, speech: speechStatus,
+                         needsSpeech: VoiceInputService.requiresSpeechPermission) != nil
+    }
+
     /// 麦克风与语音识别：还没问过才申请；已经拒绝就直接跳对应的面板
     static func grantVoice() async {
-        if !VoiceInputService.requiresSpeechPermission {
-            guard microphoneStatus != .authorized else { return }
-            if microphoneStatus == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .audio)
-            } else {
-                open(.microphone)
-            }
-            return
-        }
-        if let pane = voiceGrantTarget(microphone: microphoneStatus, speech: speechStatus) {
+        let needsSpeech = VoiceInputService.requiresSpeechPermission
+        if let pane = voiceGrantTarget(microphone: microphoneStatus, speech: speechStatus, needsSpeech: needsSpeech) {
             open(pane)
             return
         }
-        _ = await requestVoice()
+        _ = await requestVoice(includeSpeech: needsSpeech)
     }
     
     /// 屏幕录制：申请一次；没拿到就跳面板（被拒之后系统不会再弹框）

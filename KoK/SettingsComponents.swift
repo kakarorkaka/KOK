@@ -355,9 +355,9 @@ struct SettingsPermissionRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(granted ? KOKColor.success : KOKColor.warning)
+                .foregroundStyle(granted ? KOKColor.success : KOKColor.inkSecondary)
                 .frame(width: 20)
                 .contentTransition(.symbolEffect(.replace))
 

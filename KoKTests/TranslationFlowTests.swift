@@ -68,6 +68,37 @@ final class TranslationFlowTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testManualRecoveryOnlySendsExplicitTextAndCannotWriteBack() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("粘贴内容", forType: .string)
+        viewModel.pasteboard = board
+        viewModel.input = "保留草稿"
+        viewModel.activeAction = .translate
+        viewModel.accessibilityTrustCheck = { true }
+        viewModel.captureTranslation = { .init(failure: .timeout) }
+        var sent: [String] = []
+        viewModel.transformStreamProvider = { action, _, text in
+            XCTAssertEqual(action, .translate)
+            sent.append(text)
+            return AsyncThrowingStream { $0.yield("译文"); $0.finish() }
+        }
+        viewModel.beginTransform()
+        try await waitUntil { self.viewModel.captureHint != nil }
+        XCTAssertTrue(sent.isEmpty)
+        viewModel.pasteForTranslation()
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(sent, ["粘贴内容"])
+        XCTAssertNil(viewModel.captureHint)
+        XCTAssertFalse(try XCTUnwrap(viewModel.messages.last).canReplaceSource)
+        viewModel.handleCaptureFailure(accessibilityTrusted: true)
+        viewModel.translateManualText("键入内容")
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(sent, ["粘贴内容", "键入内容"])
+        XCTAssertEqual(viewModel.input, "保留草稿")
+        XCTAssertFalse(try XCTUnwrap(viewModel.messages.last).canReplaceSource)
+    }
+
     // MARK: - #9 卡片不堆积
 
     func testSettingsDirectionChangeDoesNotResendSelection() async throws {

@@ -16,6 +16,9 @@ import Carbon
 
 @MainActor
 enum SelectionProvider {
+    enum Failure: Equatable {
+        case secure, permission, timeout, unsupported, focusChanged
+    }
     
     struct Capture: Equatable {
         var text: String?
@@ -28,6 +31,7 @@ enum SelectionProvider {
         /// 否则结果会粘到 KoK 自己（或用户后来切过去的 App）身上
         var sourceApp: NSRunningApplication?
         var writeBackTarget: WriteBackTarget?
+        var failure: Failure? = nil
         
         var isEmpty: Bool { text == nil && image == nil }
     }
@@ -46,23 +50,24 @@ enum SelectionProvider {
             do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return Capture() }
         }
         guard !Task.isCancelled, let originalApp,
-              NSWorkspace.shared.frontmostApplication == originalApp else { return Capture() }
+              NSWorkspace.shared.frontmostApplication == originalApp else { return Capture(failure: .focusChanged) }
         borrowingClipboard = true
         defer { borrowingClipboard = false }
         let capture = await Task { @MainActor in
             await captureOnce(from: originalApp, timeout: timeout)
         }.value
-        guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication == originalApp else { return Capture() }
+        guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication == originalApp else { return Capture(failure: .focusChanged) }
         return capture
     }
 
     private static func captureOnce(from sourceApp: NSRunningApplication, timeout: TimeInterval) async -> Capture {
-        guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture() }
+        guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture(failure: .focusChanged) }
+        guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
+        guard AXIsProcessTrusted() else { return Capture(failure: .permission) }
         let pasteboard = NSPasteboard.general
         let before = pasteboard.changeCount
         // 借剪贴板之前先留一份，读完选中内容再还回去
         let snapshot = ClipboardSnapshot(pasteboard)
-        let trusted = AXIsProcessTrusted()
         let started = Date()
         let origin = WriteBackTarget.capture(in: sourceApp)
         Diagnostics.log("capture: 来源App=\(sourceApp.localizedName ?? "?")")
@@ -71,20 +76,24 @@ enum SelectionProvider {
         // 只认自己写的：用户很久以前复制的图片不能被当成这次的上下文。
         let existingOwnImage = ownClipboardImage(in: pasteboard)
         
-        Diagnostics.log("capture: 开始  辅助功能=\(trusted ? "已授权" : "未授权")  changeCount=\(before)"
+        Diagnostics.log("capture: 开始  辅助功能=已授权  changeCount=\(before)"
                         + "  按之前有自己写的图片=\(existingOwnImage != nil ? "是" : "否")")
         Diagnostics.log("capture: 剪贴板类型 = \(pasteboardTypes(pasteboard))")
         
         guard NSWorkspace.shared.frontmostApplication == sourceApp,
-              pasteboard.changeCount == before, !IsSecureEventInputEnabled() else { return Capture() }
+              pasteboard.changeCount == before else { return Capture() }
+        guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
+        guard AXIsProcessTrusted() else { return Capture(failure: .permission) }
         postCopyCommand()
         
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if pasteboard.changeCount != before {
-                guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture() }
+                guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture(failure: .focusChanged) }
+                guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
                 let capturedChangeCount = pasteboard.changeCount
                 var capture = read(from: pasteboard)
+                if capture.text == nil { capture.failure = .unsupported }
                 capture.sourceApp = sourceApp
                 if !capture.truncated, let text = capture.text, origin?.matches(source: text) == true {
                     capture.writeBackTarget = origin
@@ -117,7 +126,8 @@ enum SelectionProvider {
             return Capture(text: nil, image: existingOwnImage.image, label: existingOwnImage.label, sourceApp: sourceApp)
         }
         
-        return Capture(sourceApp: sourceApp, writeBackTarget: origin?.isCaret == true ? origin : nil)
+        return Capture(sourceApp: sourceApp, writeBackTarget: origin?.isCaret == true ? origin : nil,
+                       failure: origin?.isCaret == true ? nil : .timeout)
     }
     
     private static func pasteboardTypes(_ pasteboard: NSPasteboard) -> String {

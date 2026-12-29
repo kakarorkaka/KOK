@@ -67,6 +67,7 @@ final class VoiceShortcutManager: ObservableObject {
 
     /// 设置页回到前台或截图浮层结束后调用：只补缺失的监听，不重复注册。
     func ensureRunning() {
+        guard !temporarilySuspended else { return }
         if !started {
             start()
             return

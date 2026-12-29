@@ -19,6 +19,8 @@ final class ChatViewModel: ObservableObject {
     @Published var errorMessage: String?
     /// 错误条上可点的下一步。nil = 只显示文字，不给按钮。
     @Published var errorAction: ErrorAction?
+    @Published private(set) var captureHint: String?
+    private var capturePermissionError = false
     @Published var copyFeedback: Bool = false
     @Published private(set) var canUndoConversationClear = false
     /// 中性提示（自己会消失）：不是错误，只是告诉用户「这次没什么可做的」。
@@ -53,7 +55,9 @@ final class ChatViewModel: ObservableObject {
     /// 松手后的短暂收尾：等最终转写 + 抓选区，这段时间仍显示语音 HUD
     @Published var isTranscribing = false
     /// 当前动作（临时状态：下一条消息按它处理，发完回到默认「问答」）
-    @Published var activeAction: ChatAction = .chat
+    @Published var activeAction: ChatAction = .chat {
+        didSet { if activeAction != oldValue { clearCaptureFeedback() } }
+    }
     /// 语音相关错误（权限、没听清等）
     @Published var voiceError: String?
     /// 正在预览的附件图（点缩略图打开；Esc / 点背景 / 关闭按钮退出）
@@ -292,6 +296,7 @@ final class ChatViewModel: ObservableObject {
     /// 面板被重新打开、这一轮不打算抓选区时调用（⌘3 点按、状态栏入口）。
     /// 上一轮留下的「没有选区」结论不能带到新一轮：用户可能已经选中别的东西了。
     func noteRoundWithoutCapture() {
+        clearCaptureFeedback()
         invalidateOrigins()
     }
 
@@ -453,13 +458,24 @@ final class ChatViewModel: ObservableObject {
     var onOpenSettings: ((SettingsTab) -> Void)?
     
     private func setError(_ message: String, action: ErrorAction?) {
+        clearCaptureFeedback()
         errorMessage = message
         errorAction = action
     }
     
     private func clearError() {
+        clearCaptureFeedback()
         errorMessage = nil
         errorAction = nil
+    }
+
+    private func clearCaptureFeedback() {
+        if captureHint != nil { captureHint = nil }
+        if capturePermissionError {
+            errorMessage = nil
+            errorAction = nil
+            capturePermissionError = false
+        }
     }
     
     /// 执行错误条上的动作
@@ -483,21 +499,55 @@ final class ChatViewModel: ObservableObject {
     ///
     /// 抽成方法并传入权限状态，是为了能在测试里覆盖两条分支——
     /// 测试进程不能真的去模拟 ⌘C 抓选区。
-    func handleCaptureFailure(accessibilityTrusted: Bool = AXIsProcessTrusted()) {
+    func handleCaptureFailure(accessibilityTrusted: Bool = AXIsProcessTrusted(), failure: SelectionProvider.Failure? = nil) {
+        clearError()
+        invalidateOrigins()
+        retryable = nil
         // 这次没有生成新的翻译卡片：动作模式里不要再露出上一张旧卡片。
+        activeStreamId = nil
+        if runningTransformCardId != nil { settleRunningTransformCard() }
+        isStreaming = false
         currentTransformCardId = nil
         settleRunningChat()
         discardIncompleteTransformCards()
         recordUsage(.captureFailed, since: nil)
         
-        if !accessibilityTrusted {
+        if failure == .secure {
+            captureHint = "安全输入已开启，未读取选区。请先离开受保护的输入框。"
+        } else if !accessibilityTrusted || failure == .permission {
             setError(
                 "请在「系统设置 ▸ 隐私与安全性 ▸ 辅助功能」中允许 KoK 读取选中文字",
                 action: .grantAccessibility
             )
+            capturePermissionError = true
         } else {
-            setError("未检测到选中的文本，请先选中要处理的文字", action: nil)
+            switch failure {
+            case .timeout: captureHint = "没能及时读取选区。请重新选中，或复制后粘贴翻译。"
+            case .unsupported: captureHint = "选区里没有可翻译的纯文字。"
+            case .focusChanged: captureHint = "来源窗口已切换。请回到原窗口重新选中，或在下方输入。"
+            default: captureHint = "选中原文后按快捷键，或在下方输入文字。"
+            }
         }
+    }
+
+    func pasteForTranslation() {
+        guard activeAction == .translate, captureHint != nil, !isStreaming else { return }
+        translateManualText(pasteboard.string(forType: .string) ?? "")
+    }
+
+    func translateManualText(_ text: String) {
+        guard activeAction == .translate, captureHint != nil, !isStreaming else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            captureHint = "没有可翻译的文字，请输入原文或先复制文字。"
+            return
+        }
+        guard text.count <= SelectionProvider.maxTextLength else {
+            captureHint = "原文超过 20,000 字，请分段翻译。"
+            return
+        }
+        invalidateOrigins()
+        lastSourceApp = nil
+        runTransform(text: text, action: .translate, origin: nil)
     }
     
     /// 只清理失败 / 中止 / 未完成的旧动作卡片（连同它们隐藏的原文消息），
@@ -576,7 +626,8 @@ final class ChatViewModel: ObservableObject {
                 let verified = !capture.truncated && target?.app == capture.sourceApp && target?.matches(source: text) == true
                 self.runTransform(text: text, action: .translate, origin: verified ? target : nil)
             } else {
-                self.handleCaptureFailure()
+                self.handleCaptureFailure(accessibilityTrusted: self.accessibilityTrusted,
+                                          failure: capture.failure ?? (capture.image == nil ? nil : .unsupported))
             }
             // 抓不到就给出权限 / 选区提示；已完成的翻译历史不受影响
             

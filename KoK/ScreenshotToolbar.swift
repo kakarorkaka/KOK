@@ -58,7 +58,7 @@ final class ScreenshotToolbarModel: ObservableObject {
 struct ScreenshotToolbarView: View {
     @ObservedObject var model: ScreenshotToolbarModel
 
-    // 工具条属于 Quiet Instrument 的 chrome：固定深色，文字固定浅色。
+    // 工具条与面板使用同一套动态文字和背景色。
     // 录音红只留给语音波形，所以「取消」用中性色，「确认」用语义绿。
     private let inkColor = KOKColor.chromeText
     private let accent = KOKColor.chromeText
@@ -122,7 +122,6 @@ struct ScreenshotToolbarView: View {
         .padding(.horizontal, 2)
         .frame(height: 30)
         .fixedSize()
-        .environment(\.colorScheme, .dark)
     }
 
     private var separator: some View {
@@ -308,7 +307,7 @@ private struct ScreenshotColorButtonStyle: ButtonStyle {
                 .overlay(
                     Circle()
                         .stroke(
-                            selected ? Color.white.opacity(0.85) : Color.clear,
+                            selected ? KOKColor.ink : Color.clear,
                             lineWidth: 1.5
                         )
                 )
@@ -391,7 +390,7 @@ private extension NSColor {
 
 // MARK: - AppKit 承载
 
-/// 工具栏在悬浮选区里的 AppKit 容器：圆角石墨底、阴影，内部尺寸跟随 SwiftUI。
+/// 工具栏在悬浮选区里的 AppKit 容器：不透明底避免截图干扰文字对比度。
 @MainActor
 final class ScreenshotToolbarHostView: NSView {
     static let horizontalPadding: CGFloat = 10
@@ -403,7 +402,6 @@ final class ScreenshotToolbarHostView: NSView {
         let hostingView = NSHostingView(
             rootView: AnyView(ScreenshotToolbarView(model: model).fixedSize())
         )
-        hostingView.appearance = NSAppearance(named: .darkAqua)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         hostingView.translatesAutoresizingMaskIntoConstraints = true
@@ -413,10 +411,8 @@ final class ScreenshotToolbarHostView: NSView {
 
         wantsLayer = true
         layer?.cornerRadius = 12
-        // 固定石墨底：工具条不再跟随系统外观变白，浅色桌面下白字也不会失去对比。
-        layer?.backgroundColor = NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1).cgColor
+        refreshColors()
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.24
@@ -424,6 +420,18 @@ final class ScreenshotToolbarHostView: NSView {
         layer?.shadowOffset = CGSize(width: 0, height: -5)
 
         addSubview(hostingView)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshColors()
+    }
+
+    private func refreshColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor(KOKColor.readingPaper).cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
     }
 
     @available(*, unavailable)

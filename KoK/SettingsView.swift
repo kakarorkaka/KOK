@@ -59,6 +59,7 @@ enum SettingsTask: String, Hashable, CaseIterable {
 /// 设置窗口要落在哪一页：引导卡、面板错误条里的「打开设置」都可能指定。
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
+    var showGuide: (() -> Void)?
     /// 旧页签路由。再次赋值（即使还是同一页）会退出任务页，
     /// 这样面板里的「去设置」不会因为设置正停在任务页而失效。
     @Published var tab: SettingsTab = .general {
@@ -277,26 +278,18 @@ private struct SettingsSidebarItem: View {
             .frame(height: 38)
             .background {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? AnyShapeStyle(LinearGradient(
-                                colors: [Color.white.opacity(0.20), Color.white.opacity(0.09)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ))
-                            : AnyShapeStyle(hovering ? Color.white.opacity(0.065) : Color.clear)
-                    )
+                    .fill(isSelected ? KOKColor.pressedFill : (hovering ? KOKColor.hoverFill : Color.clear))
             }
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color.white.opacity(0.20), lineWidth: 1)
+                        .stroke(KOKColor.hairline, lineWidth: 1)
                 }
             }
             .overlay {
                 if isFocused {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color.white.opacity(0.72), lineWidth: 2)
+                        .stroke(Color.accentColor, lineWidth: 2)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))

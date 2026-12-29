@@ -57,7 +57,7 @@ private struct LongScreenshotLivePreviewView: View {
 
     var body: some View {
         ZStack {
-            Color(nsColor: NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1))
+            KOKColor.readingPaper
 
             if let preview = model.previewImage {
                 Image(nsImage: preview)
@@ -69,10 +69,10 @@ private struct LongScreenshotLivePreviewView: View {
                 VStack(spacing: 9) {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(Color.white.opacity(0.8))
+                        .tint(KOKColor.ink)
                     Text("正在抓取画面…")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.7))
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
             }
         }
@@ -84,9 +84,8 @@ private struct LongScreenshotLivePreviewView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                .stroke(KOKColor.borderStrong, lineWidth: 1)
         )
-        .environment(\.colorScheme, .dark)
     }
 
     private var statusBadge: some View {
@@ -100,7 +99,7 @@ private struct LongScreenshotLivePreviewView: View {
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.black.opacity(0.55), in: Capsule())
+            .background(KOKColor.readingPaper, in: Capsule())
     }
 }
 
@@ -327,7 +326,7 @@ private struct LongScreenshotActionButtonStyle: ButtonStyle {
             .frame(width: 38, height: 38)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.black.opacity(configuration.isPressed ? 0.08 : 0))
+                    .fill(configuration.isPressed ? KOKColor.pressedFill : Color.clear)
             )
             .opacity(isEnabled ? 1 : 0.32)
     }
@@ -339,7 +338,7 @@ private struct LongScreenshotActionBarView: View {
     let onCancel: () -> Void
     let onFinish: () -> Void
 
-    // 操作条属于 chrome：固定深色；绿色只表示「完成」这一个语义。
+    // 绿色只表示「完成」。
     private let ink = KOKColor.chromeText
     private let green = KOKColor.success
 
@@ -370,13 +369,12 @@ private struct LongScreenshotActionBarView: View {
         .padding(6)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1)))
+                .fill(KOKColor.readingPaper)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                .stroke(KOKColor.borderStrong, lineWidth: 1)
         )
-        .environment(\.colorScheme, .dark)
     }
 
     private func iconButton(

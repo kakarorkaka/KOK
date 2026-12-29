@@ -9,18 +9,6 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// 浮在深色面板上的胶囊 / 卡片底色。
-/// 刻意不用 `.regularMaterial`：材质会把桌面透上来，浅色外观下上面的浅色文字会被冲淡；
-/// 固定石墨底才能保证 chrome 上的文字在任何外观下都可读。
-private let kokChatChromeFill = Color(
-    nsColor: NSColor(
-        srgbRed: 0x1B / 255,
-        green: 0x1D / 255,
-        blue: 0x21 / 255,
-        alpha: 1
-    )
-)
-
 struct ChatView: View {
     @ObservedObject var viewModel: ChatViewModel
     var onDismiss: (() -> Void)?
@@ -86,7 +74,8 @@ struct ChatView: View {
         isReading && !isVoiceSurfaceActive && viewModel.currentTransformCardId != nil
     }
 
-    private var toolbarInk: Color { standalone ? KOKColor.inkSecondary : KOKColor.chromeTextSecondary }
+    /// 对话与翻译共用同一张动态纸面，工具栏只用一个随系统外观解析的文字色，切换动作不跳色。
+    private var toolbarInk: Color { KOKColor.inkSecondary }
 
     private func inlineFailure(for message: ChatMessage) -> TranslationCard.Failure? {
         guard isReading, message.id == viewModel.currentTransformCardId,
@@ -101,14 +90,12 @@ struct ChatView: View {
         Group {
             if isVoiceSurfaceActive {
                 listeningView
-                    .environment(\.colorScheme, .dark)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
             } else {
                 VStack(spacing: 0) {
                     toolbar
                     if visibleMessages.isEmpty {
                         emptyState
-                            .environment(\.colorScheme, .dark)
                             .id(viewModel.activeAction)
                             .transition(reduceMotion ? .opacity : .opacity)
                     } else {
@@ -119,21 +106,17 @@ struct ChatView: View {
                        visibleMessages.last.flatMap({ inlineFailure(for: $0) }) == nil {
                         errorBanner(error)
                             .transition(bannerTransition)
-                            .environment(\.colorScheme, .dark)
                     }
                     if let voiceError = viewModel.voiceError {
                         voiceErrorBanner(voiceError)
                             .transition(bannerTransition)
-                            .environment(\.colorScheme, .dark)
                     }
                     if !isReading, viewModel.context != nil {
                         contextBar
                             .transition(bannerTransition)
-                            .environment(\.colorScheme, .dark)
                     }
                     // 使用同一个原生编辑器接收首键与输入法组字，切换时不重建或重放按键。
                     inputBar
-                        .environment(\.colorScheme, .dark)
                         .frame(height: isReading ? 1 : nil)
                         .opacity(isReading ? 0 : 1)
                         .allowsHitTesting(!isReading)
@@ -144,16 +127,21 @@ struct ChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if standalone { KOKColor.readingPaper } else { KOKChatPanelBackground(cornerRadius: KOKRadius.window) }
+            // 对话、翻译、空态 / 错误态共用同一张动态纸面，切换动作时背景不跳色。
+            KOKChatPanelBackground(cornerRadius: KOKRadius.window)
         }
         .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
-                .stroke(standalone ? KOKColor.borderStrong : Color.white.opacity(0.10), lineWidth: 1)
+                .stroke(KOKColor.hairline, lineWidth: 1)
         )
         .tint(KOKAccent.base)
         .onAppear { focusInput() }
         .onChange(of: viewModel.focusRequest) { _, _ in focusInput() }
+        .onChange(of: viewModel.captureHint != nil) { _, showingManualInput in
+            if showingManualInput { inputFocused = false }
+            else if isReading { focusInput() }
+        }
         .onChange(of: viewModel.isStreaming) { _, streaming in
             // 流式期间不逐 token 改窗口高度；一轮结束后再按最终内容长高。
             if !streaming { reportTranscriptOverflow() }
@@ -168,7 +156,6 @@ struct ChatView: View {
         .overlay {
             if let image = viewModel.previewImage {
                 ImagePreviewOverlay(image: image) { viewModel.closePreview() }
-                    .environment(\.colorScheme, .dark)
             }
         }
         .overlay(alignment: .top) {
@@ -185,7 +172,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(kokChatChromeFill, in: Capsule())
+                    .background(KOKColor.surface, in: Capsule())
                     .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
                     .padding(.top, 52)
                     .transition(toastTransition)
@@ -195,7 +182,6 @@ struct ChatView: View {
                     toastPill("已复制")
                 }
             }
-            .environment(\.colorScheme, .dark)
         }
         .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .kokAnimation(KOKMotion.layout, value: isVoiceSurfaceActive)
@@ -210,6 +196,7 @@ struct ChatView: View {
         .kokAnimation(KOKMotion.state, value: viewModel.context != nil)
         .kokAnimation(KOKMotion.feedback, value: viewModel.copyFeedback)
         .kokAnimation(KOKMotion.state, value: viewModel.notice)
+        .kokAnimation(KOKMotion.state, value: viewModel.captureHint)
         .kokAnimation(KOKMotion.state, value: viewModel.canUndoConversationClear)
         .kokAnimation(KOKMotion.state, value: viewModel.selectedEngineName)
         .kokAnimation(KOKMotion.state, value: viewModel.direction)
@@ -220,7 +207,7 @@ struct ChatView: View {
             .font(KOKType.label)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(kokChatChromeFill, in: Capsule())
+            .background(KOKColor.surface, in: Capsule())
             .overlay(Capsule().stroke(KOKColor.hairline, lineWidth: 1))
             .padding(.top, 52)
             .transition(toastTransition)
@@ -250,7 +237,7 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(IconButtonStyle(chrome: !standalone))
+                .buttonStyle(IconButtonStyle())
                 .foregroundStyle(toolbarInk)
                 .help("结果历史")
                 .accessibilityLabel("结果历史")
@@ -267,7 +254,7 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(IconButtonStyle(chrome: !standalone))
+                .buttonStyle(IconButtonStyle())
                 .foregroundStyle(toolbarInk)
                 .help("新对话（可撤销）")
                 .accessibilityLabel("新对话")
@@ -279,7 +266,7 @@ struct ChatView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
-            .buttonStyle(IconButtonStyle(chrome: !standalone))
+            .buttonStyle(IconButtonStyle())
             .foregroundStyle(toolbarInk)
             .help("关闭 (Esc)")
             .accessibilityLabel("关闭")
@@ -330,7 +317,7 @@ struct ChatView: View {
         } label: {
             Text(viewModel.selectedEngineName)
                 .font(KOKType.control)
-                .foregroundStyle(standalone ? KOKColor.ink : KOKColor.chromeText)
+                .foregroundStyle(KOKColor.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
@@ -419,15 +406,10 @@ struct ChatView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background {
-                    if !standalone {
-                        KOKLightScrollKnobSetter()
-                            .frame(width: 0, height: 0)
-                            .accessibilityHidden(true)
-                    }
-                }
             }
-            .scrollIndicators(.visible, axes: .vertical)
+            // 不再强制浅色 knob 或常显轨道：滚动指示器交给系统按实际外观决定。
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.automatic, axes: .vertical)
             .onChange(of: viewModel.currentTransformCardId) { _, card in
                 if isReading, let card { proxy.scrollTo(card, anchor: .top) }
             }
@@ -468,7 +450,7 @@ struct ChatView: View {
             .overlay(alignment: .bottom) {
                 if showsBottomFade {
                     LinearGradient(
-                        colors: [.clear, standalone ? KOKColor.readingPaper : KOKColor.chromeScrim],
+                        colors: [.clear, KOKColor.panelBottom],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -516,11 +498,18 @@ struct ChatView: View {
     }
 
     private var emptyState: some View {
-        PanelStartView(
+        // captureHint 只在翻译模式代表「这次没读到选区」；它替换空态里的通用说明，
+        // 避免与操作说明重复。未授权时 VM 仍给 errorBanner 的「去授权」，这里不隐藏。
+        let hint = isReading ? viewModel.captureHint : nil
+        return PanelStartView(
             needsService: viewModel.needsEngineSetup,
             asking: viewModel.activeAction == .chat,
             shortcut: viewModel.activeAction == .chat ? chatShortcutText : translateShortcutText,
-            openSettings: { viewModel.requestOpenEngineSettings() }
+            openSettings: { viewModel.requestOpenEngineSettings() },
+            hint: hint,
+            onPaste: { viewModel.pasteForTranslation() },
+            onTranslate: { viewModel.translateManualText($0) },
+            focusRequest: viewModel.focusRequest
         )
     }
 
@@ -588,12 +577,11 @@ struct ChatView: View {
     }
 
     private func errorBanner(_ text: String) -> some View {
-        // 只有真的可重试的错误才给「重试」；
-        // 没选中文字 / 缺权限 / 没有引擎这三类重试是空操作，给能解决问题的动作。
-        noticeBar(
-            icon: "exclamationmark.triangle.fill",
+        let needsPermission = viewModel.errorAction == .grantAccessibility
+        return noticeBar(
+            icon: needsPermission ? "hand.raised" : "exclamationmark.triangle.fill",
             text: text,
-            tint: KOKColor.danger,
+            tint: needsPermission ? KOKColor.inkSecondary : KOKColor.danger,
             actionTitle: viewModel.errorAction?.title,
             action: viewModel.errorAction == nil ? nil : { viewModel.performErrorAction() }
         )
@@ -817,6 +805,7 @@ struct ChatView: View {
 
     private func focusInput() {
         DispatchQueue.main.async {
+            guard !isReading || viewModel.captureHint == nil else { return }
             inputFocused = true
         }
     }
@@ -828,7 +817,7 @@ struct ChatView: View {
 /// macOS 用户靠 hover 判断「这里能不能点」，而 `.plain` 在毛玻璃背景上
 /// 完全没有反馈，看起来像静态文本。
 struct IconButtonStyle: ButtonStyle {
-    /// 深色 chrome 上的按钮需要固定的白色 hover，而不是随系统外观解析的 Color.primary。
+    /// 保留给固定深色 chrome 的调用方；主面板已随系统外观，使用默认的动态 hover 填充。
     var chrome = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -858,42 +847,14 @@ struct IconButtonStyle: ButtonStyle {
     }
 }
 
-/// 主面板固定是深色玻璃，但系统外观可能是浅色。
-/// SwiftUI 的 ScrollView 会按系统外观选深色滚动指示器；这里把它改回浅色 knob。
-private struct KOKLightScrollKnobSetter: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { apply(from: view) }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { apply(from: nsView) }
-    }
-
-    private func apply(from view: NSView) {
-        var ancestor = view.superview
-        while let current = ancestor {
-            if let scrollView = current as? NSScrollView {
-                if scrollView.scrollerKnobStyle != .light {
-                    scrollView.scrollerKnobStyle = .light
-                }
-                return
-            }
-            ancestor = current.superview
-        }
-    }
-}
-
 // MARK: - 单条消息
 
 struct MessageRow: View {
     let message: ChatMessage
     var standalone = false
-    @Environment(\.colorScheme) private var appearance
     let isStreaming: Bool
     let failure: TranslationCard.Failure?
-    /// 当前动作的结果卡片（历史翻译卡片只保留复制 / 重译）
+    /// 当前动作的结果卡片（历史翻译卡片收紧边距，已有操作全部保留）
     let isCurrentTransform: Bool
     let isSpeakingSource: Bool
     let isSpeakingResult: Bool
@@ -985,12 +946,11 @@ struct MessageRow: View {
                                     topTrailingRadius: KOKRadius.card,
                                     style: .continuous
                                 )
-                                .stroke(Color.white.opacity(0.07), lineWidth: 1)
+                                .stroke(KOKColor.hairline, lineWidth: 1)
                             )
                     }
                     }
                 }
-                .environment(\.colorScheme, .dark)
 
             case .assistant:
                 if message.transformSource != nil {
@@ -1001,10 +961,8 @@ struct MessageRow: View {
                         onReplace: onReplace, onAskFollowUp: onAskFollowUp, onRetranslate: onRetranslate,
                         onSpeakSource: onSpeakSource, onSpeakResult: onSpeakResult, standalone: standalone
                     )
-                    .environment(\.colorScheme, standalone ? appearance : .dark)
                 } else {
                     assistantRow
-                        .environment(\.colorScheme, .dark)
                 }
 
             case .system:
@@ -1304,7 +1262,7 @@ struct ImagePreviewOverlay: View {
 
     var body: some View {
         ZStack {
-            // 和面板其他深色玻璃遮罩用同一个 token，避免各处浓度不一致。
+            // 遮罩随系统外观解析；预览卡跟随动态纸面，不再固定深色。
             KOKColor.chromeScrim
                 .contentShape(Rectangle())
                 .onTapGesture { onClose() }
@@ -1359,7 +1317,7 @@ struct ImagePreviewOverlay: View {
             }
             .padding(12)
             .background(
-                kokChatChromeFill,
+                KOKColor.surface,
                 in: RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
             )
             .overlay(

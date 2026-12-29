@@ -56,7 +56,9 @@ final class FunctionKeyMonitor {
         if !isEnabled {
             isEnabled = true
         }
-        if eventTap == nil && globalMonitor == nil && localMonitor == nil {
+        // 初次启动时即使没有 AX 权限，NSEvent 降级监听也可能已存在。
+        // 授权后只补装 tap，不销毁旧监听，也不打断正在进行的听写。
+        if eventTap == nil && (globalMonitor == nil && localMonitor == nil || Permissions.accessibilityTrusted) {
             start()
         }
     }
@@ -64,10 +66,10 @@ final class FunctionKeyMonitor {
     // MARK: - 监听生命周期
 
     private func start() {
-        guard eventTap == nil, globalMonitor == nil, localMonitor == nil else { return }
-        physicalFnDown = false
+        guard eventTap == nil, !physicalFnDown else { return }
         isEnabled = true
         installNSEventMonitors()
+        guard Permissions.accessibilityTrusted else { return }
 
         let eventMask =
             CGEventMask(1 << CGEventType.flagsChanged.rawValue)

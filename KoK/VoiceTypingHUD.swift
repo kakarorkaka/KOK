@@ -369,7 +369,7 @@ struct VoiceTypingHUDView: View {
         )
         // 在限高外取理想尺寸，否则旧窗口的高度会反过来限制测量，导致长转写无法撑开面板。
         .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: surfaceShape)
+        .background(KOKColor.readingPaper, in: surfaceShape)
         .overlay {
             surfaceShape.strokeBorder(
                 Color.primary.opacity(colorSchemeContrast == .increased ? 0.32 : 0.10),

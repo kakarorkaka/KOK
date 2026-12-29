@@ -34,11 +34,11 @@ enum DebugPreviewRenderer {
         )
         SettingsRouter.shared.tab = .general
 
-        // 截图标注工具条：独立浮层，强制浅色。
+        // 截图标注工具条与应用外观一致。
         let toolbar = ScreenshotToolbarView(model: ScreenshotToolbarModel())
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(KOKColor.readingPaper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         let toolbarHost = NSHostingView(rootView: toolbar)
         toolbarHost.layoutSubtreeIfNeeded()
         let toolbarFitted = toolbarHost.fittingSize
@@ -63,13 +63,8 @@ enum DebugPreviewRenderer {
             to: "/tmp/kok-preview-add-provider.png"
         )
 
-        let onboarding = OnboardingView(onOpenSettings: { _ in }, onDismiss: {})
-            .fixedSize(horizontal: false, vertical: true)
-        let host = NSHostingView(rootView: onboarding)
-        host.layoutSubtreeIfNeeded()
-        let fitted = host.fittingSize
-        let size = NSSize(width: 380, height: max(240, fitted.height))
-        render(onboarding, size: size, to: "/tmp/kok-preview-onboarding.png")
+        let onboarding = OnboardingView(onOpenSettings: { _ in }, onDismiss: {}, onTrySample: {})
+        render(onboarding, size: OnboardingCopy.windowSize, to: "/tmp/kok-preview-onboarding.png")
 
         let hudModel = VoiceTypingHUDModel()
         hudModel.phase = .listening

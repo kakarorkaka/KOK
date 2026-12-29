@@ -3,9 +3,9 @@
 //  KoKTests
 //
 //  首次使用的三条硬约束：
-//  1. 每个状态只有一个主下一步，示例等待用户按回车；
-//  2. 选中翻译、听写、追问都能被看见，但不在引导里额外申请权限；
-//  3. 权限只在实际使用时请求，数据去向跟当前选用的服务一致。
+//  1. 示例由用户主动点击；
+//  2. 选中翻译、听写、追问都能被看见；
+//  3. 授权可以稍后完成，数据去向跟当前选用的服务一致。
 //
 //  这些用例只验证纯文案/状态模型和空态渲染，不读取真实设置，不触发网络、剪贴板或权限。
 //
@@ -29,15 +29,14 @@ final class FirstUseTests: XCTestCase {
         let ready = OnboardingCopy.plan(hasService: true)
         XCTAssertEqual(ready.primaryAction, .trySample)
         XCTAssertEqual(ready.title, "先试一句翻译")
-        XCTAssertEqual(ready.primaryTitle, "打开示例")
+        XCTAssertEqual(ready.primaryTitle, "翻译示例")
     }
 
     func testOnboardingSampleWaitsForExplicitSendAndNamesDestination() {
-        XCTAssertEqual(OnboardingCopy.plan(hasService: true, canChat: false).primaryAction, .dismiss)
         let detail = OnboardingCopy.plan(hasService: true).detail
-        XCTAssertTrue(detail.contains("输入框"))
-        XCTAssertTrue(detail.contains("按回车"))
-        XCTAssertTrue(detail.contains("当前对话服务"))
+        XCTAssertTrue(detail.contains(OnboardingCopy.sampleText))
+        XCTAssertTrue(detail.contains("点击「翻译示例」"))
+        XCTAssertTrue(detail.contains("当前翻译服务"))
         XCTAssertFalse(detail.contains("自动发送"))
         XCTAssertFalse(detail.contains("后台发送"))
         XCTAssertFalse(detail.contains("剪贴板"))
@@ -45,8 +44,7 @@ final class FirstUseTests: XCTestCase {
 
     func testPermissionCopyIsOnDemandAndSkippable() {
         let note = OnboardingCopy.permissionNote
-        XCTAssertTrue(note.contains("实际使用时"))
-        XCTAssertTrue(note.contains("可先跳过"))
+        XCTAssertTrue(note.contains("稍后"))
         XCTAssertFalse(note.contains("请先授权"))
         XCTAssertFalse(note.contains("必须授权"))
     }
@@ -116,7 +114,7 @@ final class FirstUseTests: XCTestCase {
         XCTAssertTrue(copy.instruction?.contains("选中文字") == true)
 
         let privacy = copy.privacyNote ?? ""
-        XCTAssertTrue(privacy.contains("用到时"))
+        XCTAssertFalse(privacy.contains("首次用到时"))
         XCTAssertTrue(privacy.contains("语音交给所选识别服务"))
         XCTAssertTrue(privacy.contains("发送的文字交给当前对话服务"))
         XCTAssertFalse(privacy.contains("请先授权"))
@@ -129,9 +127,7 @@ final class FirstUseTests: XCTestCase {
         XCTAssertTrue(copy.instruction?.contains("快捷键") == true)
 
         let privacy = copy.privacyNote ?? ""
-        XCTAssertTrue(privacy.contains("辅助功能"))
-        XCTAssertTrue(privacy.contains("用到时"))
-        XCTAssertTrue(privacy.contains("可先跳过"))
+        XCTAssertFalse(privacy.contains("辅助功能"))
         XCTAssertTrue(privacy.contains("选中的文字交给当前翻译服务"))
     }
 

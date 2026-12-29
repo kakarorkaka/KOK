@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 首次引导只给一个主按钮；权限不在引导里申请，示例也不会自动发送。
+/// 只检查状态；授权与示例请求均需用户明确点击。
 struct OnboardingView: View {
     let onOpenSettings: (SettingsTab) -> Void
     let onDismiss: () -> Void
@@ -11,61 +11,111 @@ struct OnboardingView: View {
     @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
     @State private var alternative: HotKeyManager.Shortcut?
 
-    private var hasService: Bool { !engines.engines.isEmpty }
+    @State private var trusted: Bool
+    private let serviceOverride: Bool?
+
+    init(onOpenSettings: @escaping (SettingsTab) -> Void, onDismiss: @escaping () -> Void,
+         onTrySample: (() -> Void)? = nil, accessibilityGranted: Bool = Permissions.accessibilityTrusted,
+         serviceAvailable: Bool? = nil) {
+        self.onOpenSettings = onOpenSettings
+        self.onDismiss = onDismiss
+        self.onTrySample = onTrySample
+        _trusted = State(initialValue: accessibilityGranted)
+        serviceOverride = serviceAvailable
+    }
+    @State private var voiceReady = Permissions.voicePermissionSatisfied
+    @State private var requestingVoice = false
+    @State private var waiting = false
     private var conflict: Bool { hotKeys.conflictedActions.contains(.translate) }
 
     var body: some View {
-        let plan = OnboardingCopy.plan(hasService: hasService, canChat: !engines.chatEngines.isEmpty)
-        VStack(alignment: .leading, spacing: 16) {
+        let plan = OnboardingCopy.plan(hasService: serviceOverride ?? (engines.selectedEngine != nil))
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 KOKBrandMark(size: 36).accessibilityHidden(true)
-                Text(plan.title)
-                    .font(KOKType.title)
-                    .accessibilityAddTraits(.isHeader)
+                Text(trusted ? "选中翻译已授权" : "开启选中翻译")
+                    .font(KOKType.title).accessibilityAddTraits(.isHeader)
+                if trusted { Image(systemName: "checkmark.circle.fill").foregroundStyle(KOKColor.success) }
             }
-
-            Text(plan.detail)
-                .font(KOKType.body)
-                .foregroundStyle(KOKColor.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
+            if !trusted {
+                Text("在「隐私与安全性 → 辅助功能」中打开 KoK，允许读取选区和粘贴译文。")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("打开系统设置") {
+                        waiting = true
+                        Permissions.grantAccessibility()
+                    }.buttonStyle(KOKPrimaryButtonStyle())
+                    if waiting { Text("正在检查授权…").foregroundStyle(KOKColor.inkSecondary) }
+                }
+            }
             usageNote
             shortcutRemediation
-
-            Text(OnboardingCopy.permissionNote)
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button("以后再说") { finish(onDismiss) }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Spacer(minLength: 0)
-                Button(plan.primaryTitle) {
-                    switch plan.primaryAction {
-                    case .addService:
-                        finish { onOpenSettings(.models) }
-                    case .trySample:
-                        finish(onTrySample ?? onDismiss)
-                    case .dismiss:
-                        finish(onDismiss)
-                    }
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别（可选）" : "麦克风（可选）").bold()
+                    Text("语音交给所选识别服务，整理文字时会使用所选模型。")
+                        .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
                 }
-                .buttonStyle(KOKPrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
+                Spacer()
+                if voiceReady { Text("已开启").foregroundStyle(KOKColor.success) }
+                else {
+                    Button(Permissions.voiceSettingsRequired ? "打开系统设置" : "开启") {
+                        requestingVoice = true
+                        Task {
+                            await Permissions.grantVoice()
+                            requestingVoice = false
+                            refresh()
+                        }
+                    }.buttonStyle(KOKSubtleButtonStyle()).disabled(requestingVoice)
+                }
+            }
+            Spacer(minLength: 0)
+            Divider()
+            Text(plan.title).bold()
+            Text(plan.detail).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(trusted ? "完成" : "跳过", action: onDismiss)
+                    .buttonStyle(KOKLinkButtonStyle()).keyboardShortcut(.cancelAction)
+                Text(OnboardingCopy.permissionNote).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                Spacer()
+                if trusted { sampleButton(plan).buttonStyle(KOKPrimaryButtonStyle()) }
+                else { sampleButton(plan).buttonStyle(KOKSubtleButtonStyle()) }
             }
         }
-        .font(KOKType.label)
-        .foregroundStyle(KOKColor.ink)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(22)
-        .frame(width: 360)
+        .font(KOKType.label).foregroundStyle(KOKColor.ink)
+        .padding(24)
+        .frame(width: OnboardingCopy.windowSize.width, height: OnboardingCopy.windowSize.height)
         .background(KOKColor.surface)
-        .tint(KOKAccent.base)
         .onChange(of: conflict, initial: true) { _, blocked in
             alternative = blocked ? hotKeys.suggestedAlternative(for: .translate) : nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+        .task(id: waiting) {
+            guard waiting else { return }
+            for _ in 0..<60 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                refresh()
+                if trusted { return }
+            }
+            waiting = false
+        }
+    }
+
+    private func sampleButton(_ plan: OnboardingCopy.Plan) -> some View {
+        Button(plan.primaryTitle) {
+            switch plan.primaryAction {
+            case .addService: onOpenSettings(.models)
+            case .trySample: onTrySample?()
+            }
+        }.disabled(plan.primaryAction == .trySample && onTrySample == nil)
+    }
+
+    private func refresh() {
+        let granted = Permissions.accessibilityTrusted
+        if granted && !trusted { VoiceShortcutManager.shared.ensureRunning() }
+        trusted = granted
+        if granted { waiting = false }
+        voiceReady = Permissions.voicePermissionSatisfied
     }
 
     private var usageNote: some View {
@@ -122,18 +172,13 @@ struct OnboardingView: View {
             }
         }
     }
-
-    private func finish(_ action: () -> Void) {
-        UsageMetricsStore.shared.record(.onboardingCompleted)
-        action()
-    }
 }
 
 enum OnboardingCopy {
     struct Plan: Equatable {
         enum PrimaryAction: Equatable {
             case addService
-            case trySample, dismiss
+            case trySample
         }
 
         let title: String
@@ -144,12 +189,12 @@ enum OnboardingCopy {
 
     static let usageHeading = "以后还可以"
     static let followUpHint = "译文出现后，在卡片上可继续追问"
-    static let permissionNote = "权限只在实际使用时请求，可先跳过。"
+    static let permissionNote = "权限可稍后在设置中开启。"
     static let occupiedShortcutHint = "选中翻译的快捷键被占用。"
     static let missingShortcutHint = "选中翻译还没有快捷键。"
     static let openShortcutSettingsTitle = "设置快捷键"
 
-    static func plan(hasService: Bool, canChat: Bool = true) -> Plan {
+    static func plan(hasService: Bool) -> Plan {
         guard hasService else {
             return Plan(
                 title: "先添加一个翻译服务",
@@ -158,14 +203,10 @@ enum OnboardingCopy {
                 primaryAction: .addService
             )
         }
-        guard canChat else {
-            return Plan(title: "选中文字，开始翻译", detail: "在任意文档里选一句话，按翻译快捷键。选区会发给当前翻译服务。",
-                        primaryTitle: "知道了", primaryAction: .dismiss)
-        }
         return Plan(
             title: "先试一句翻译",
-            detail: "打开示例会在输入框预填一句话。你可以修改，按回车才会发给当前对话服务。",
-            primaryTitle: "打开示例",
+            detail: "点击「翻译示例」只会将“\(sampleText)”发给当前翻译服务。",
+            primaryTitle: "翻译示例",
             primaryAction: .trySample
         )
     }

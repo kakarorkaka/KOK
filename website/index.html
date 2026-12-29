@@ -2,182 +2,136 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KoK — Mac 上的划词翻译与语音输入</title>
-  <meta name="description" content="选中文字，按 ⌘2 查看译文。在当前应用里追问、替换原文，或按 Fn 用语音输入。KoK 是一款开源的 Mac 工具。">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>KoK — Mac 划词翻译、原文追问与语音输入</title>
+  <meta name="description" content="在 Mac 上选中文字，按 ⌘2 看译文，按 ⌘3 提问，或按 Fn 把口述变成光标处的文字。KoK 开源，内置每日免费额度。">
   <meta name="color-scheme" content="light dark">
-  <link rel="icon" type="image/png" href="assets/icon.png">
-  <style>
-    :root {
-      --paper: #faf9f6;
-      --ink: #222220;
-      --muted: #615f59;
-      --line: #dfddd6;
-      --accent: #b84035;
-      --shadow: #35271721;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --paper: #191918;
-        --ink: #f8f6ef;
-        --muted: #c0bdb4;
-        --line: #3a3936;
-        --accent: #ff897c;
-        --shadow: #0007;
-      }
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0 auto;
-      padding-inline: clamp(20px, 6vw, 72px);
-      max-width: 1200px;
-      color: var(--ink);
-      background: var(--paper);
-      font: 17px/1.8 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-      -webkit-font-smoothing: antialiased;
-    }
-    img { display: block; max-width: 100%; height: auto; }
-    a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .3em; }
-    a:hover { color: var(--accent); }
-    :focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; }
-    header, footer, nav, .brand, .actions {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px;
-    }
-    header, footer { justify-content: space-between; font-size: 14px; color: var(--muted); }
-    header { padding-block: 24px; }
-    header a, footer a { text-decoration: none; padding-block: 8px; }
-    .brand { color: var(--ink); gap: 8px; font-size: 21px; font-weight: 650; letter-spacing: -.04em; }
-    section {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-      align-items: center;
-      gap: 44px 8%;
-      padding-block: clamp(64px, 8vw, 104px);
-      border-bottom: 1px solid var(--line);
-    }
-    h1, h2, p { margin: 0; }
-    h1, h2 { font-weight: 600; letter-spacing: -.035em; line-height: 1.25; }
-    h1 { font-size: clamp(44px, 5.6vw, 68px); }
-    h1 span { color: var(--accent); }
-    h2 { font-size: clamp(28px, 3vw, 36px); }
-    p { color: var(--muted); margin-top: 18px; max-width: 23em; text-wrap: pretty; }
-    kbd { font: 550 .95em system-ui, sans-serif; color: var(--ink); white-space: nowrap; }
-    .actions { margin-top: 32px; font-size: 15px; }
-    .download {
-      display: inline-flex; align-items: center; gap: 10px; border-radius: 9px;
-      padding: 11px 20px; background: var(--ink); color: var(--paper);
-      font-weight: 550; text-decoration: none;
-    }
-    .download:hover { background: var(--accent); color: var(--paper); }
-    .system { margin-top: 12px; font-size: 14px; max-width: none; }
-    dialog {
-      width: min(90vw, 880px); color: var(--ink); background: var(--paper);
-      border: 0; border-radius: 14px; padding: clamp(12px, 2vw, 22px);
-    }
-    dialog::backdrop { background: #121210ad; }
-    dialog form { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-    dialog h2 { font-size: 18px; }
-    dialog button { color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
-    video { display: block; width: 100%; height: auto; max-height: 63vh; background: #191918; border-radius: 6px; }
-    dialog p { font-size: 14px; max-width: none; margin-top: 12px; }
-    .shot { justify-self: center; filter: drop-shadow(0 15px 22px var(--shadow)); }
-    .question { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
-    .question img { grid-area: 1 / 1; }
-    .info { align-items: start; }
-    .info h2 { font-size: 24px; }
-    .info p { max-width: 28em; font-size: 16px; }
-    .info a { display: inline-block; margin-top: 15px; font-size: 15px; }
-    footer { padding-block: 26px 44px; }
-    @media (max-width: 760px) {
-      section, .question { grid-template-columns: minmax(0, 1fr); padding-block: 54px; }
-      .question img { grid-area: auto; }
-      header { padding-block: 16px; }
-      nav { gap: 16px; }
-      main { max-width: 480px; margin-inline: auto; }
-      .shot { filter: drop-shadow(0 8px 12px var(--shadow)); }
-    }
-  </style>
+  <meta property="og:title" content="KoK — AI where you work.">
+  <meta property="og:description" content="选中就译，开口就写。留在手头的 Mac 应用里。">
+  <meta property="og:image" content="https://openvoice.top/assets/kok-share.jpg">
+  <meta property="og:image:alt" content="KoK 在邮件选区旁显示中文译文">
+  <meta property="og:url" content="https://openvoice.top/">
+  <link rel="canonical" href="https://openvoice.top/">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/work-01.css">
 </head>
 <body>
-  <header>
-    <div class="brand"><img src="assets/icon.png" width="38" height="38" alt="">KoK</div>
-    <nav aria-label="主导航">
-      <a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a>
-      <a href="#privacy">隐私</a>
-      <a href="https://github.com/kakarorkaka/KOK">GitHub ↗</a>
-    </nav>
-  </header>
+  <a class="skip" href="#download">跳到下载</a>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 1 1 1h14q1 0 1-1v-4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2h-9l-5 4v-4H4q-2 0-2-2V6q0-2 2-2Z"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6"/></symbol>
+  </svg>
   <main>
-    <section id="download">
-      <div>
-        <h1>随处翻译<span>。</span></h1>
-        <p>选中文字，按 <kbd>⌘2</kbd> 查看译文。<br>在支持替换的编辑器里，按 <kbd>⌘↩</kbd> 改写选区。</p>
+  <div class="sky" id="top">
+    <header class="wrap">
+      <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="39" height="39">KoK</a>
+      <nav aria-label="主导航">
+        <a href="#how">功能</a><a href="#faq">常见问题</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a>
+        <a class="github" href="https://github.com/kakarorkaka/KOK">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </nav>
+    </header>
+    <div id="download">
+      <div class="intro">
+        <h1 lang="en">AI where you <em>work.</em></h1>
+        <p>选中就译，随手提问，开口就写。<br class="mobile">留在你正在用的 Mac 应用里。</p>
         <div class="actions">
-          <a class="download" href="https://api.openvoice.top/updates/downloads/KoK-5.34.dmg" download>
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v11m-4-4 4 4 4-4M3 14v3h14v-3"/></svg>
-            下载 KoK
-          </a>
-          <a id="play-demo" href="assets/demo.mp4">观看示例 · 12 秒</a>
+          <a class="download" href="https://api.openvoice.top/updates/downloads/KoK-5.34.dmg" download><svg aria-hidden="true"><use href="#down"/></svg>下载 Mac 版</a>
+          <a id="play-demo" href="#demo"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4Z" fill="currentColor" stroke="none"/></svg>看 12 秒演示</a>
         </div>
-        <p class="system">KoK 5.34 · DMG 7.5 MB · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v5.34">GitHub 备用</a><br>macOS 15.7 及以上 · Apple 芯片与 Intel</p>
+        <small>KoK 5.34 · DMG 7.5 MB · macOS 15.7 及以上 · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v5.34">GitHub 备用</a></small>
       </div>
-      <img class="shot" src="assets/translation.png" width="480" height="240" alt="在 KoK 浮窗里翻译一封调整会议时间的邮件">
-    </section>
-    <section class="question" id="how">
+      <fieldset id="scene">
+        <legend class="sr">试试这封邮件里的三个操作</legend>
+        <input class="sr" type="radio" id="translate" name="mode" checked>
+        <input class="sr" type="radio" id="ask" name="mode">
+        <input class="sr" type="radio" id="voice" name="mode">
+        <div class="switch">
+          <label for="translate">划词翻译 <kbd>⌘2</kbd></label>
+          <label for="ask">译后追问</label>
+          <label for="voice">语音输入 <kbd>Fn</kbd></label>
+        </div>
+        <div class="desk">
+          <div class="mail" lang="en">
+            <div class="bar"><i></i><i></i><i></i><span>Inbox</span></div>
+            <div class="letter">
+              <div class="person"><b>JL</b><div>Jamie Lee<small>Design review</small></div><time>09:41</time></div>
+              <p>Hi Alex,</p><p><mark>Can we move the meeting up to Friday?</mark><svg class="pointer" viewBox="0 0 24 30" aria-hidden="true"><path d="M2 2v24l6-6 4 9 5-2-4-9h9Z"/></svg></p>
+              <p class="sign">Thanks,<br>Jamie</p>
+              <div class="reply" lang="zh-CN">周五可以，下午两点见。<i></i></div>
+            </div>
+          </div>
+          <div class="float" aria-live="polite">
+            <div class="panel translation">
+              <div class="tools"><img src="assets/icon.png" alt="" width="22" height="22">KoK <span>英语 → 中文</span><svg aria-hidden="true"><use href="#sound"/></svg></div>
+              <strong>我们能把会议提前到周五吗？</strong>
+              <div class="bottom"><svg aria-hidden="true"><use href="#bubble"/></svg>追问<span>复制</span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16Q2 16 2 14V5Q2 2 5 2h9q2 0 2 2"/></svg></div>
+            </div>
+            <div class="panel question">
+              <div class="tools"><img src="assets/icon.png" alt="" width="22" height="22">KoK <span>原文与译文</span></div>
+              <strong>move up 是提前还是推迟？</strong>
+              <p>这里是「提前」。如果要把会议推迟到周五，可以说 <em>push the meeting back to Friday</em>。</p>
+            </div>
+            <div class="panel dictation">
+              <div class="tools"><svg aria-hidden="true"><use href="#mic"/></svg>语音输入 <span>自动整理</span></div>
+              <p>「嗯，周五可以，那个，下午两点见。」</p>
+              <svg class="audio" viewBox="0 0 245 38" aria-hidden="true"><path d="M3 17v4m7-7v10m7-16v22m7-24v26m7-21v16m7-12v8m7-6v4m7-11v18m7-24v30m7-32v34m7-26v18m7-15v12m7-10v8m7-16v24m7-27v30m7-25v20m7-17v14m7-10v6m7-7v8m7-12v16m7-22v28m7-22v16m7-14v12m7-8v4m7-14v24m7-29v34m7-26v18m7-15v12m7-11v10m7-8v6m7-9v12m7-17v22m7-19v16m7-12v8m7-6v4"/></svg>
+            </div>
+          </div>
+        </div>
+        <p class="caption">交互示例 · 点选上方功能，看看同一封邮件怎么处理</p>
+      </fieldset>
+    </div>
+  </div>
+  <section id="how" class="night">
+    <div class="wrap story">
       <div>
+        <p class="eyebrow">01 / 读邮件</p>
         <h2>提前，还是推迟？</h2>
-        <p>邮件里写着 <span lang="en">move the meeting up</span>。看完译文，直接追问「move up 是提前还是推迟？」不用再复制一遍原文。</p>
-        <p>也可以选中文字，按住 <kbd>⌘3</kbd> 说出问题。</p>
+        <p>邮件里说 <em lang="en">move the meeting up</em>。选中这句，按 <kbd>⌘2</kbd> 看译文。还拿不准？点「追问」，KoK 会带上原文和译文，你只管问。</p>
+        <p>碰到别的问题，也可以选中文字，按住 <kbd>⌘3</kbd> 直接说。</p>
       </div>
-      <img class="shot" src="assets/ask.png" width="460" height="420" alt="KoK 提问窗口中的对话和输入框" loading="lazy">
-    </section>
-    <section>
-      <div>
-        <h2>把回复说出来。</h2>
-        <p>点进回复框，按一下 <kbd>Fn</kbd> 开始说话，再按一下结束。识别出的文字会插入光标所在的位置。</p>
-      </div>
-      <img class="shot" src="assets/voice.png" width="380" height="140" alt="KoK 录音时的语音浮窗" loading="lazy">
-    </section>
-    <section class="info" id="privacy">
-      <div>
-        <h2>开源与费用</h2>
-        <p>KoK 开源，内置服务每天提供免费额度。你也可以使用自己的 API Key，费用按所选服务商的规则计算。</p>
-        <a href="https://github.com/kakarorkaka/KOK">查看源代码 ↗</a>
-      </div>
-      <div>
-        <h2>哪些内容会发送出去？</h2>
-        <p>历史记录保存在 Mac 上。翻译和提问时，相关文字、启用的术语表内容和附图可能发给模型服务商。云端识别还会把录音发给语音服务商。</p>
-        <a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">阅读隐私说明 ↗</a>
-      </div>
-    </section>
+      <figure id="demo">
+        <video controls playsinline preload="none" poster="assets/demo-cover.jpg" width="1280" height="800" aria-label="从翻译邮件到追问词义的无声演示" aria-describedby="demo-text" src="assets/demo.mp4"><a href="assets/demo.mp4">下载无声演示</a></video>
+        <figcaption id="demo-text">开发版界面演示 · 12 秒，无声。<span class="sr">选中邮件里的英文，按 ⌘2 翻译，点「追问」，输入问题并按回车。</span>这里的 move up 是把会议提前。</figcaption>
+      </figure>
+    </div>
+  </section>
+  <section class="wrap story second">
+    <div class="note">
+      <div class="notehead"><svg aria-hidden="true"><use href="#mic"/></svg>口述</div>
+      <p>周五<del>，嗯，那个，</del>下午两点见<del>，然后，</del>我来发邀请。</p>
+      <div class="notehead">插入光标处</div>
+      <strong>周五下午两点见，我来发邀请。<i></i></strong>
+    </div>
+    <div>
+      <p class="eyebrow">02 / 写回复</p>
+      <h2>像说话一样写。</h2>
+      <p>把光标放进回复框。按一次 <kbd>Fn</kbd> 开口说，再按一次结束。开启「自动整理」，KoK 会帮你去掉口头语、补上标点，再把文字放回光标处。</p>
+      <p>要用英文回复？选中写好的中文，按 <kbd>⌘2</kbd> 翻译。看到「替换」时，按 <kbd>⌘↩</kbd> 确认写回。</p>
+    </div>
+  </section>
+  <section class="wrap more">
+    <h2>不止在邮件里。</h2>
+    <div class="uses">
+      <a href="landing/error-to-fix.html"><svg aria-hidden="true"><use href="#arrow"/></svg><code>⌘3</code><h3>读懂一条报错</h3><p>在编辑器里选中报错，问「先检查哪一行？」</p></a>
+      <div><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M7 8h10m-10 4h7m-7 4h9"/></svg><code>⌥C</code><h3>看懂截图里的字</h3><p>遇到选不中的文字，框选区域，在 Mac 上识别，再按需翻译。</p></div>
+      <div><svg aria-hidden="true"><use href="#sound"/></svg><code>⌥L</code><h3>听一遍怎么念</h3><p>在文档里选中一个词或一段话，用系统语音朗读，再按一次停止。</p></div>
+    </div>
+  </section>
+  <section id="faq" class="wrap questions">
+    <h2>下载之前。</h2>
+    <div>
+      <details><summary>我的 Mac 能用吗？</summary><p>支持 Apple 芯片和 Intel。系统要求见<a href="#download">下载区</a>。打开 DMG，把 KoK 拖到「应用程序」，启动后在菜单栏找到它。首次划词时，按提示开启辅助功能权限。</p></details>
+      <details><summary>需要订阅或自己配模型吗？</summary><p>KoK 开源。可以直接用内置服务，每天有免费额度，无需自行配置 API Key。也可以连接自己的服务商，费用按对方的规则计算。<a href="landing/your-key-your-data.html">了解如何接入自己的服务</a></p></details>
+      <details id="privacy"><summary>文字、截图和录音会发到哪里？</summary><p>历史记录存在 Mac 上。翻译和提问会把相关文字、上下文及匹配的术语发给所选服务。截图、标注和文字识别在本机完成；翻译时会发送识别文字，附图提问时也会发送图片。</p><p>内置云端识别将音频直传腾讯云；启用自动整理时，转写文字还会发给整理服务。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">阅读隐私说明</a></p></details>
+      <details><summary>能在所有应用里替换文字吗？</summary><p>写回需要支持编辑、且能确认原选区的位置。只读文档、受保护的输入框和部分特殊编辑器可能无法取词或替换。看不到「替换」时，可以复制译文。</p></details>
+      <details><summary>快捷键冲突怎么办？</summary><p>这里展示的是默认快捷键。打开「设置 → 通用」，点击对应键帽重新录制。截图请避开关闭窗口的 ⌘W 和退出应用的 ⌘Q。</p></details>
+    </div>
+  </section>
   </main>
-  <footer>
-    <nav aria-label="页脚">
-      <a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a>
-      <a href="https://github.com/kakarorkaka/KOK/issues">反馈问题</a>
-    </nav>
-    <a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a>
-  </footer>
-  <dialog id="demo" aria-labelledby="demo-title">
-    <form method="dialog">
-      <h2 id="demo-title">划词翻译与追问 · 12 秒</h2>
-      <button type="submit" autofocus>关闭</button>
-    </form>
-    <video controls playsinline preload="none" width="1280" height="800" aria-label="从翻译邮件到追问词义的无声演示" aria-describedby="demo-text" src="assets/demo.mp4">
-      <a href="assets/demo.mp4">下载无声示例视频</a>
-    </video>
-    <p id="demo-text">开发版示例：选中 <span lang="en">Can we move the meeting up to Friday?</span>，按 <kbd>⌘2</kbd> 翻译，再追问。这里的 <span lang="en">move up</span> 指把会议提前到周五。</p>
-  </dialog>
-  <script>
-    const demo = document.getElementById('demo');
-    const video = demo.querySelector('video');
-    document.getElementById('play-demo').addEventListener('click', (event) => {
-      if (!demo.showModal || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      demo.showModal();
-      video.play().catch(() => { /* Native controls remain available. */ });
-    });
-    demo.addEventListener('close', () => video.pause());
-  </script>
+  <footer><div class="wrap"><a class="brand" href="#top"><img src="assets/icon.png" width="32" height="32" alt="">KoK</a><nav aria-label="页脚"><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a><a href="#download">下载 Mac 版 ↑</a><a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a><a href="https://github.com/kakarorkaka/KOK/issues">反馈问题</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">隐私说明</a><a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a></nav></div></footer>
 </body>
 </html>

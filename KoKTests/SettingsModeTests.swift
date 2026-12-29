@@ -2,19 +2,23 @@
 //  SettingsStructureTests.swift
 //  KoKTests
 //
-//  设置分五页：通用 / 权限 / 服务 / 高级 / 历史与词典。
+//  设置分五页：通用 / 权限 / 服务 / 高级 / 历史与词典；
+//  翻译与语音输入另有快捷任务入口，旧页签路由保持不变。
 //
 
 import AppKit
 import XCTest
 
+@MainActor
 final class SettingsStructureTests: XCTestCase {
+    // 与应用的单例同寿命，但不触碰真实设置窗口的路由。
+    private static let testRouter = SettingsRouter()
 
     func testFiveTabsInTheAgreedOrder() {
         XCTAssertEqual(
             SettingsTab.allCases,
             [.general, .models, .permissions, .personal, .advanced],
-            "侧栏只留这五个入口，顺序按约定"
+            "五个旧页签保持原样；快捷任务入口另由 SettingsTask 提供"
         )
     }
 
@@ -33,6 +37,56 @@ final class SettingsStructureTests: XCTestCase {
             XCTAssertFalse(tab.iconName.hasSuffix(".fill"))
             XCTAssertNotNil(NSImage(systemSymbolName: tab.iconName, accessibilityDescription: nil), tab.title)
         }
+    }
+
+    // MARK: - 快捷任务入口
+
+    func testQuickTasksAreTranslationAndVoiceInput() {
+        XCTAssertEqual(SettingsTask.allCases, [.translation, .voiceInput])
+        XCTAssertEqual(SettingsTask.translation.title, "翻译")
+        XCTAssertEqual(SettingsTask.voiceInput.title, "语音输入")
+    }
+
+    func testQuickTaskIconsAreDistinctValidSymbols() {
+        let tabIcons = Set(SettingsTab.allCases.map(\.iconName))
+        var seen = Set<String>()
+        for task in SettingsTask.allCases {
+            XCTAssertTrue(seen.insert(task.iconName).inserted)
+            XCTAssertFalse(tabIcons.contains(task.iconName), task.title)
+            XCTAssertFalse(task.iconName.hasSuffix(".fill"))
+            XCTAssertNotNil(NSImage(systemSymbolName: task.iconName, accessibilityDescription: nil), task.title)
+        }
+    }
+
+    func testLegacyTabRouteLeavesQuickTaskEvenWhenTabIsUnchanged() {
+        let router = Self.testRouter
+        router.tab = .models
+        router.task = .voiceInput
+
+        XCTAssertEqual(router.tab, .models)
+        XCTAssertEqual(router.task, .voiceInput)
+
+        // 面板错误条重新指向「服务」：值没变也必须离开任务页。
+        router.tab = .models
+        XCTAssertEqual(router.tab, .models)
+        XCTAssertNil(router.task)
+
+        router.task = .translation
+        router.tab = .general
+        XCTAssertEqual(router.tab, .general)
+        XCTAssertNil(router.task)
+    }
+
+    func testOpeningQuickTaskKeepsLegacyTabForReturn() {
+        let router = Self.testRouter
+        router.tab = .permissions
+        router.task = .translation
+
+        XCTAssertEqual(router.tab, .permissions)
+        XCTAssertEqual(router.task, .translation)
+
+        router.task = nil
+        XCTAssertEqual(router.tab, .permissions)
     }
 
     // MARK: - 现在用的模型（人话）
@@ -97,5 +151,56 @@ final class SettingsStructureTests: XCTestCase {
         let line = ModelSummary.aiLine(chat: nil, translate: nil, cleanup: nil)
         XCTAssertTrue(line.value.contains("还没有"))
         XCTAssertTrue(line.subtitle.contains("服务"))
+    }
+
+    // MARK: - 任务页上的服务说明
+
+    func testServiceSelectionNameKeepsBuiltInProviderQuiet() {
+        XCTAssertEqual(
+            ModelSummary.serviceName(engineName: "deepseek-flash", providerName: "KoK 内置", isBuiltIn: true),
+            "KoK 内置"
+        )
+        XCTAssertEqual(
+            ModelSummary.serviceName(engineName: "DeepSeek", providerName: "DeepSeek", isBuiltIn: false),
+            "DeepSeek"
+        )
+        XCTAssertEqual(
+            ModelSummary.serviceName(engineName: "gpt-4o", providerName: "OpenAI", isBuiltIn: false),
+            "OpenAI · gpt-4o"
+        )
+        XCTAssertEqual(
+            ModelSummary.serviceName(engineName: "自定义模型", providerName: nil, isBuiltIn: false),
+            "自定义模型"
+        )
+    }
+
+    func testVoiceRecognitionSelectionExplainsWhereAudioGoes() {
+        let builtIn = ModelSummary.voiceRecognitionSelection(.builtinHyASR)
+        XCTAssertEqual(builtIn.value, "KoK 内置")
+        XCTAssertEqual(builtIn.subtitle, "录音直传腾讯云")
+
+        let system = ModelSummary.voiceRecognitionSelection(.system)
+        XCTAssertEqual(system.value, "系统识别")
+        XCTAssertEqual(system.subtitle, "由 macOS 处理")
+
+        let tencent = ModelSummary.voiceRecognitionSelection(.tencentHyASR)
+        XCTAssertTrue(tencent.value.contains("腾讯云"))
+        XCTAssertTrue(tencent.value.contains("你的账号"))
+        XCTAssertEqual(tencent.subtitle, "录音直传腾讯云")
+    }
+
+    func testVoiceCleanupValueShowsOffFollowAndCustomService() {
+        XCTAssertEqual(
+            ModelSummary.voiceCleanupValue(polished: false, followsChat: false, engineName: "整理模型"),
+            "关闭"
+        )
+        XCTAssertEqual(
+            ModelSummary.voiceCleanupValue(polished: true, followsChat: true, engineName: "整理模型"),
+            "跟随提问"
+        )
+        XCTAssertEqual(
+            ModelSummary.voiceCleanupValue(polished: true, followsChat: false, engineName: "整理模型"),
+            "整理模型"
+        )
     }
 }

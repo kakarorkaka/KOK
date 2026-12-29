@@ -22,6 +22,15 @@ import Carbon
 @MainActor
 enum WriteBack {
 
+    /// 两次粘贴可能落在同一恢复延迟内。只有本进程仍持有同一版剪贴板时，
+    /// 才沿用第一次借用前的快照；用户中途复制会自然开启新的一轮。
+    private struct PendingRestore {
+        let changeCount: Int
+        let original: ClipboardSnapshot
+        let task: Task<Void, Never>
+    }
+    private static var pending: [NSPasteboard.Name: PendingRestore] = [:]
+
     enum Mode {
         case replaceSelection
         case insertAtCaret
@@ -103,28 +112,40 @@ enum WriteBack {
             }
         }
 
-        let snapshot = ClipboardSnapshot(pasteboard)
+        let name = pasteboard.name
+        let initialVersion = pasteboard.changeCount
+        let snapshot: ClipboardSnapshot
+        if let previous = pending[name], previous.changeCount == initialVersion {
+            snapshot = previous.original
+        } else {
+            snapshot = ClipboardSnapshot(pasteboard)
+        }
         // 仅无界面抢焦点的听写允许现场确认光标。翻译与问答必须比对原控件和原选区。
         let confirmed = origin.map(environment.verifyOrigin) ?? environment.hasInsertionPoint(target.processIdentifier)
         guard confirmed, !Task.isCancelled, !target.isTerminated,
               environment.frontmost()?.processIdentifier == target.processIdentifier else { return .notActivated }
+        guard environment.isAccessibilityTrusted() else { return .needsAccessibility }
         guard !environment.isSecureInputEnabled() else { return .secureInput }
-        pasteboard.clearContents()
+        guard pasteboard.changeCount == initialVersion else { return .notActivated }
+        pending.removeValue(forKey: name)?.task.cancel()
+        let clearedVersion = pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else {
-            snapshot.restoreIfUnchanged(expected: pasteboard.changeCount, to: pasteboard)
+            snapshot.restoreIfUnchanged(expected: clearedVersion, to: pasteboard)
             return .notActivated
         }
         let writtenChangeCount = pasteboard.changeCount
 
-        environment.paste()
-
         // 文字已经出去了，恢复剪贴板不该让调用方再干等一秒多。
         let restoreDelay = environment.clipboardRestoreDelay
         let restorePasteboard = pasteboard
-        Task { @MainActor in
+        let task = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(restoreDelay * 1_000_000_000))
+            guard !Task.isCancelled, pending[name]?.changeCount == writtenChangeCount else { return }
+            pending[name] = nil
             snapshot.restoreIfUnchanged(expected: writtenChangeCount, to: restorePasteboard)
         }
+        pending[name] = PendingRestore(changeCount: writtenChangeCount, original: snapshot, task: task)
+        environment.paste()
 
         return .written
     }

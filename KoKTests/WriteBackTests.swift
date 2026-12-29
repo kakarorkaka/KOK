@@ -303,6 +303,60 @@ final class WriteBackTests: XCTestCase {
         )
     }
 
+    func testClipboardChangeDuringCaretCheckAbortsWithoutPasting() async {
+        var env = environment(paste: { XCTFail("不能覆盖新复制的内容") })
+        env.hasInsertionPoint = { _ in
+            self.pasteboard.clearContents()
+            self.pasteboard.setString("新内容", forType: .string)
+            return true
+        }
+        let result = await WriteBack.write("草稿", into: target, pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(result, .notActivated)
+        XCTAssertEqual(pasteboard.string(forType: .string), "新内容")
+    }
+
+    func testPermissionRevokedDuringCaretCheckBlocksPaste() async {
+        var trusted = true
+        var env = environment(isAccessibilityTrusted: { trusted }, paste: { XCTFail("权限已撤回") })
+        env.hasInsertionPoint = { _ in trusted = false; return true }
+        let before = pasteboard.changeCount
+        let result = await WriteBack.write("草稿", into: target, pasteboard: pasteboard, environment: env)
+        XCTAssertEqual(result, .needsAccessibility)
+        XCTAssertEqual(pasteboard.changeCount, before)
+    }
+
+    func testOverlappingRestoresNeverLeaveATemporaryDraft() async throws {
+        pasteboard.clearContents()
+        pasteboard.setString("用户原文", forType: .string)
+        var submitted: [String] = []
+        let env = environment(paste: {
+            submitted.append(self.pasteboard.string(forType: .string) ?? "")
+        }, clipboardRestoreDelay: 0.08)
+        for i in 0..<3 {
+            let outcome = await WriteBack.write("草稿\(i)", into: target, pasteboard: pasteboard, environment: env)
+            XCTAssertEqual(outcome, .written)
+        }
+        XCTAssertEqual(submitted, ["草稿0", "草稿1", "草稿2"])
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(pasteboard.string(forType: .string), "用户原文")
+    }
+
+    func testRepeatedWritesKeepLatestExternalCopyAcrossRestoreWindows() async throws {
+        var count = 0
+        let env = environment(paste: { count += 1 }, clipboardRestoreDelay: 0.08)
+        for group in 0..<50 {
+            pasteboard.clearContents()
+            pasteboard.setString("外部复制\(group)", forType: .string)
+            for index in 0..<10 {
+                let outcome = await WriteBack.write("草稿\(index)", into: target, pasteboard: pasteboard, environment: env)
+                XCTAssertEqual(outcome, .written)
+            }
+            await Task.yield()
+        }
+        XCTAssertEqual(count, 500)
+        try await waitUntil { self.pasteboard.string(forType: .string) == "外部复制49" }
+    }
+
     // MARK: - 辅助
 
     private func environment(

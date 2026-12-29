@@ -2,72 +2,27 @@ import SwiftUI
 
 /// 在用途旁直接切换服务；模型列表与密钥等配置仅在管理服务时展开。
 struct ModelUsageCard: View {
-    @ObservedObject private var manager = EngineManager.shared
-    @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
-    @AppStorage("voice_typing_polish") private var polish = true
-
-    private var backend: VoiceRecognitionBackend {
-        VoiceRecognitionBackend(rawValue: recognitionBackend) ?? .builtinHyASR
-    }
-
     var body: some View {
         SettingsCard {
-            usageRow("翻译", value: name(manager.selectedEngine)) {
-                EngineMenuContent(groups: manager.engineGroups(chatOnly: false), selectedId: manager.selectedEngine?.id) {
-                    manager.selectEngine(id: $0)
-                }
-            }
+            TranslationServiceRow()
             SettingsRowDivider()
-            usageRow("提问", value: name(manager.selectedChatEngine)) {
-                EngineMenuContent(groups: manager.engineGroups(chatOnly: true), selectedId: manager.selectedChatEngine?.id) {
-                    manager.selectChatEngine(id: $0)
-                }
-            }
+            ChatServiceRow()
             SettingsRowDivider()
-            usageRow("语音识别", value: backend == .system ? "系统识别" : ModelSummary.voiceRecognitionName(backend),
-                     subtitle: backend.sendsAudioToCloud ? "录音直传腾讯云" : "由 macOS 处理") {
-                ForEach(VoiceRecognitionBackend.allCases) { item in
-                    Button { recognitionBackend = item.rawValue } label: {
-                        Text(item.title)
-                        if item == backend { Image(systemName: "checkmark") }
-                    }
-                }
-            }
+            VoiceRecognitionSelectionRow()
             SettingsRowDivider()
-            usageRow("语音整理", value: polish ? (manager.voiceCleanupEngineId == nil ? "跟随提问" : name(manager.voiceCleanupEngine)) : "关闭") {
-                Button("关闭") { polish = false }
-                Button("跟随提问") {
-                    manager.selectVoiceCleanupEngine(id: nil)
-                    polish = true
-                }
-                Divider()
-                EngineMenuContent(groups: manager.engineGroups(chatOnly: true), selectedId: polish ? manager.voiceCleanupEngineId : nil) {
-                    manager.selectVoiceCleanupEngine(id: $0)
-                    polish = true
-                }
-            }
+            VoiceCleanupServiceRow()
         }
     }
+}
 
-    private func name(_ engine: EngineConfig?) -> String {
-        guard let engine else { return "未选择" }
-        guard let provider = manager.provider(containingModel: engine.id) else { return engine.name }
-        if provider.isBuiltIn || provider.name == engine.name { return provider.name }
-        return "\(provider.name) · \(engine.name)"
-    }
+private struct ChatServiceRow: View {
+    @ObservedObject private var manager = EngineManager.shared
 
-    private func usageRow<Content: View>(
-        _ title: String, value: String, subtitle: String? = nil,
-        @ViewBuilder menu: () -> Content
-    ) -> some View {
-        SettingsRow(title, subtitle: subtitle) {
-            Menu(value) { menu() }
-                .menuStyle(.borderlessButton)
-                .tint(KOKColor.ink)
-                .lineLimit(1)
-                .frame(maxWidth: 250, alignment: .trailing)
-                .help("更换\(title)服务，当前为\(value)")
-                .accessibilityLabel("更换\(title)服务，当前为\(value)")
+    var body: some View {
+        ServiceSelectionRow("提问", value: ModelSummary.serviceName(for: manager.selectedChatEngine, in: manager)) {
+            EngineMenuContent(groups: manager.engineGroups(chatOnly: true), selectedId: manager.selectedChatEngine?.id) {
+                manager.selectChatEngine(id: $0)
+            }
         }
     }
 }
@@ -76,24 +31,61 @@ struct LLMProvidersCard: View {
     @ObservedObject private var manager = EngineManager.shared
     @State private var editing: Provider?
     @State private var adding = false
+    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("服务商", actionTitle: "添加服务商…") { adding = true }
+            SettingsSectionHeader(
+                "服务商",
+                hint: "\(manager.providers.count) 个",
+                actionTitle: "添加服务商…"
+            ) { adding = true }
             if manager.providers.contains(where: { $0.isBuiltIn && $0.isEnabled }) {
                 BuiltinQuotaBanner { adding = true }
             }
             SettingsCard {
-                ForEach(manager.providers) { provider in
-                    if provider.id != manager.providers.first?.id { SettingsRowDivider() }
-                    ProviderStatusRow(provider: provider,
-                                      engines: manager.engines.filter { engine in provider.models.contains { $0.id == engine.id } }) {
-                        editing = provider
+                VStack(spacing: 0) {
+                    Button {
+                        expanded.toggle()
+                    } label: {
+                        SettingsRow("服务商与密钥", subtitle: "接口地址、模型与 API Key") {
+                            HStack(spacing: 8) {
+                                Text("\(manager.providers.count) 个")
+                                    .font(KOKType.caption)
+                                    .foregroundStyle(KOKColor.inkSecondary)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(KOKColor.inkMuted)
+                                    .rotationEffect(.degrees(expanded ? 180 : 0))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("服务商与密钥，\(manager.providers.count) 个服务商")
+                    .accessibilityValue(expanded ? "已展开" : "已收起")
+                    .accessibilityHint("显示接口地址、模型与 API Key 设置")
+
+                    if expanded {
+                        ForEach(Array(manager.providers.enumerated()), id: \.element.id) { _, provider in
+                            SettingsRowDivider()
+                            ProviderStatusRow(
+                                provider: provider,
+                                engines: manager.engines.filter { engine in
+                                    provider.models.contains { $0.id == engine.id }
+                                }
+                            ) {
+                                editing = provider
+                            }
+                        }
                     }
                 }
             }
-            SettingsNote("测试会发送固定消息，可能消耗额度。连接记录仅存于本机。")
+            if expanded {
+                SettingsNote("测试会发送固定消息，可能消耗额度。连接记录仅存于本机。")
+            }
         }
+        .kokAnimation(KOKMotion.layout, value: expanded)
         .sheet(item: $editing) { provider in
             ProviderManagerView(initialProviderID: provider.id, onClose: { editing = nil })
                 .frame(minWidth: 900, minHeight: 580)
@@ -135,6 +127,23 @@ struct LanguageCard: View {
 struct VoiceModelCard: View {
     @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
 
+    private var backend: VoiceRecognitionBackend {
+        VoiceRecognitionBackend(rawValue: recognitionBackend) ?? .builtinHyASR
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if backend != .builtinHyASR { SettingsSectionHeader("语音识别") }
+            VoiceRecognitionConfiguration()
+        }
+    }
+}
+
+/// 识别后端的细节：只有选中腾讯云或系统识别时才出现。
+/// 「服务」页与「语音输入」任务页共用，状态仍由现有 UserDefaults 与安全存储持有。
+struct VoiceRecognitionConfiguration: View {
+    @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
+
     /// 腾讯云凭据走安全存储，不放在 UserDefaults 里。
     @State private var tencentAppID = ""
     @State private var tencentSecretID = ""
@@ -151,30 +160,31 @@ struct VoiceModelCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if backend != .builtinHyASR { SettingsSectionHeader("语音识别") }
+        Group {
             if backend == .tencentHyASR {
-                SettingsCard {
-                    VStack(spacing: 0) {
-                        SettingsFieldRow("AppID") {
-                            SettingsTextField(text: $tencentAppID)
-                                .accessibilityLabel("腾讯云 AppID")
-                        }
-                        SettingsRowDivider()
-                        SettingsFieldRow("SecretID") {
-                            SettingsTextField(text: $tencentSecretID)
-                                .accessibilityLabel("腾讯云 SecretID")
-                        }
-                        SettingsRowDivider()
-                        SettingsFieldRow("SecretKey") {
-                            SettingsTextField(text: $tencentSecretKey, isSecure: true)
-                                .accessibilityLabel("腾讯云 SecretKey")
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsCard {
+                        VStack(spacing: 0) {
+                            SettingsFieldRow("AppID") {
+                                SettingsTextField(text: $tencentAppID)
+                                    .accessibilityLabel("腾讯云 AppID")
+                            }
+                            SettingsRowDivider()
+                            SettingsFieldRow("SecretID") {
+                                SettingsTextField(text: $tencentSecretID)
+                                    .accessibilityLabel("腾讯云 SecretID")
+                            }
+                            SettingsRowDivider()
+                            SettingsFieldRow("SecretKey") {
+                                SettingsTextField(text: $tencentSecretKey, isSecure: true)
+                                    .accessibilityLabel("腾讯云 SecretKey")
+                            }
                         }
                     }
-                }
-                SettingsNote("需开通实时语音识别并授权调用，费用由腾讯云收取。")
-                if !tencentConfigured {
-                    SettingsNote("腾讯云凭据不完整，无法识别语音。")
+                    SettingsNote("需开通实时语音识别并授权调用，费用由腾讯云收取。")
+                    if !tencentConfigured {
+                        SettingsNote("腾讯云凭据不完整，无法识别语音。")
+                    }
                 }
             } else if backend == .system {
                 LanguageCard()
@@ -235,6 +245,8 @@ struct VoiceBehaviorCard: View {
         SettingsCard {
             VStack(spacing: 0) {
                 VoiceInputEnableRow()
+                SettingsRowDivider()
+                VoiceInputShortcutRow()
 
                 if voiceShortcuts.shortcut.isEnabled {
                     SettingsRowDivider()
@@ -280,11 +292,14 @@ struct VoiceBehaviorCard: View {
                     SettingsToggleRow("按目标 App 调整语气", isOn: $voiceTypingAppTone)
 
                     SettingsRowDivider()
-                    SettingsToggleRow(
-                        "整理时关闭思考模式",
-                        subtitle: "仅限 DeepSeek 官方接口",
-                        isOn: $disableThinking
-                    )
+                    DisclosureGroup("更多整理选项") {
+                        SettingsToggleRow(
+                            "整理时关闭思考模式",
+                            subtitle: "仅限 DeepSeek 官方接口",
+                            isOn: $disableThinking
+                        )
+                    }
+                    .font(KOKType.label).padding(.horizontal, KOKSettings.rowPaddingH).padding(.vertical, 10)
                 }
             }
         }
@@ -323,11 +338,8 @@ struct ModelConfigPage: View {
 
             VoiceModelCard()
 
-            SettingsSectionHeader(
-                "语音输入",
-                hint: voiceShortcuts.shortcut.isEnabled ? "快捷键 \(voiceShortcuts.shortcut.displayString)" : "已停用"
-            )
-            VoiceBehaviorCard()
+            SettingsSectionHeader("语音输入", hint: voiceShortcuts.shortcut.isEnabled ? voiceShortcuts.shortcut.displayString : "已停用",
+                                  actionTitle: "快捷键与文字整理…") { SettingsRouter.shared.task = .voiceInput }
 
             SettingsSectionHeader("语音提问")
             VoiceChatCard()
@@ -339,11 +351,6 @@ struct ModelConfigPage: View {
             .padding(.horizontal, KOKSettings.rowPaddingH)
             .padding(.top, 18)
         }
-        .onAppear {
-            VoiceShortcutManager.shared.ensureRunning()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            VoiceShortcutManager.shared.ensureRunning()
-        }
+        .keepsVoiceInputShortcutRunning()
     }
 }

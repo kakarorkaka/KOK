@@ -453,7 +453,9 @@ final class ChatPanelController: PanelController {
     /// 首次引导的「试一次」：打开面板并预填一句示例，用户按回车就能看到第一次译文。
     func presentOnboardingSample() {
         viewModel.activeAction = .chat
-        viewModel.input = "请翻译成中文：Hello, this is a quick test."
+        if viewModel.input.isEmpty {
+            viewModel.input = "请翻译成中文：Hello, this is a quick test."
+        }
         resizeForConversation()
         if !isVisible {
             showWindow(activate: true)

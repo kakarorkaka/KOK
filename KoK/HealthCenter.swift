@@ -78,6 +78,7 @@ enum DiagnosticsCollector {
         let archiveExists = FileManager.default.fileExists(atPath: ConversationStore.shared.storedURL.path)
         report.add("对话存档", archiveExists ? "有" : "无")
         report.add("诊断日志", Diagnostics.isEnabled ? "已开启" : "关闭（默认）")
+        SessionDiagnostics.shared.append(to: &report)
 
         return report
     }
@@ -119,6 +120,8 @@ struct HealthCenterSection: View {
     @State private var secureStoreAvailable = SecureCredentials.shared.isSecureStoreAvailable
     @State private var exporting = false
     @State private var exportMessage: String?
+    @State private var preview = ""
+    @State private var showingPreview = false
 
     private var hasEngine: Bool { !engineManager.engines.isEmpty }
     private var hasChatEngine: Bool { !engineManager.chatEngines.isEmpty }
@@ -160,9 +163,10 @@ struct HealthCenterSection: View {
                     SettingsRawRow(verticalPadding: 8) {
                         HStack(spacing: 10) {
                             Button {
-                                exportReport()
+                                preview = DiagnosticsCollector.collect(secureStoreAvailable: secureStoreAvailable).render()
+                                showingPreview = true
                             } label: {
-                                Label("导出诊断报告…", systemImage: "square.and.arrow.down")
+                                Label("查看并导出诊断报告…", systemImage: "doc.text.magnifyingglass")
                                     .fontWeight(.regular)
                             }
                             .buttonStyle(KOKLinkButtonStyle())
@@ -178,9 +182,30 @@ struct HealthCenterSection: View {
                     }
                 }
             }
-            SettingsNote("报告仅含系统信息、配置状态、权限和计数，不含 API Key、转写文字、对话或词条。仅导出到本机，不上传。")
+            SettingsNote("仅在内存中汇总本次启动的翻译和听写耗时、结果，各保留最近 100 次。报告不含正文、密钥或录音，不上传。")
         }
         .onAppear { secureStoreAvailable = SecureCredentials.shared.isSecureStoreAvailable }
+        .sheet(isPresented: $showingPreview) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("诊断报告预览").font(KOKType.title)
+                ScrollView {
+                    Text(verbatim: preview).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Button("清除本次耗时记录") {
+                        SessionDiagnostics.shared.clear()
+                        preview = DiagnosticsCollector.collect(secureStoreAvailable: secureStoreAvailable).render()
+                    }
+                    Spacer()
+                    Button("关闭") { showingPreview = false }.keyboardShortcut(.cancelAction)
+                    Button("保存到本机…") {
+                        let snapshot = preview
+                        showingPreview = false
+                        exportReport(snapshot)
+                    }
+                }
+            }.padding(24).frame(width: 520, height: 480)
+        }
     }
 
     private var issueCount: Int {
@@ -229,9 +254,8 @@ struct HealthCenterSection: View {
         .accessibilityLabel("\(title)，\(detail)")
     }
 
-    private func exportReport() {
+    private func exportReport(_ report: String) {
         exporting = true
-        let report = DiagnosticsCollector.collect(secureStoreAvailable: secureStoreAvailable).render()
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "KoK-诊断报告.txt"
         panel.allowedContentTypes = [.plainText]

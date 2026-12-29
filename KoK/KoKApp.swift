@@ -377,7 +377,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     }
 
     @objc func openVoiceSettings() {
-        showSettings(tab: .models)
+        SettingsRouter.shared.task = .voiceInput
+        showSettings(tab: nil)
     }
 
     /// 打开设置窗口；指定页签时切到对应页（引导卡与面板错误条的「去设置」用）

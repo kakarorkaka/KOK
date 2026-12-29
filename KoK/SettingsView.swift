@@ -36,19 +36,46 @@ enum SettingsTab: String, Hashable, CaseIterable {
     }
 }
 
+/// 最常用的两件事单独成入口，直接可点。
+/// 不并入 `SettingsTab`：五个页签与外部旧路由保持不变。
+enum SettingsTask: String, Hashable, CaseIterable {
+    case translation, voiceInput
+
+    var title: String {
+        switch self {
+        case .translation: return "翻译"
+        case .voiceInput: return "语音输入"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .translation: return "character.book.closed"
+        case .voiceInput: return "mic"
+        }
+    }
+}
+
 /// 设置窗口要落在哪一页：引导卡、面板错误条里的「打开设置」都可能指定。
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
-    @Published var tab: SettingsTab = .general
+    /// 旧页签路由。再次赋值（即使还是同一页）会退出任务页，
+    /// 这样面板里的「去设置」不会因为设置正停在任务页而失效。
+    @Published var tab: SettingsTab = .general {
+        didSet {
+            if task != nil { task = nil }
+        }
+    }
+    /// 任务入口；nil 时展示 `tab` 对应的页。
+    @Published var task: SettingsTask?
 }
 
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
-    @State private var selection: SettingsTab = SettingsRouter.shared.tab
 
     var body: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(selection: $selection)
+            SettingsSidebar(selection: $router.tab, task: $router.task)
 
             ZStack {
                 LinearGradient(
@@ -59,50 +86,57 @@ struct SettingsView: View {
                 .ignoresSafeArea()
 
                 Group {
-                    switch selection {
-                    case .general:
+                    switch route {
+                    case .tab(.general):
                         GeneralSettingsPage()
-                    case .permissions:
+                    case .tab(.permissions):
                         PermissionsPage()
-                    case .models:
+                    case .tab(.models):
                         ModelConfigPage()
-                    case .advanced:
+                    case .tab(.advanced):
                         AdvancedSettingsTab()
-                    case .personal:
+                    case .tab(.personal):
                         PersonalDataPage()
+                    case .task(.translation):
+                        TranslationSettingsPage()
+                    case .task(.voiceInput):
+                        VoiceInputSettingsPage()
                     }
                 }
                 .transition(.opacity)
                 .padding(.top, KOKSettingsWindow.chromeTopInset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .kokAnimation(KOKMotion.surface, value: selection)
+            .kokAnimation(KOKMotion.surface, value: route)
         }
         .frame(minWidth: KOKSettingsWindow.minWidth, minHeight: KOKSettingsWindow.minHeight)
         .background(Color.clear)
         .ignoresSafeArea()
         .tint(KOKAccent.base)
-        .onAppear {
-            if selection != router.tab { selection = router.tab }
+        .onChange(of: route) { _, newValue in
+            KOKAccessibility.announce(newValue.title)
         }
-        .onChange(of: router.tab) { _, newValue in
-            if selection != newValue { selection = newValue }
-        }
-        // 把用户的手动切换回写：否则窗口开着、用户手动切过页签之后，
-        // 面板里的「去设置」就切不到目标页签了
-        .onChange(of: selection) { oldValue, newValue in
-            if router.tab != newValue { router.tab = newValue }
-            if oldValue != newValue { KOKAccessibility.announce(newValue.title) }
-        }
+    }
+
+    private var route: SettingsSidebarEntry {
+        if let task = router.task { return .task(task) }
+        return .tab(router.tab)
     }
 }
 
+
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsTab
-    @FocusState private var focusedTab: SettingsTab?
+    @Binding var task: SettingsTask?
+    @FocusState private var focusedEntry: SettingsSidebarEntry?
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.10"
+    }
+
+    private var entries: [SettingsSidebarEntry] {
+        SettingsTask.allCases.map(SettingsSidebarEntry.task)
+            + SettingsTab.allCases.map(SettingsSidebarEntry.tab)
     }
 
     var body: some View {
@@ -113,17 +147,35 @@ private struct SettingsSidebar: View {
                 .padding(.horizontal, 22)
                 .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
-            VStack(spacing: 4) {
-                ForEach(SettingsTab.allCases, id: \.self) { tab in
+            VStack(alignment: .leading, spacing: 4) {
+                sidebarGroupTitle("快捷设置")
+                ForEach(SettingsTask.allCases, id: \.self) { item in
                     SettingsSidebarItem(
-                        tab: tab,
-                        selection: $selection,
-                        focusedTab: $focusedTab
+                        entry: .task(item),
+                        isSelected: task == item,
+                        onSelect: { select(.task(item)) },
+                        onMove: { moveFocus(from: .task(item), by: $0) },
+                        focusedEntry: $focusedEntry
                     )
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 28)
+            .padding(.top, 22)
+
+            VStack(alignment: .leading, spacing: 4) {
+                sidebarGroupTitle("全部设置")
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    SettingsSidebarItem(
+                        entry: .tab(tab),
+                        isSelected: task == nil && selection == tab,
+                        onSelect: { select(.tab(tab)) },
+                        onMove: { moveFocus(from: .tab(tab), by: $0) },
+                        focusedEntry: $focusedEntry
+                    )
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 18)
 
             Spacer(minLength: 12)
 
@@ -142,29 +194,80 @@ private struct SettingsSidebar: View {
                 .frame(width: 1)
         }
     }
+
+    private func sidebarGroupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(0.3)
+            .foregroundStyle(KOKColor.chromeTextMuted)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func select(_ entry: SettingsSidebarEntry) {
+        switch entry {
+        case .task(let task):
+            self.task = task
+        case .tab(let tab):
+            // 从任务页点回当前页签时 selection 的值不变，这里必须显式退出任务页。
+            task = nil
+            selection = tab
+        }
+    }
+
+    /// 上下键在任务入口与旧页签之间连续移动。
+    private func moveFocus(from entry: SettingsSidebarEntry, by offset: Int) {
+        guard let current = entries.firstIndex(of: entry) else { return }
+        let nextIndex = current + offset
+        guard entries.indices.contains(nextIndex) else { return }
+        let next = entries[nextIndex]
+        focusedEntry = next
+        select(next)
+    }
+}
+
+private enum SettingsSidebarEntry: Hashable {
+    case task(SettingsTask)
+    case tab(SettingsTab)
+
+    var title: String {
+        switch self {
+        case .task(let task): return task.title
+        case .tab(let tab): return tab.title
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .task(let task): return task.iconName
+        case .tab(let tab): return tab.iconName
+        }
+    }
 }
 
 private struct SettingsSidebarItem: View {
-    let tab: SettingsTab
-    @Binding var selection: SettingsTab
-    @FocusState.Binding var focusedTab: SettingsTab?
+    let entry: SettingsSidebarEntry
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onMove: (Int) -> Void
+    @FocusState.Binding var focusedEntry: SettingsSidebarEntry?
 
     @State private var hovering = false
 
-    private var isSelected: Bool { selection == tab }
-    private var isFocused: Bool { focusedTab == tab }
+    private var isFocused: Bool { focusedEntry == entry }
 
     var body: some View {
-        Button { selection = tab } label: {
+        Button(action: onSelect) {
             HStack(spacing: 10) {
-                Image(systemName: tab.iconName)
+                Image(systemName: entry.iconName)
                     .symbolRenderingMode(.monochrome)
                     .font(.system(size: 14, weight: .regular))
                     .frame(width: 18, height: 18)
                     .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
                     .accessibilityHidden(true)
 
-                Text(tab.title)
+                Text(entry.title)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
 
@@ -200,25 +303,14 @@ private struct SettingsSidebarItem: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .focused($focusedTab, equals: tab)
-        .onKeyPress(.upArrow) { moveSelection(by: -1); return .handled }
-        .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
+        .focused($focusedEntry, equals: entry)
+        .onKeyPress(.upArrow) { onMove(-1); return .handled }
+        .onKeyPress(.downArrow) { onMove(1); return .handled }
         .foregroundStyle(isSelected ? KOKColor.chromeText : KOKColor.chromeTextSecondary)
         .onHover { hovering = $0 }
         .kokAnimation(KOKMotion.feedback, value: hovering)
-        .accessibilityLabel(tab.title)
+        .accessibilityLabel(entry.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    /// 原生 List 的上下键选择是键盘用户的主要路径；换成自定义按钮后把它补回来。
-    private func moveSelection(by offset: Int) {
-        let tabs = SettingsTab.allCases
-        guard let current = tabs.firstIndex(of: tab) else { return }
-        let nextIndex = current + offset
-        guard tabs.indices.contains(nextIndex) else { return }
-        let next = tabs[nextIndex]
-        selection = next
-        focusedTab = next
     }
 }
 

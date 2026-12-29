@@ -112,6 +112,20 @@ final class AnswerWriteBackTests: XCTestCase {
         XCTAssertEqual(spy.calls.first?.pid, sourceApp.processIdentifier)
     }
 
+    func testFailedAnswerPreservesClipboardChangedWhileCheckingTarget() async throws {
+        await stageAndAnswer(spoken: "帮我回一封感谢信", captured: verifiedCaret)
+        viewModel.writeBackProvider = { _, _, _, board in
+            board.clearContents()
+            board.setString("刚复制的新内容", forType: .string)
+            return .notActivated
+        }
+        viewModel.applyLatestResult()
+        try await waitUntil { self.viewModel.errorMessage != nil }
+        XCTAssertEqual(pasteboard.string(forType: .string), "刚复制的新内容")
+        XCTAssertEqual(lastAnswer?.content, "好的，我来写")
+        XCTAssertTrue(viewModel.errorMessage?.contains("未覆盖") == true)
+    }
+
     func testWriteBackFailureCopiesAnswerAndExplainsWhy() async throws {
         spy.outcome = .notActivated
         await stageAndAnswer(spoken: "帮我回一封感谢信", captured: verifiedCaret)

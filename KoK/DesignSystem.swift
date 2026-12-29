@@ -124,6 +124,7 @@ enum KOKClipboard {
 // MARK: - 字阶
 
 enum KOKType {
+    static let translation = Font.system(size: 17)
     static let display = Font.system(size: 18.5, weight: .semibold)
     static let pageTitle = Font.system(size: 30, weight: .semibold)
     static let pageSubtitle = Font.system(size: 13, weight: .regular)
@@ -145,6 +146,10 @@ enum KOKType {
 // MARK: - 固定品牌与语义色
 
 enum KOKColor {
+    // 单卡阅读使用不透明纸面，避免桌面颜色干扰；对话仍使用固定石墨底。
+    static let readingPaper = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .kok(hex: 0x272729) : .white
+    })
     /// 品牌石墨：与方案 A 的交互石墨同族，但给图标留出更亮的高光。
     static let brandStart = Color(nsColor: .kok(hex: 0x5A5D64))
     static let brandMid = Color(nsColor: .kok(hex: 0x2A2C31))

@@ -17,6 +17,8 @@ enum VoicePolishViolation: Equatable {
     case missingProtectedToken(String)
     case addedTechnicalToken(String)
     case addedProtectedToken(String)
+    case changedNegation
+    case changedOption
     case languageMismatch
     case tooShort
     case tooLong
@@ -31,6 +33,10 @@ enum VoicePolishViolation: Equatable {
             return "整理稿新增了原文没有的技术词“\(token)”"
         case .addedProtectedToken(let token):
             return "整理稿新增了原文没有的链接或地址“\(token)”"
+        case .changedNegation:
+            return "请保留原文中的否定与禁止要求，不增删否定词"
+        case .changedOption:
+            return "请逐字保留命令行选项，包括前面的双连字符，不添加选项"
         case .languageMismatch:
             return "整理稿没有保持原文语言"
         case .tooShort:
@@ -64,6 +70,23 @@ enum VoicePolishGuard {
         }
 
         var violations: [VoicePolishViolation] = []
+
+        // 只作保守筛查，不推断语义。允许「不要 → 请勿」「don't → do not」。
+        if matches(negationPattern, in: raw).count != matches(negationPattern, in: output).count {
+            violations.append(.changedNegation)
+        }
+        if matches(optionPattern, in: raw) != matches(optionPattern, in: output) {
+            violations.append(.changedOption)
+        }
+        // 必须按完整数值及出现次数核对，不能把 30 当成 3；允许给清单新增序号。
+        var remaining = Dictionary(grouping: matches(numberPattern, in: output), by: { $0 }).mapValues(\.count)
+        for number in matches(numberPattern, in: raw) {
+            if remaining[number, default: 0] == 0 {
+                appendIfNeeded(.missingProtectedToken(number), to: &violations)
+            } else {
+                remaining[number, default: 0] -= 1
+            }
+        }
 
         for token in protectedTokens(in: raw, terms: terms) {
             guard !containsProtected(token, in: output) else { continue }
@@ -116,6 +139,8 @@ enum VoicePolishGuard {
     private static let urlPattern = #"https?://[^\s<>"'，。；、）】》]+"#
     private static let emailPattern = #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#
     private static let numberPattern = #"\d+(?:[.,:：/]\d+)*"#
+    private static let negationPattern = #"(?i)不要|不得|不能|不许|不准|不可|禁止|严禁|请勿|勿|别(?=再|去|把|发|删|提|推|改|动|部|执|覆|上|下|传|停|用)|(?<![a-z])(?:not|never|cannot|[a-z]+n['’]t)(?![a-z])"#
+    private static let optionPattern = #"--[A-Za-z][A-Za-z0-9_-]*(?:=[A-Za-z0-9_./-]+)?"#
     private static let latinTokenPattern = #"[A-Za-z][A-Za-z0-9]*(?:[._/@:+\-][A-Za-z0-9]+)*"#
     private static let backtickCodePattern = #"`([^`]+)`"#
 
@@ -124,7 +149,6 @@ enum VoicePolishGuard {
 
         tokens.append(contentsOf: urls(in: raw))
         tokens.append(contentsOf: emails(in: raw))
-        tokens.append(contentsOf: matches(numberPattern, in: raw))
         tokens.append(contentsOf: technicalTokens(in: raw))
         tokens.append(contentsOf: captureGroup(backtickCodePattern, in: raw))
 

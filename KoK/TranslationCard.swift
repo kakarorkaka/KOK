@@ -23,12 +23,15 @@ struct TranslationCard: View {
     let onSpeakResult: () -> Void
 
     @State private var sourceExpanded = false
+    @State private var sourceOverflows = false
+    var standalone = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let source = message.transformSource {
                 sourceRow(source)
+                Divider()
             }
             if message.transformState == nil && message.content.isEmpty {
                 HStack(spacing: 6) {
@@ -38,7 +41,8 @@ struct TranslationCard: View {
             } else {
                 if message.transformState != .failed {
                     Text(message.content)
-                        .font(KOKType.body)
+                        .font(standalone ? KOKType.translation : KOKType.body)
+                        .foregroundStyle(KOKColor.ink)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -64,36 +68,42 @@ struct TranslationCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .kokCard(padding: 16)
+        .padding(standalone ? 6 : 16)
+        .background {
+            if !standalone {
+                RoundedRectangle(cornerRadius: KOKRadius.card).fill(KOKColor.surface)
+            }
+        }
     }
 
+    @ViewBuilder
     private func sourceRow(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 4) {
-            Text(text)
-                .font(KOKType.caption)
-                .lineSpacing(3)
+            let original = Text(verbatim: text).font(KOKType.body).lineSpacing(3)
+            original
                 .foregroundStyle(KOKColor.inkSecondary)
-                .lineLimit(sourceExpanded ? nil : 1)
+                .lineLimit(sourceExpanded ? nil : TranslationPreviewLayout.lines)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    TranslationPreviewLayout {
+                        original.lineLimit(TranslationPreviewLayout.lines)
+                        original.lineLimit(TranslationPreviewLayout.lines + 1)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: Bool.self) { $0.size.height > 0.5 } action: { overflows in
+                        sourceOverflows = overflows
+                        if !overflows { sourceExpanded = false }
+                    }
+                    .hidden().accessibilityHidden(true)
+                }
                 .padding(.vertical, 3)
                 .accessibilityLabel("原文，\(text)")
-            if text.contains("\n") || text.count > 20 {
-                Button {
-                    withAnimation(reduceMotion ? nil : KOKMotion.layout) { sourceExpanded.toggle() }
-                } label: {
-                    Image(systemName: sourceExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 22, height: 22)
-                }
-                .help(sourceExpanded ? "收起原文" : "展开原文")
-                .accessibilityLabel(sourceExpanded ? "收起原文" : "展开原文")
-            }
             Button(action: onSpeakSource) {
                 Image(systemName: isSpeakingSource ? "stop.fill" : "speaker.wave.2")
-                    .font(.system(size: 10, weight: .medium))
-                    .frame(width: 22, height: 22)
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 24, height: 24)
             }
             .foregroundStyle(isSpeakingSource ? KOKAccent.strong : KOKColor.inkSecondary)
             .help(isSpeakingSource ? "停止朗读原文" : "朗读原文")
@@ -101,6 +111,20 @@ struct TranslationCard: View {
         }
         .buttonStyle(IconButtonStyle())
         .foregroundStyle(KOKColor.inkSecondary)
+        if sourceOverflows {
+            Button {
+                withAnimation(reduceMotion ? nil : KOKMotion.layout) { sourceExpanded.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(sourceExpanded ? "收起原文" : "展开原文").font(KOKType.label)
+                    Image(systemName: sourceExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }.frame(minHeight: 22)
+            }
+            .buttonStyle(.plain).foregroundStyle(KOKAccent.strong)
+            .help(sourceExpanded ? "收起原文" : "展开原文")
+            .accessibilityLabel(sourceExpanded ? "收起原文" : "展开原文")
+        }
     }
 
     private func recovery(_ failure: Failure) -> some View {
@@ -114,5 +138,21 @@ struct TranslationCard: View {
                     .buttonStyle(KOKPrimaryButtonStyle(height: 26))
             }
         }
+    }
+}
+
+/// 仅比较三行与四行的实际高度。测量不占用正文宽度，也不依赖展开状态。
+struct TranslationPreviewLayout: Layout {
+    static let lines = 3
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let width = proposal.width, width.isFinite, subviews.count == 2 else { return .zero }
+        let size = ProposedViewSize(width: width, height: nil)
+        let delta = subviews[1].sizeThatFits(size).height - subviews[0].sizeThatFits(size).height
+        return CGSize(width: width, height: max(0, delta))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil)) }
     }
 }

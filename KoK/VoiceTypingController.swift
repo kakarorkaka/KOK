@@ -399,6 +399,7 @@ final class VoiceTypingController {
             let insertStart = Date()
             let result = await self.insert(finalText, into: target, origin: origin)
             let insertLatency = Date().timeIntervalSince(insertStart)
+            let finishLatency = ProcessInfo.processInfo.systemUptime - finishAt
 
             // 使用数据只记「插进去了 / 没插进去」和耗时，不记任何文字。
             switch result {
@@ -438,6 +439,7 @@ final class VoiceTypingController {
                 needsAccessibility = false
             }
 
+            SessionDiagnostics.shared.recordVoice(outcome, seconds: finishLatency)
             self.recordMetric(
                 target: target,
                 recordingStart: recordingStart,
@@ -488,6 +490,9 @@ final class VoiceTypingController {
         aiApplied: Bool,
         outcome: VoiceDictationOutcome
     ) {
+        if outcome == .failed || outcome == .emptyTranscript {
+            SessionDiagnostics.shared.recordVoice(outcome, seconds: sttEnd.timeIntervalSince(releaseAt))
+        }
         let metric = VoiceDictationMetric(
             id: UUID(),
             createdAt: Date(),

@@ -6,10 +6,24 @@
 //  抽成独立部件是为了同一个分组只实现一次——不管它出现在哪一页都不会走偏。
 //
 
+import AppKit
 import SwiftUI
 import HotKey
 import ServiceManagement
 import ApplicationServices
+
+extension View {
+    /// 展示语音输入设置的页面共用：出现或回到前台时确保 Fn 监听在跑。
+    func keepsVoiceInputShortcutRunning() -> some View {
+        self
+            .onAppear {
+                VoiceShortcutManager.shared.ensureRunning()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                VoiceShortcutManager.shared.ensureRunning()
+            }
+    }
+}
 
 // MARK: - 共用部件
 
@@ -42,36 +56,7 @@ struct ShortcutSettingsSection: View {
     }
 
     private func row(_ action: HotKeyAction) -> some View {
-        VStack(spacing: 0) {
-            SettingsRow(Self.title(action), subtitle: action == .chat ? "点按打开，按住提问" : nil) {
-                ShortcutRecorder(action: action)
-            }
-            if hotKeys.conflictedActions.contains(action) {
-                SettingsRowDivider()
-                conflictRow(action)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func conflictRow(_ action: HotKeyAction) -> some View {
-        SettingsRawRow(verticalPadding: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(KOKColor.warning)
-                Text("快捷键已被占用")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if let alternative = alternatives[action] {
-                    Button("换成 \(alternative.displayString)") {
-                        hotKeys.applySuggestedAlternative(for: action)
-                    }
-                    .buttonStyle(KOKLinkButtonStyle())
-                }
-            }
-        }
+        ShortcutActionRow(action: action, alternative: alternatives[action])
     }
 
     private func refreshAlternatives() {
@@ -85,6 +70,51 @@ struct ShortcutSettingsSection: View {
     }
 
     static func title(_ action: HotKeyAction) -> String {
+        ShortcutActionRow.title(action)
+    }
+
+}
+
+/// 单个快捷键动作行（含占用提示）。通用页与翻译任务页共用。
+struct ShortcutActionRow: View {
+    let action: HotKeyAction
+    var alternative: HotKeyManager.Shortcut?
+    @ObservedObject private var hotKeys = HotKeyManager.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsRow(Self.title(action), subtitle: action == .chat ? "点按打开，按住提问" : nil) {
+                ShortcutRecorder(action: action)
+            }
+            if hotKeys.conflictedActions.contains(action) {
+                SettingsRowDivider()
+                conflictRow
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var conflictRow: some View {
+        SettingsRawRow(verticalPadding: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(KOKColor.warning)
+                Text("快捷键已被占用")
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if let alternative {
+                    Button("换成 \(alternative.displayString)") {
+                        hotKeys.applySuggestedAlternative(for: action)
+                    }
+                    .buttonStyle(KOKLinkButtonStyle())
+                }
+            }
+        }
+    }
+
+    static func title(_ action: HotKeyAction) -> String {
         switch action {
         case .translate: return "翻译选中内容"
         case .chat: return "语音提问"
@@ -92,20 +122,145 @@ struct ShortcutSettingsSection: View {
         case .speak: return "朗读选中内容"
         }
     }
+}
 
+/// 翻译任务页只展示翻译快捷键；录制器、占用探测与通用页完全相同。
+struct TranslationShortcutSection: View {
+    @ObservedObject private var hotKeys = HotKeyManager.shared
+    @State private var alternative: HotKeyManager.Shortcut?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSectionHeader("快捷键")
+            SettingsCard {
+                ShortcutActionRow(action: .translate, alternative: alternative)
+            }
+        }
+        .onAppear { refreshAlternative() }
+        .onChange(of: hotKeys.conflictedActions) { _, _ in refreshAlternative() }
+    }
+
+    private func refreshAlternative() {
+        alternative = hotKeys.conflictedActions.contains(.translate)
+            ? hotKeys.suggestedAlternative(for: .translate)
+            : nil
+    }
 }
 
 /// 语音输入那一行：副标题要跟着「点按 / 按住」变。
 struct VoiceInputShortcutRow: View {
+    @AppStorage("voice_typing_fn_mode") private var modeRaw = VoiceTypingController.FnMode.toggle.rawValue
+
+    private var mode: VoiceTypingController.FnMode {
+        VoiceTypingController.FnMode(rawValue: modeRaw) ?? .toggle
+    }
+
     var body: some View {
-        let mode = VoiceTypingController.FnMode(rawValue: VoiceTypingController.storedModeRawValue) ?? .toggle
-        return SettingsRow(
+        SettingsRow(
             "语音输入",
             subtitle: mode == .hold
                 ? "按住说话，松开插入"
                 : "点按开始，再按插入"
         ) {
             VoiceShortcutRecorder()
+        }
+    }
+}
+
+// MARK: - 服务选择
+
+/// 所有「更换服务」行共用的外观：状态、菜单内容由调用方提供。
+struct ServiceSelectionRow<Content: View>: View {
+    let title: String
+    let value: String
+    var subtitle: String?
+    private let menu: () -> Content
+
+    init(
+        _ title: String,
+        value: String,
+        subtitle: String? = nil,
+        @ViewBuilder menu: @escaping () -> Content
+    ) {
+        self.title = title
+        self.value = value
+        self.subtitle = subtitle
+        self.menu = menu
+    }
+
+    var body: some View {
+        SettingsRow(title, subtitle: subtitle) {
+            Menu { menu() } label: {
+                Text(value).lineLimit(1).truncationMode(.middle).frame(maxWidth: 215, alignment: .trailing)
+            }
+                .menuStyle(.borderlessButton)
+                .tint(KOKColor.ink)
+                .lineLimit(1)
+                .frame(maxWidth: 250, alignment: .trailing)
+                .help("更换\(title)服务，当前为\(value)")
+                .accessibilityLabel("更换\(title)服务，当前为\(value)")
+        }
+    }
+}
+
+/// 翻译服务选择；任务页与「服务」页共用同一个 EngineManager。
+struct TranslationServiceRow: View {
+    @ObservedObject private var manager = EngineManager.shared
+
+    var body: some View {
+        ServiceSelectionRow("翻译", value: ModelSummary.serviceName(for: manager.selectedEngine, in: manager)) {
+            EngineMenuContent(groups: manager.engineGroups(chatOnly: false), selectedId: manager.selectedEngine?.id) {
+                manager.selectEngine(id: $0)
+            }
+        }
+    }
+}
+
+/// 语音识别后端选择；凭据与语言细节由 `VoiceRecognitionConfiguration` 按需显示。
+struct VoiceRecognitionSelectionRow: View {
+    @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
+
+    private var backend: VoiceRecognitionBackend {
+        VoiceRecognitionBackend(rawValue: recognitionBackend) ?? .builtinHyASR
+    }
+
+    var body: some View {
+        let summary = ModelSummary.voiceRecognitionSelection(backend)
+        ServiceSelectionRow("语音识别", value: summary.value, subtitle: summary.subtitle) {
+            ForEach(VoiceRecognitionBackend.allCases) { item in
+                Button { recognitionBackend = item.rawValue } label: {
+                    Text(item.title)
+                    if item == backend { Image(systemName: "checkmark") }
+                }
+            }
+        }
+    }
+}
+
+/// 语音整理服务选择；「关闭」直接复用整理开关的持久化键。
+struct VoiceCleanupServiceRow: View {
+    @ObservedObject private var manager = EngineManager.shared
+    @AppStorage("voice_typing_polish") private var polish = true
+
+    var body: some View {
+        ServiceSelectionRow(
+            "语音整理",
+            value: ModelSummary.voiceCleanupValue(
+                polished: polish,
+                followsChat: manager.voiceCleanupEngineId == nil,
+                engineName: ModelSummary.serviceName(for: manager.voiceCleanupEngine, in: manager)
+            )
+        ) {
+            Button("关闭") { polish = false }
+            Button("跟随提问") {
+                manager.selectVoiceCleanupEngine(id: nil)
+                polish = true
+            }
+            Divider()
+            EngineMenuContent(groups: manager.engineGroups(chatOnly: true), selectedId: polish ? manager.voiceCleanupEngineId : nil) {
+                manager.selectVoiceCleanupEngine(id: $0)
+                polish = true
+            }
         }
     }
 }
@@ -236,10 +391,46 @@ enum ModelSummary {
         }
     }
 
+    /// 服务选择行里的「语音识别」：当前用的是哪个后端、录音会不会出网。
+    static func voiceRecognitionSelection(
+        _ backend: VoiceRecognitionBackend
+    ) -> (value: String, subtitle: String) {
+        let value = backend == .system ? "系统识别" : voiceRecognitionName(backend)
+        return (value, backend.sendsAudioToCloud ? "录音直传腾讯云" : "由 macOS 处理")
+    }
+
+    /// 服务选择行里的「语音整理」：关闭整理时就只说「关闭」。
+    static func voiceCleanupValue(
+        polished: Bool,
+        followsChat: Bool,
+        engineName: String
+    ) -> String {
+        guard polished else { return "关闭" }
+        return followsChat ? "跟随提问" : engineName
+    }
+
     /// 大语言模型那一行：内置服务只说「KoK 内置」；用户自己配的才显示模型名和服务商。
     static func engineLine(name: String, providerName: String?, isBuiltIn: Bool) -> (value: String, subtitle: String?) {
         if isBuiltIn { return ("KoK 内置", "默认配置，可更换") }
         return (name, providerName)
+    }
+
+    /// 服务选择菜单显示的当前值。内置服务只说服务商名；自配模型显示「服务商 · 模型」。
+    static func serviceName(engineName: String, providerName: String?, isBuiltIn: Bool) -> String {
+        guard let providerName else { return engineName }
+        if isBuiltIn || providerName == engineName { return providerName }
+        return "\(providerName) · \(engineName)"
+    }
+
+    /// 当前选中的引擎在同一份服务商数据里查显示名。
+    static func serviceName(for engine: EngineConfig?, in manager: EngineManager) -> String {
+        guard let engine else { return "未选择" }
+        let provider = manager.provider(containingModel: engine.id)
+        return serviceName(
+            engineName: engine.name,
+            providerName: provider?.name,
+            isBuiltIn: provider?.isBuiltIn ?? false
+        )
     }
 
     /// 三个用途都用同一个模型时只报一个名字；否则逐个说清楚。

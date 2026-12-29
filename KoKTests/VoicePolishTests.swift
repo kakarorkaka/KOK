@@ -83,6 +83,31 @@ final class VoicePolishTests: XCTestCase {
         XCTAssertTrue(list.passed, list.summary)
     }
 
+    func testGuardRejectsChangedQuantitiesFlagsAndDroppedProhibitions() {
+        for (raw, changed) in [
+            ("请在 3 点前完成。", "请在 30 点前完成。"),
+            ("分别给两组各 3 和 3 份。", "分别给两组各 3 和 5 份。"),
+            ("先跑测试，不要发布。", "先跑测试，然后发布。"),
+            ("Please do not deploy to production.", "Please deploy to production."),
+            ("不要推送，也不要部署。", "不要推送，然后部署。"),
+            ("先用 --dry-run 运行测试。", "先用 dry-run 运行测试。"),
+            ("不要推送到 main。", "不要推送到 main，使用 --force。")
+        ] {
+            XCTAssertFalse(VoicePolishGuard.inspect(raw: raw, polished: changed, level: .standard).passed, raw)
+        }
+    }
+
+    func testGuardAcceptsEquivalentNegationAndFormatting() {
+        for (raw, polished) in [
+            ("那个，不要发布啊。", "请勿发布。"),
+            ("Don't push to main.", "Do not push to main."),
+            ("请先用 --dry-run 检查 3 个文件。", "先用 `--dry-run` 检查 3 个文件。")
+        ] {
+            let result = VoicePolishGuard.inspect(raw: raw, polished: polished, level: .standard)
+            XCTAssertTrue(result.passed, result.summary)
+        }
+    }
+
     func testGuardRejectsLostNumberIdentifierAndURL() {
         let raw = "把 loadUserProfile 的返回值加到 401 里，文档在 https://example.com/a 。"
 

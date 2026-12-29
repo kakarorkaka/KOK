@@ -82,6 +82,12 @@ struct ChatView: View {
 
     private var isReading: Bool { viewModel.activeAction == .translate }
 
+    private var standalone: Bool {
+        isReading && !isVoiceSurfaceActive && viewModel.currentTransformCardId != nil
+    }
+
+    private var toolbarInk: Color { standalone ? KOKColor.inkSecondary : KOKColor.chromeTextSecondary }
+
     private func inlineFailure(for message: ChatMessage) -> TranslationCard.Failure? {
         guard isReading, message.id == viewModel.currentTransformCardId,
               message.transformState == .failed || message.transformState == .truncated,
@@ -138,12 +144,12 @@ struct ChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            KOKChatPanelBackground(cornerRadius: KOKRadius.window)
+            if standalone { KOKColor.readingPaper } else { KOKChatPanelBackground(cornerRadius: KOKRadius.window) }
         }
         .clipShape(RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.window, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                .stroke(standalone ? KOKColor.borderStrong : Color.white.opacity(0.10), lineWidth: 1)
         )
         .tint(KOKAccent.base)
         .onAppear { focusInput() }
@@ -244,8 +250,8 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(IconButtonStyle(chrome: true))
-                .foregroundStyle(KOKColor.chromeTextSecondary)
+                .buttonStyle(IconButtonStyle(chrome: !standalone))
+                .foregroundStyle(toolbarInk)
                 .help("结果历史")
                 .accessibilityLabel("结果历史")
                 .popover(isPresented: $showingHistory) {
@@ -261,8 +267,8 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(IconButtonStyle(chrome: true))
-                .foregroundStyle(KOKColor.chromeTextSecondary)
+                .buttonStyle(IconButtonStyle(chrome: !standalone))
+                .foregroundStyle(toolbarInk)
                 .help("新对话（可撤销）")
                 .accessibilityLabel("新对话")
                 .transition(.opacity)
@@ -273,8 +279,8 @@ struct ChatView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
-            .buttonStyle(IconButtonStyle(chrome: true))
-            .foregroundStyle(KOKColor.chromeTextSecondary)
+            .buttonStyle(IconButtonStyle(chrome: !standalone))
+            .foregroundStyle(toolbarInk)
             .help("关闭 (Esc)")
             .accessibilityLabel("关闭")
         }
@@ -324,7 +330,7 @@ struct ChatView: View {
         } label: {
             Text(viewModel.selectedEngineName)
                 .font(KOKType.control)
-                .foregroundStyle(KOKColor.chromeText)
+                .foregroundStyle(standalone ? KOKColor.ink : KOKColor.chromeText)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
@@ -336,7 +342,7 @@ struct ChatView: View {
         // 菜单按钮会吃掉 HStack 剩下的全部宽度，导致标题栏几乎无处可拖；
         // 让它只占当前引擎名需要的宽度，其余区域交还给 HStack 的拖动手势。
         .fixedSize(horizontal: true, vertical: false)
-        .tint(KOKColor.chromeTextSecondary)
+        .tint(toolbarInk)
         .help("切换服务")
         .accessibilityLabel("切换服务，当前 \(viewModel.selectedEngineName)")
     }
@@ -360,15 +366,15 @@ struct ChatView: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(KOKColor.chromeTextSecondary.opacity(0.85))
+                    .foregroundStyle(toolbarInk.opacity(0.85))
                 Text(viewModel.direction.title)
                     .font(KOKType.label)
-                    .foregroundStyle(KOKColor.chromeTextSecondary)
+                    .foregroundStyle(toolbarInk)
                     .contentTransition(.opacity)
             }
         }
         .menuStyle(.borderlessButton)
-        .tint(KOKColor.chromeTextSecondary)
+        .tint(toolbarInk)
         .padding(.vertical, 5)
         .fixedSize()
         .help("翻译方向：\(viewModel.direction.title)")
@@ -385,7 +391,7 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                         MessageRow(
-                            message: message,
+                            message: message, standalone: standalone,
                             // 只有「正在流式的那一条」才算流式：否则一有请求在跑，
                             // 历史消息上的复制 / 替换按钮会全部消失
                             isStreaming: viewModel.isStreaming && index == messages.count - 1,
@@ -414,9 +420,11 @@ struct ChatView: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
-                    KOKLightScrollKnobSetter()
-                        .frame(width: 0, height: 0)
-                        .accessibilityHidden(true)
+                    if !standalone {
+                        KOKLightScrollKnobSetter()
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .scrollIndicators(.visible, axes: .vertical)
@@ -460,7 +468,7 @@ struct ChatView: View {
             .overlay(alignment: .bottom) {
                 if showsBottomFade {
                     LinearGradient(
-                        colors: [.clear, KOKColor.chromeScrim],
+                        colors: [.clear, standalone ? KOKColor.readingPaper : KOKColor.chromeScrim],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -881,6 +889,8 @@ private struct KOKLightScrollKnobSetter: NSViewRepresentable {
 
 struct MessageRow: View {
     let message: ChatMessage
+    var standalone = false
+    @Environment(\.colorScheme) private var appearance
     let isStreaming: Bool
     let failure: TranslationCard.Failure?
     /// 当前动作的结果卡片（历史翻译卡片只保留复制 / 重译）
@@ -989,11 +999,9 @@ struct MessageRow: View {
                         isSpeakingSource: isSpeakingSource, isSpeakingResult: isSpeakingResult,
                         failure: failure, onCopy: { copy(message.content) }, copied: copied,
                         onReplace: onReplace, onAskFollowUp: onAskFollowUp, onRetranslate: onRetranslate,
-                        onSpeakSource: onSpeakSource, onSpeakResult: onSpeakResult
+                        onSpeakSource: onSpeakSource, onSpeakResult: onSpeakResult, standalone: standalone
                     )
-                        // 变换卡片和其他消息体一样坐在深色面板上：
-                        // 浅色外观下必须钉死深色，否则会刷出一张白卡片。
-                        .environment(\.colorScheme, .dark)
+                    .environment(\.colorScheme, standalone ? appearance : .dark)
                 } else {
                     assistantRow
                         .environment(\.colorScheme, .dark)

@@ -70,6 +70,58 @@ final class TranslationFlowTests: XCTestCase {
 
     // MARK: - #9 卡片不堆积
 
+    func testSettingsDirectionChangeDoesNotResendSelection() async throws {
+        let calls = Counter()
+        viewModel.transformStreamProvider = { _, _, _ in
+            calls.increment()
+            return AsyncThrowingStream { $0.yield("示例"); $0.finish() }
+        }
+        XCTAssertTrue(viewModel.runTransform(text: "sample", action: .translate))
+        try await waitUntil { !self.viewModel.isStreaming }
+        let card = viewModel.currentTransformCardId
+        let direction = try XCTUnwrap(TranslateDirection.allCases.first { $0 != .auto })
+        viewModel.setPreferredDirection(direction)
+        await Task.yield()
+        XCTAssertEqual(viewModel.direction, direction)
+        XCTAssertEqual(viewModel.currentTransformCardId, card)
+        XCTAssertEqual(calls.value, 1)
+    }
+
+    func testCancelledBeforeSchedulingNeverCallsProvider() async throws {
+        let calls = Counter()
+        viewModel.transformStreamProvider = { _, _, _ in
+            calls.increment()
+            return AsyncThrowingStream { $0.yield("完成"); $0.finish() }
+        }
+        for _ in 0..<30 {
+            XCTAssertTrue(viewModel.runTransform(text: "cancelled", action: .translate))
+            viewModel.stop()
+        }
+        XCTAssertTrue(viewModel.runTransform(text: "latest", action: .translate))
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(calls.value, 1)
+        XCTAssertEqual(viewModel.history.map(\.outputText), ["完成"])
+    }
+
+    func testBurstReplacesInFlightRequestsAndIgnoresLateResults() async throws {
+        var channels: [AsyncThrowingStream<String, Error>.Continuation] = []
+        viewModel.transformStreamProvider = { _, _, _ in
+            let pair = AsyncThrowingStream<String, Error>.makeStream()
+            channels.append(pair.continuation)
+            return pair.stream
+        }
+        for i in 0..<30 {
+            XCTAssertTrue(viewModel.runTransform(text: "request-\(i)", action: .translate))
+            try await waitUntil { channels.count == i + 1 }
+        }
+        for channel in channels.dropLast().reversed() { channel.yield("过期"); channel.finish() }
+        channels.last?.yield("最终结果")
+        channels.last?.finish()
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(viewModel.displayedMessages.map(\.content), ["最终结果"])
+        XCTAssertEqual(viewModel.history.map(\.outputText), ["最终结果"])
+    }
+
     func testConsecutiveTranslationsKeepCompletedCardsWhileShowingOnlyCurrent() async throws {
         viewModel.transformStreamProvider = { _, _, text in
             AsyncThrowingStream { continuation in

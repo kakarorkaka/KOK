@@ -42,8 +42,59 @@ enum VoiceTypingPhase: Equatable {
 }
 
 enum VoiceTypingHUDMetrics {
-    static let width: CGFloat = 380
-    static let minHeight: CGFloat = 96
+    static let width: CGFloat = 344
+    static let minHeight: CGFloat = 88
+    /// 最多六行正文；再长的转写只展示最新片段，避免预览高于屏幕或被窗口裁掉。
+    static let maxHeight: CGFloat = 212
+    static let maxMessageLines = 6
+    static let cornerRadius: CGFloat = 22
+    static let horizontalPadding: CGFloat = 14
+    static let verticalPadding: CGFloat = 12
+    static let iconSlotSize: CGFloat = 28
+    static let targetMaxWidth: CGFloat = 140
+}
+
+/// 真实输入电平到音量条高度的唯一映射；HUD 不自行生成节奏或假波形。
+enum VoiceTypingHUDAudioLevel {
+    private static let minimumVisualLevel: CGFloat = 0.18
+
+    static func normalized(_ level: CGFloat) -> CGFloat {
+        guard level.isFinite else { return 0 }
+        return min(1, max(0, level))
+    }
+
+    static func barHeights(
+        level: CGFloat,
+        count: Int = 5,
+        maxHeight: CGFloat = 24
+    ) -> [CGFloat] {
+        guard count > 0, maxHeight > 0 else { return [] }
+        let normalizedLevel = normalized(level)
+        let center = CGFloat(max(count - 1, 1)) / 2
+        return (0..<count).map { index in
+            let distance = abs(CGFloat(index) - center) / center
+            let centerBoost = 1 - 0.58 * distance
+            let visualLevel = max(minimumVisualLevel, normalizedLevel)
+            return max(3, maxHeight * centerBoost * visualLevel)
+        }
+    }
+}
+
+enum VoiceTypingHUDAccessibility {
+    static func label(status: String, primary: String) -> String {
+        [status, primary].filter { !$0.isEmpty }.joined(separator: "，")
+    }
+
+    static func value(hint: String, targetAppName: String) -> String {
+        var parts: [String] = []
+        if !hint.isEmpty { parts.append(hint) }
+        if !targetAppName.isEmpty { parts.append("目标 \(targetAppName)") }
+        return parts.joined(separator: "，")
+    }
+
+    static func announcementKey(phase: VoiceTypingPhase, interrupted: Bool) -> String {
+        interrupted ? "识别中断" : phase.title
+    }
 }
 
 @MainActor
@@ -62,13 +113,15 @@ struct VoiceTypingHUDView: View {
     /// 转写变长时把内容高度报给面板，窗口跟着长高，避免只显示三行。
     var onHeightChange: ((CGFloat) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lastAnnouncedPhase: VoiceTypingPhase = .idle
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var lastAnnouncementKey = ""
 
     private var interrupted: Bool {
         (model.phase == .listening || model.phase == .transcribing) && voice.errorMessage != nil
     }
 
     private var iconName: String {
+        if interrupted { return "exclamationmark.triangle.fill" }
         switch model.phase {
         case .requestingPermission: return "bell.badge"
         case .preparing: return "hourglass"
@@ -82,13 +135,31 @@ struct VoiceTypingHUDView: View {
         }
     }
 
-    private var iconColor: Color {
+    private var statusColor: Color {
+        if interrupted { return KOKColor.warning }
         switch model.phase {
         case .done: return KOKColor.success
         case .failed, .requestingPermission: return KOKColor.warning
         case .listening: return KOKColor.recording
-        default: return KOKColor.inkSecondary
+        default: return secondaryInk
         }
+    }
+
+    private var primaryInk: Color {
+        Color(nsColor: .labelColor)
+    }
+
+    private var secondaryInk: Color {
+        Color(nsColor: .secondaryLabelColor)
+    }
+
+    private var primaryTextColor: Color {
+        model.phase == .listening && voice.transcript.isEmpty ? secondaryInk : primaryInk
+    }
+
+    /// 音量条直接读取识别服务发布的实际电平，并在这里统一截断异常值。
+    var displayedAudioLevel: CGFloat {
+        VoiceTypingHUDAudioLevel.normalized(voice.audioLevel)
     }
 
     private var primaryText: String {
@@ -158,9 +229,36 @@ struct VoiceTypingHUDView: View {
         return "\(subtitleText)\(target)"
     }
 
+    private var accessibleLabel: String {
+        VoiceTypingHUDAccessibility.label(status: statusTitle, primary: primaryText)
+    }
+
+    private var accessibleValue: String {
+        VoiceTypingHUDAccessibility.value(
+            hint: hintText,
+            targetAppName: model.targetAppName
+        )
+    }
+
     private func announceIfNeeded(_ phase: VoiceTypingPhase) {
-        guard phase != lastAnnouncedPhase else { return }
-        lastAnnouncedPhase = phase
+        let key = VoiceTypingHUDAccessibility.announcementKey(
+            phase: phase,
+            interrupted: interrupted
+        )
+        guard !key.isEmpty else {
+            lastAnnouncementKey = ""
+            return
+        }
+        guard key != lastAnnouncementKey else { return }
+        lastAnnouncementKey = key
+
+        if interrupted {
+            let target = model.targetAppName.isEmpty ? "" : "目标 \(model.targetAppName)"
+            let parts = [statusTitle, hintText, target].filter { !$0.isEmpty }
+            KOKAccessibility.announce(parts.joined(separator: "。"))
+            return
+        }
+
         switch phase {
         case .idle:
             break
@@ -176,98 +274,149 @@ struct VoiceTypingHUDView: View {
     /// 只为 HUD 预览限长，保留最新的一段；实际插入的仍是完整转写。
     private var visibleTranscript: String {
         let text = voice.transcript
-        guard text.count > 220 else { return text }
-        return "…" + String(text.suffix(220))
+        let tail = text.suffix(220)
+        return tail.startIndex == text.startIndex ? text : "…" + tail
     }
 
-    @ViewBuilder
-    private var statusIndicator: some View {
-        if interrupted {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(KOKColor.warning)
-        } else if model.phase == .listening {
-            Circle()
-                .fill(KOKColor.recording)
-                .frame(width: 6, height: 6)
-                .shadow(color: KOKColor.recording.opacity(0.35), radius: 3)
-                .transition(.opacity)
-        } else {
-            Image(systemName: iconName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(iconColor)
-                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-                .transition(.opacity)
-        }
+    private var surfaceShape: RoundedRectangle {
+        RoundedRectangle(
+            cornerRadius: VoiceTypingHUDMetrics.cornerRadius,
+            style: .continuous
+        )
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .center, spacing: 11) {
-                if model.phase == .listening && !interrupted {
-                    KOKWaveform(
-                        level: voice.audioLevel,
-                        bars: 7,
-                        barWidth: 3.5,
-                        maxHeight: 34,
-                        spacing: 3,
-                        color: KOKColor.recording
+        HStack(alignment: .top, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        Color.primary.opacity(
+                            colorSchemeContrast == .increased ? 0.12 : 0.06
+                        )
                     )
+
+                if model.phase == .listening && !interrupted {
+                    VoiceTypingHUDLevelMeter(level: displayedAudioLevel)
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: iconName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(statusColor)
+                        .contentTransition(
+                            reduceMotion ? .opacity : .symbolEffect(.replace)
+                        )
+                        .transition(.opacity)
+                }
+            }
+            .frame(
+                width: VoiceTypingHUDMetrics.iconSlotSize,
+                height: VoiceTypingHUDMetrics.iconSlotSize
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(statusTitle.isEmpty ? " " : statusTitle)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .contentTransition(.opacity)
+
+                    Spacer(minLength: 4)
+
+                    if !model.targetAppName.isEmpty {
+                        Text("→ \(model.targetAppName)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(
+                                maxWidth: VoiceTypingHUDMetrics.targetMaxWidth,
+                                alignment: .trailing
+                            )
+                            .contentTransition(.opacity)
+                    }
                 }
 
-                Text(primaryText)
+                Text(primaryText.isEmpty ? " " : primaryText)
                     .font(KOKType.hud)
                     .lineSpacing(2)
-                    .foregroundStyle(model.phase == .listening && voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(primaryTextColor)
+                    .lineLimit(VoiceTypingHUDMetrics.maxMessageLines)
+                    .truncationMode(.head)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(14)
-                    .truncationMode(.head)
                     .contentTransition(.opacity)
-            }
 
-            HStack(spacing: 6) {
-                statusIndicator
-                Text(subtitleText)
+                Text(hintText.isEmpty ? " " : hintText)
                     .font(KOKType.label)
-                    .foregroundStyle(KOKColor.inkSecondary)
+                    .foregroundStyle(secondaryInk)
                     .lineLimit(1)
-                    .layoutPriority(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentTransition(.opacity)
-
-                Spacer(minLength: 8)
-
-                if !model.targetAppName.isEmpty {
-                    Text("→ \(model.targetAppName)")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(KOKColor.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .contentTransition(.opacity)
-                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 13)
-        .padding(.bottom, 12)
+        .padding(.horizontal, VoiceTypingHUDMetrics.horizontalPadding)
+        .padding(.vertical, VoiceTypingHUDMetrics.verticalPadding)
         .frame(width: VoiceTypingHUDMetrics.width)
-        .frame(minHeight: VoiceTypingHUDMetrics.minHeight, alignment: .topLeading)
+        .frame(
+            minHeight: VoiceTypingHUDMetrics.minHeight,
+            maxHeight: VoiceTypingHUDMetrics.maxHeight,
+            alignment: .topLeading
+        )
+        // 在限高外取理想尺寸，否则旧窗口的高度会反过来限制测量，导致长转写无法撑开面板。
         .fixedSize(horizontal: false, vertical: true)
-        .background {
-            KOKWarmGlassBackground(cornerRadius: 32)
+        .background(.regularMaterial, in: surfaceShape)
+        .overlay {
+            surfaceShape.strokeBorder(
+                Color.primary.opacity(colorSchemeContrast == .increased ? 0.32 : 0.10),
+                lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+            )
         }
-        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .clipShape(surfaceShape)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(primaryText)
-        .accessibilityValue(accessibilitySummary)
+        .accessibilityLabel(accessibleLabel)
+        .accessibilityValue(accessibleValue)
         .accessibilityAddTraits(.updatesFrequently)
         .kokAnimation(KOKMotion.state, value: model.phase)
         .onAppear { announceIfNeeded(model.phase) }
         .onChange(of: model.phase) { _, newPhase in announceIfNeeded(newPhase) }
+        .onChange(of: interrupted) { _, _ in announceIfNeeded(model.phase) }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { _, height in
             onHeightChange?(height)
         }
+    }
+}
+
+private struct VoiceTypingHUDLevelMeter: View {
+    let level: CGFloat
+
+    private let barWidth: CGFloat = 2.5
+    private let spacing: CGFloat = 2.5
+
+    var body: some View {
+        let normalizedLevel = VoiceTypingHUDAudioLevel.normalized(level)
+        let heights = VoiceTypingHUDAudioLevel.barHeights(level: normalizedLevel)
+
+        HStack(alignment: .center, spacing: spacing) {
+            ForEach(heights.indices, id: \.self) { index in
+                Capsule()
+                    .fill(KOKColor.recording)
+                    .frame(width: barWidth, height: heights[index])
+            }
+        }
+        .frame(
+            width: CGFloat(heights.count) * barWidth
+                + CGFloat(max(heights.count - 1, 0)) * spacing,
+            height: 24
+        )
+        .kokAnimation(KOKMotion.feedback, value: normalizedLevel)
+        .accessibilityHidden(true)
     }
 }
 

@@ -212,6 +212,52 @@ final class DesignContrastTests: XCTestCase {
         }
     }
 
+    func testTranslationOverflowUsesRealLineHeightAndAvailableWidth() throws {
+        func measured(_ value: String, width: CGFloat) throws -> Bool {
+            let source = Text(verbatim: value).font(KOKType.body).lineSpacing(3)
+            let layout = TranslationPreviewLayout {
+                source.lineLimit(TranslationPreviewLayout.lines)
+                source.lineLimit(TranslationPreviewLayout.lines + 1)
+            }
+            let host = NSHostingView(rootView: layout.frame(width: width))
+            Self.retainedHosts.append(host)
+            return host.fittingSize.height > 0.5
+        }
+        XCTAssertFalse(try measured("Could we move the meeting to Friday?", width: 320))
+        XCTAssertFalse(try measured("一\n二\n三", width: 320))
+        XCTAssertTrue(try measured("一\n二\n三\n四", width: 320))
+        let sentence = String(repeating: "短句和英文 mixed ", count: 7)
+        XCTAssertTrue(try measured(sentence, width: 155))
+        XCTAssertFalse(try measured(sentence, width: 660))
+    }
+
+    func testFlowPreviewsWithSyntheticContent() throws {
+        func snapshot<V: View>(_ view: V, _ name: String, _ width: Int, _ height: Int) throws {
+            let rep = try XCTUnwrap(renderHosted(view, size: CGSize(width: width, height: height)))
+            if let folder = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent("flow-\(name).png")
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            }
+        }
+        let model = ChatViewModel()
+        model.activeAction = .translate
+        model.messages = [ChatMessage(role: .assistant, parts: [.text("请求超时后，请用同一个幂等键重试。服务器会识别重复请求，不会重复执行已完成的操作。")],
+            transformSource: "When a request times out, retry it with the same idempotency key. The server uses this key to detect duplicate requests. If the first request succeeded, the operation will not be processed again.", transformActionId: ChatAction.translate.rawValue)]
+        model.adoptLatestTransformCardAsCurrent()
+        try snapshot(ChatView(viewModel: model).environment(\.colorScheme, .light), "long", 408, 320)
+        for phase in [VoiceTypingPhase.listening, .polishing, .failed, .done] {
+            let hud = VoiceTypingHUDModel()
+            hud.phase = phase
+            hud.targetAppName = "备忘录"
+            hud.finishHint = phase == .listening ? "再按 Fn 结束" : ""
+            hud.message = "输入位置已变化，文字已保留在 KoK。"
+            let service = VoiceInputService()
+            service.debugConfigure(transcript: "周五之前先跑测试，不要发布。", level: 0.7)
+            try snapshot(VoiceTypingHUDView(model: hud, voice: service).environment(\.colorScheme, .dark), "hud-\(phase)", 344, 96)
+        }
+        try snapshot(OnboardingView(onOpenSettings: { _ in }, onDismiss: {}), "welcome", 360, 370)
+    }
+
     func testSettingsTabsRenderWithoutCrashing() throws {
         if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
             let router = SettingsRouter.shared
@@ -222,6 +268,13 @@ final class DesignContrastTests: XCTestCase {
                                                  size: CGSize(width: 1080, height: 720)))
             let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
             try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("settings-general.png"))
+            for task in SettingsTask.allCases {
+                router.task = task
+                let page = try XCTUnwrap(renderHosted(SettingsView().environment(\.colorScheme, .light),
+                                                       size: CGSize(width: 940, height: 650)))
+                try XCTUnwrap(page.representation(using: .png, properties: [:])).write(
+                    to: URL(fileURLWithPath: directory).appendingPathComponent("settings-\(task.rawValue).png"))
+            }
         }
         let tabs: [(String, AnyView)] = [
             (SettingsTab.general.title, AnyView(GeneralSettingsPage())),
@@ -229,6 +282,8 @@ final class DesignContrastTests: XCTestCase {
             (SettingsTab.models.title, AnyView(ModelConfigPage())),
             (SettingsTab.personal.title, AnyView(PersonalDataPage())),
             (SettingsTab.advanced.title, AnyView(AdvancedSettingsTab())),
+            (SettingsTask.translation.title, AnyView(TranslationSettingsPage())),
+            (SettingsTask.voiceInput.title, AnyView(VoiceInputSettingsPage())),
         ]
         for (name, view) in tabs {
             let rep = renderHosted(view, size: CGSize(width: 900, height: 700))

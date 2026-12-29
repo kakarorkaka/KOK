@@ -7,12 +7,71 @@ struct GeneralSettingsPage: View {
             SettingsSectionHeader("启动")
             SettingsCard { LaunchAtLoginRow() }
         }
-        .onAppear {
-            VoiceShortcutManager.shared.ensureRunning()
+        .keepsVoiceInputShortcutRunning()
+    }
+}
+
+// MARK: - 快捷任务
+
+/// 「翻译」任务页：最常改的翻译快捷键与翻译服务放在一起。
+/// 提示词、服务商接口等技术配置仍在「服务」与「通用」里，旧入口照常可达。
+struct TranslationSettingsPage: View {
+    var body: some View {
+        SettingsPage(SettingsTask.translation.title) {
+            TranslationShortcutSection()
+            SettingsSectionHeader("翻译方向")
+            SettingsCard { TranslationDirectionRow(model: ChatPanelController.shared.viewModel) }
+
+            SettingsSectionHeader("翻译服务", actionTitle: "管理服务商…") {
+                SettingsRouter.shared.tab = .models
+            }
+            SettingsCard { TranslationServiceRow() }
+            SettingsNote("下次翻译时，选中文字会发给所选服务。更改方向不会重新发送当前原文。")
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            VoiceShortcutManager.shared.ensureRunning()
+    }
+}
+
+private struct TranslationDirectionRow: View {
+    @ObservedObject var model: ChatViewModel
+
+    var body: some View {
+        SettingsRow("目标语言", subtitle: model.direction == .auto ? "中文译成英文，其他语言译成中文" : nil) {
+            Picker("目标语言", selection: Binding(get: { model.direction }, set: model.setPreferredDirection)) {
+                ForEach(TranslateDirection.allCases) { direction in
+                    Text(direction.title).tag(direction)
+                }
+            }
+            .labelsHidden().fixedSize().accessibilityLabel("目标语言")
         }
+    }
+}
+
+/// 「语音输入」任务页：启用、快捷键、整理开关与选项、识别和整理服务都在这一页。
+struct VoiceInputSettingsPage: View {
+    @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
+    @AppStorage("voice_typing_polish") private var polish = true
+
+    var body: some View {
+        SettingsPage(SettingsTask.voiceInput.title) {
+            SettingsSectionHeader(
+                "输入与整理",
+                hint: voiceShortcuts.shortcut.isEnabled ? "快捷键 \(voiceShortcuts.shortcut.displayString)" : "已停用"
+            )
+            VoiceBehaviorCard()
+
+            SettingsSectionHeader("识别服务", actionTitle: "管理服务商…") {
+                SettingsRouter.shared.tab = .models
+            }
+            SettingsCard { VoiceRecognitionSelectionRow() }
+            VoiceRecognitionConfiguration()
+
+            if polish {
+                SettingsSectionHeader("整理服务")
+                SettingsCard { VoiceCleanupServiceRow() }
+                SettingsNote("整理时，识别出的文字会发给所选整理服务。关闭「整理语音输入」即可跳过。")
+            }
+        }
+        .keepsVoiceInputShortcutRunning()
     }
 }
 

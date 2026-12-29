@@ -636,10 +636,23 @@ final class ChatViewModel: ObservableObject {
         activeStreamId = streamId
         let startedAt = Date()
         
+        let requestStart = ProcessInfo.processInfo.systemUptime
         transformTask?.cancel()
         transformTask = Task { [weak self] in
-            guard let self else { return }
+            // 同一轮事件里可能被下一次划词或 Esc 取消；不要让过期请求先出站再丢弃结果。
+            guard let self, !Task.isCancelled, self.activeStreamId == streamId else { return }
             var received = false
+            var firstText: TimeInterval?
+            var outcome = SessionDiagnostics.Outcome.cancelled
+            defer {
+                if action == .translate {
+                    if outcome == .cancelled, let state = self.messages.last(where: { $0.id == cardId })?.transformState {
+                        if state == .failed { outcome = .failed }
+                        if state == .truncated { outcome = .interrupted }
+                    }
+                    SessionDiagnostics.shared.record(.translation, outcome, seconds: firstText)
+                }
+            }
             
             // 变换路径自己的看门狗：服务端无响应时别让卡片一直转圈
             let watchdog = Task { [weak self] in
@@ -690,6 +703,9 @@ final class ChatViewModel: ObservableObject {
                 
                 for try await chunk in chunks {
                     if Task.isCancelled { break }
+                    if firstText == nil, !chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        firstText = ProcessInfo.processInfo.systemUptime - requestStart
+                    }
                     received = true
                     self.lastStreamActivity = Date()
                     self.append(chunk, to: cardId)
@@ -702,6 +718,7 @@ final class ChatViewModel: ObservableObject {
                     let message = ServiceError.emptyResponse(config.name).localizedDescription
                     self.setError(message, action: .retry)
                     self.markTransformFailed(cardId: cardId, message: ConversationArchive.FailureNote.empty)
+                    outcome = .empty
                     self.recordUsage(.translateFailed, since: startedAt)
                     self.retryable = .transform(text: text, action: action)
                     self.runningTransformCardId = nil
@@ -723,7 +740,10 @@ final class ChatViewModel: ObservableObject {
                 // 被看门狗取消时保留它设下的 retryable：取消后的收尾不能把「重试」抹掉
                 if !Task.isCancelled { self.retryable = nil }
                 self.runningTransformCardId = nil
-                if !Task.isCancelled { self.recordUsage(.translateCompleted, since: startedAt) }
+                if !Task.isCancelled {
+                    outcome = .completed
+                    self.recordUsage(.translateCompleted, since: startedAt)
+                }
                 
                 // 成功收尾不会再改 messages，所以 $messages 的防抖不会自己落盘。
                 // 如果最后一段内容与「流真正结束」隔了超过 800ms，那次待落盘读到的还是
@@ -750,6 +770,7 @@ final class ChatViewModel: ObservableObject {
                         )
                     }
                     self.markTransformFailed(cardId: cardId, message: ConversationArchive.FailureNote.generic)
+                    outcome = firstText == nil ? .failed : .interrupted
                     self.retryable = .transform(text: text, action: action)
                     self.recordUsage(.translateFailed, since: startedAt)
                 }
@@ -841,13 +862,16 @@ final class ChatViewModel: ObservableObject {
         }
     }
     
-    /// 换方向：有当前翻译卡片就按新方向重译；没有就只提示下次生效。
-    /// 两种情况都给一条明确反馈——原先切完方向界面上什么都不变，只有菜单标题里
-    /// 几个灰色小字跟着换。
-    func selectDirection(_ newDirection: TranslateDirection) {
+    /// 在设置页改偏好不重发选区，只有浮窗里的显式方向切换会立即重译。
+    func setPreferredDirection(_ newDirection: TranslateDirection) {
         guard direction != newDirection else { return }
         direction = newDirection
         UserDefaults.standard.set(newDirection.rawValue, forKey: directionKey)
+    }
+
+    func selectDirection(_ newDirection: TranslateDirection) {
+        guard direction != newDirection else { return }
+        setPreferredDirection(newDirection)
         
         guard let card = currentTransformCard,
               card.transformAction == .translate,
@@ -908,7 +932,7 @@ final class ChatViewModel: ObservableObject {
     /// 把一段文字写回来源 App 的当前位置。
     ///
     /// 真正的粘贴交给 `WriteBack`：面板先让开，目标 App 回到前台之后才粘，
-    /// 剪贴板用完还回去。失败一律「文字留在剪贴板 + 一句能照做的提示」，
+    /// 剪贴板用完还回去。失败时只有剪贴板未变才复制兜底，
     /// 绝不出现「界面说写回了，其实没写进去」。
     private func writeBack(
         _ text: String,
@@ -928,10 +952,11 @@ final class ChatViewModel: ObservableObject {
         Diagnostics.log("writeback: 准备写回 \(target.localizedName ?? "?")  长度=\(text.count)")
 
         // 面板先让位，再激活来源 App；否则面板仍持有 key window，激活可能失败
+        let pasteboard = self.pasteboard
+        let originalVersion = pasteboard.changeCount
         writingBack = true
         onRequestHide?()
 
-        let pasteboard = self.pasteboard
         writeBackTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -941,6 +966,12 @@ final class ChatViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             let outcome = await writeBackProvider(text, origin, mode, pasteboard)
             guard !Task.isCancelled else { return }
+            if outcome != .written, pasteboard.changeCount != originalVersion {
+                setError("剪贴板已更新，未覆盖新内容。\(what)仍在 KoK，请手动复制。",
+                         action: outcome == .needsAccessibility ? .grantAccessibility : nil)
+                onNeedsForeground?()
+                return
+            }
             handleWriteBackOutcome(
                 outcome,
                 text: text,
@@ -951,7 +982,7 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    /// 写回失败时统一兜底：文字已经复制到剪贴板，提示要说清为什么没写进去。
+    /// 剪贴板未发生外部变更时的失败兜底。
     private func handleWriteBackOutcome(
         _ outcome: WriteBack.Outcome,
         text: String,
@@ -1915,7 +1946,7 @@ final class ChatViewModel: ObservableObject {
 
         streamTask = Task { [weak self] in
             defer { watchdog.cancel() }
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.activeStreamId == streamId else { return }
             var received = false
             do {
                 let chunks: AsyncThrowingStream<String, Error>

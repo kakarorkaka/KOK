@@ -4,6 +4,8 @@
 
 ## macOS 发布说明
 
+- [5.34](docs/release-notes-5.34.md)
+- [5.33](docs/release-notes-5.33.md)
 - [5.32](docs/release-notes-5.32.md)
 - [5.31](docs/release-notes-5.31.md)
 - [5.30](docs/release-notes-5.30.md)

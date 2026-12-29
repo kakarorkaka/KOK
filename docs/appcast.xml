@@ -3,6 +3,18 @@
   <channel>
     <title>KoK</title>
     <item>
+      <title>KoK 5.34</title>
+      <pubDate>Tue, 29 Dec 2026 17:10:17 GMT</pubDate>
+      <sparkle:version>73</sparkle:version>
+      <sparkle:shortVersionString>5.34</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <enclosure url="https://api.openvoice.top/updates/downloads/KoK-5.34.dmg"
+                 sparkle:version="73"
+                 sparkle:shortVersionString="5.34"
+                 type="application/octet-stream"
+                 sparkle:edSignature="d6jh8lnvfigxw3KNnGdCEY31pcR7EKvQvCA9zgdwG1aOtr7feC0ydiRxTX5Gv48N4BDqW6eIKOg8Bq587H5ICA==" length="7528161" />
+    </item>
+<item>
       <title>KoK 5.32</title>
       <pubDate>Tue, 29 Dec 2026 10:44:01 GMT</pubDate>
       <sparkle:version>71</sparkle:version>

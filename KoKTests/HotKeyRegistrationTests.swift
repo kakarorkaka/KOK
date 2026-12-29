@@ -32,6 +32,18 @@ final class HotKeyRegistrationTests: XCTestCase {
             self.key = key
             self.modifiers = modifiers
         }
+
+        /// 模拟系统派发热键：已暂停的 handle 不会再收到回调
+        /// （与 HotKeysController.handleCarbonEvent 里的 isPaused 判断一致）。
+        func pressDown() {
+            guard !isPaused else { return }
+            keyDownHandler?()
+        }
+
+        func pressUp() {
+            guard !isPaused else { return }
+            keyUpHandler?()
+        }
     }
 
     /// 回调里改的计数：闭包按值捕获局部变量，用引用类型才看得见改动。
@@ -57,10 +69,52 @@ final class HotKeyRegistrationTests: XCTestCase {
     /// 这些测试只需要一个活着的实例，所以让它们活到进程结束。
     private static var retainedManagers: [HotKeyManager] = []
 
+    /// HotKeyManager 的初始化和 register 会读写的 UserDefaults 键。
+    private static let hotKeyDefaultsKeys: [String] = {
+        var keys = HotKeyAction.allCases.flatMap { action in
+            [
+                "shortcut_\(action.rawValue)_keycode",
+                "shortcut_\(action.rawValue)_modifiers",
+            ]
+        }
+        keys += [
+            "shortcut_keycode",
+            "shortcut_modifiers",
+            "shortcut_defaults_version",
+            "shortcut_voiceTyping_keycode",
+            "shortcut_voiceTyping_modifiers",
+        ]
+        return keys
+    }()
+
     private func makeManager(_ system: FakeSystem) -> HotKeyManager {
         let manager = HotKeyManager(system: system)
         Self.retainedManagers.append(manager)
         return manager
+    }
+
+    /// 清空快捷键配置取得确定起点，结束后把测试开始时的值原样写回
+    /// （原本不存在的键也恢复为不存在）。
+    private func withIsolatedHotKeyDefaults(_ body: () throws -> Void) rethrows {
+        let defaults = UserDefaults.standard
+        var saved: [String: Any] = [:]
+        for key in Self.hotKeyDefaultsKeys {
+            if let value = defaults.object(forKey: key) {
+                saved[key] = value
+            }
+        }
+        defer {
+            for key in Self.hotKeyDefaultsKeys {
+                defaults.removeObject(forKey: key)
+            }
+            for (key, value) in saved {
+                defaults.set(value, forKey: key)
+            }
+        }
+        for key in Self.hotKeyDefaultsKeys {
+            defaults.removeObject(forKey: key)
+        }
+        try body()
     }
 
     // MARK: - 改完一个键，其它动作立即可用
@@ -155,6 +209,145 @@ final class HotKeyRegistrationTests: XCTestCase {
 
         manager.resume()
         XCTAssertEqual(system.made.filter(\.isPaused).count, 0)
+    }
+
+    // MARK: - 重新注册截图快捷键：旧 handle 退休，暂停/恢复只作用于当前 handle
+
+    func testReplacingScreenshotShortcutRetiresTheOldHandle() throws {
+        try withIsolatedHotKeyDefaults {
+            let system = FakeSystem()
+            let manager = makeManager(system)
+
+            let initial = try XCTUnwrap(manager.shortcut(for: .screenshot))
+            XCTAssertEqual(initial.displayString, "⌥C", "测试起点应是默认截图键")
+            let old = try XCTUnwrap(system.made.first {
+                $0.key.carbonKeyCode == initial.key.carbonKeyCode
+                    && $0.modifiers == initial.modifiers
+            })
+            XCTAssertFalse(old.isPaused, "替换前旧 handle 仍在册")
+
+            let downCount = CallCounter()
+            let upCount = CallCounter()
+            manager.handlers[.screenshot] = { downCount.fire() }
+            manager.releaseHandlers[.screenshot] = { upCount.fire() }
+
+            manager.register(.screenshot, key: .q, modifiers: [.option])
+            let replacement = try XCTUnwrap(system.made.last)
+            XCTAssertEqual(system.made.count, HotKeyAction.allCases.count + 1)
+            XCTAssertTrue(old.isPaused, "重新注册后旧 handle 必须从系统注销")
+            XCTAssertFalse(replacement.isPaused, "新 handle 必须立即生效")
+            XCTAssertEqual(manager.shortcut(for: .screenshot)?.displayString, "⌥Q")
+
+            old.pressDown()
+            old.pressUp()
+            XCTAssertEqual(downCount.count, 0, "旧 handle 的按下回调不能再触发")
+            XCTAssertEqual(upCount.count, 0, "旧 handle 的松开回调不能再触发")
+
+            manager.pause()
+            for handle in system.made {
+                handle.pressDown()
+                handle.pressUp()
+            }
+            XCTAssertEqual(downCount.count, 0, "暂停时按下不应响应")
+            XCTAssertEqual(upCount.count, 0, "暂停时松开不应响应")
+
+            manager.resume()
+            XCTAssertTrue(old.isPaused, "恢复不能把已被替换的旧 handle 重新注册回来")
+            for handle in system.made {
+                handle.pressDown()
+                handle.pressUp()
+            }
+            XCTAssertEqual(downCount.count, 1, "恢复后只有新键的按下回调响应")
+            XCTAssertEqual(upCount.count, 1, "恢复后只有新键的松开回调响应")
+        }
+    }
+
+    // MARK: - ⌥Q 保存后重建 manager 仍生效
+
+    func testSavedScreenshotShortcutSurvivesManagerRecreation() throws {
+        try withIsolatedHotKeyDefaults {
+            let firstSystem = FakeSystem()
+            let first = makeManager(firstSystem)
+
+            first.register(.screenshot, key: .q, modifiers: [.option])
+            XCTAssertEqual(first.shortcut(for: .screenshot)?.displayString, "⌥Q")
+
+            let defaults = UserDefaults.standard
+            XCTAssertEqual(
+                defaults.integer(forKey: "shortcut_screenshot_keycode"),
+                Int(Key.q.carbonKeyCode),
+                "注册后按键码应写入 UserDefaults"
+            )
+            XCTAssertEqual(
+                defaults.integer(forKey: "shortcut_screenshot_modifiers"),
+                Int(NSEvent.ModifierFlags.option.intersection(.deviceIndependentFlagsMask).rawValue),
+                "注册后修饰键应写入 UserDefaults"
+            )
+
+            let secondSystem = FakeSystem()
+            let recreated = makeManager(secondSystem)
+            let restored = try XCTUnwrap(recreated.shortcut(for: .screenshot))
+            XCTAssertEqual(restored.displayString, "⌥Q", "重新创建 manager 后应读回保存的 ⌥Q")
+            XCTAssertEqual(restored.key.carbonKeyCode, Key.q.carbonKeyCode)
+            XCTAssertEqual(
+                restored.modifiers.intersection(.deviceIndependentFlagsMask),
+                [.option]
+            )
+            XCTAssertEqual(secondSystem.made.count, HotKeyAction.allCases.count)
+            let restoredHandle = try XCTUnwrap(secondSystem.made.first {
+                $0.key.carbonKeyCode == Key.q.carbonKeyCode
+                    && $0.modifiers.intersection(.deviceIndependentFlagsMask) == [.option]
+            })
+            XCTAssertFalse(restoredHandle.isPaused, "重建后保存的快捷键应在册")
+        }
+    }
+
+    func testScreenshotCannotStealCloseOrQuitOrBeChangedByOtherRecorders() {
+        withIsolatedHotKeyDefaults {
+            let system = FakeSystem()
+            let manager = makeManager(system)
+            manager.register(.screenshot, key: .q, modifiers: [.option])
+            for key in [Key.q, .w] {
+                guard case .rejected = manager.assignShortcut(.screenshot, key: key, modifiers: .command) else {
+                    return XCTFail("不能让截图抢走关闭和退出")
+                }
+            }
+            guard case .rejected = manager.assignShortcut(.translate, key: .q, modifiers: .option) else {
+                return XCTFail("另一项快捷键不能改变截图键")
+            }
+            XCTAssertEqual(manager.shortcut(for: .screenshot)?.displayString, "⌥Q")
+            XCTAssertEqual(manager.shortcut(for: .translate)?.displayString, "⌘2")
+            UserDefaults.standard.set(Int(Key.w.carbonKeyCode), forKey: "shortcut_screenshot_keycode")
+            UserDefaults.standard.set(Int(NSEvent.ModifierFlags.command.rawValue), forKey: "shortcut_screenshot_modifiers")
+            let restarted = FakeSystem()
+            let restored = makeManager(restarted)
+            XCTAssertTrue(restored.conflictedActions.contains(.screenshot))
+            XCTAssertFalse(restarted.made.contains { $0.key == .w && $0.modifiers == .command })
+        }
+    }
+
+    func testShortcutCaptureOnlyAcceptsRealModifiersAndInitialKeyDown() throws {
+        func capture(_ flags: NSEvent.ModifierFlags, repeatKey: Bool = false) throws -> VoiceInputShortcut? {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: "œ", charactersIgnoringModifiers: "q",
+                isARepeat: repeatKey, keyCode: UInt16(Key.q.carbonKeyCode)))
+            return ShortcutRecordingSession.capture(event, allowFn: false)
+        }
+        XCTAssertEqual(try capture([.option, .capsLock]), .hotKey(.q, .option))
+        XCTAssertNil(try capture(.capsLock))
+        XCTAssertNil(try capture(.option, repeatKey: true))
+    }
+
+    func testScreenshotEscapeRoutesToVisibleOverlayWithoutStealingSaveSheet() {
+        func target(_ event: Int?, _ key: Int?, _ visible: [Int], saving: Bool = false) -> Int? {
+            ScreenshotOverlaySession.escapeTarget(eventView: event, keyView: key, visibleViews: visible, savePanelOpen: saving)
+        }
+        XCTAssertEqual(target(2, 1, [1, 2]), 2)
+        XCTAssertEqual(target(nil, 2, [1, 2]), 2)
+        XCTAssertEqual(target(1, nil, [2]), 2)
+        XCTAssertEqual(target(nil, nil, [1]), 1)
+        XCTAssertNil(target(nil, nil, []))
+        XCTAssertNil(target(1, 1, [1], saving: true))
     }
 
     func testReassigningToAnOccupiedCombinationSwapsInsteadOfDuplicating() {

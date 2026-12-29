@@ -123,6 +123,7 @@ final class VoiceShortcutManager: ObservableObject {
             if let other = HotKeyManager.shared.shortcuts.first(where: {
                 $0.value.isSame(as: candidate)
             })?.key {
+                if other == .screenshot { return .conflict(other) }
                 if case .hotKey(let oldKey, let oldModifiers) = shortcut {
                     // 双方都有普通组合：直接交换，用户不需要再手工改另一个动作。
                     HotKeyManager.shared.register(other, key: oldKey, modifiers: oldModifiers)

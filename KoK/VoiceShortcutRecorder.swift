@@ -28,11 +28,6 @@ struct VoiceShortcutRecorder: View {
             .buttonStyle(KOKShortcutRecorderButtonStyle(isRecording: isRecording, isFocused: recorderFocused))
             .focusEffectDisabled()
             .focused($recorderFocused)
-            .background(
-                VoiceKeyMonitor(isRecording: $isRecording) { captured in
-                    commit(captured)
-                }
-            )
             .help("点击后直接按新的快捷键；也可以直接按 Fn")
             .accessibilityLabel(
                 isRecording
@@ -55,112 +50,32 @@ struct VoiceShortcutRecorder: View {
                     .fixedSize()
             }
         }
-        .onChange(of: isRecording) { _, recording in
-            if recording {
-                shortcuts.suspendTrigger()
-            } else {
-                shortcuts.resumeTrigger()
-            }
-        }
-        .task(id: isRecording) {
-            guard isRecording else { return }
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
-            guard !Task.isCancelled, isRecording else { return }
-            isRecording = false
-            notice = "没有录到快捷键，已保留原来的设置"
-        }
-        .onDisappear {
-            if isRecording {
-                isRecording = false
-                shortcuts.resumeTrigger()
-            }
-        }
+        .onDisappear { cancelRecording() }
     }
 
     private func startRecording() {
-        guard !isRecording else { return }
+        guard !isRecording, let window = NSApp.keyWindow else { return }
         notice = nil
+        ShortcutRecordingSession.shared.start(window: window, action: nil, onEnd: {
+            isRecording = false
+        }, onCapture: commit)
         isRecording = true
     }
 
     private func cancelRecording() {
-        isRecording = false
-        notice = nil
+        if isRecording { ShortcutRecordingSession.shared.cancel() }
     }
 
     private func commit(_ captured: VoiceInputShortcut) {
-        let result = shortcuts.update(captured)
-        DispatchQueue.main.async {
-            switch result {
-            case .applied(let swappedWith):
-                if let swappedWith {
-                    notice = "已与「\(swappedWith.title)」交换"
-                } else {
-                    notice = captured == .functionKey ? "已改为 Fn" : "已更新"
-                }
-            case .conflict(let other):
-                notice = "\(captured.displayString) 已用于「\(other.title)」，请先改它"
+        switch shortcuts.update(captured) {
+        case .applied(let swappedWith):
+            if let swappedWith {
+                notice = "已与「\(swappedWith.title)」交换"
+            } else {
+                notice = captured == .functionKey ? "已改为 Fn" : "已更新"
             }
-            isRecording = false
+        case .conflict(let other):
+            notice = "\(captured.displayString) 已用于「\(other.title)」，请先改它"
         }
-    }
-}
-
-private struct VoiceKeyMonitor: NSViewRepresentable {
-    @Binding var isRecording: Bool
-    let onCapture: (VoiceInputShortcut) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            view.window?.makeFirstResponder(view)
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        if let monitor = context.coordinator.monitor {
-            NSEvent.removeMonitor(monitor)
-            context.coordinator.monitor = nil
-        }
-        context.coordinator.fnWasDown = false
-        guard isRecording else { return }
-
-        nsView.window?.makeFirstResponder(nsView)
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown, .flagsChanged]
-        ) { event in
-            if event.type == .flagsChanged {
-                let fnDown = event.modifierFlags.contains(.function)
-                let justPressed = fnDown && !context.coordinator.fnWasDown
-                context.coordinator.fnWasDown = fnDown
-                let primary = event.modifierFlags.intersection([.shift, .control, .option, .command])
-                if justPressed, primary.isEmpty {
-                    DispatchQueue.main.async { onCapture(.functionKey) }
-                    return nil
-                }
-                return event
-            }
-
-            if event.keyCode == 53 {
-                DispatchQueue.main.async { isRecording = false }
-                return nil
-            }
-
-            let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
-            guard !modifiers.isEmpty,
-                  let key = Key(carbonKeyCode: UInt32(event.keyCode)) else {
-                return event
-            }
-            DispatchQueue.main.async { onCapture(.hotKey(key, modifiers)) }
-            return nil
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator {
-        var monitor: Any?
-        var fnWasDown = false
     }
 }

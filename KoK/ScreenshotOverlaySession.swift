@@ -16,6 +16,7 @@ final class ScreenshotOverlaySession {
     private var continuation: CheckedContinuation<ScreenshotOutcome, Error>?
     private var previousApp: NSRunningApplication?
     private var keyMonitor: Any?
+    private var inactiveEscapeMonitor: Any?
     private var pausedHotkeys = false
     private var isSavePanelOpen = false
     private var isFinished = false
@@ -40,6 +41,7 @@ final class ScreenshotOverlaySession {
         }
 
         previousApp = NSWorkspace.shared.frontmostApplication
+        ShortcutRecordingSession.shared.cancel()
         if !HotKeyManager.shared.isRecording {
             // 选区期间所有全局快捷键（含可自定义的语音输入）都停下来。
             VoiceShortcutManager.shared.suspendTrigger()
@@ -79,8 +81,17 @@ final class ScreenshotOverlaySession {
         }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let view = self.view(for: event.window) else { return event }
+            guard let self, !self.isFinished, !self.isSavePanelOpen else { return event }
+            if event.keyCode == 53 { return self.handleEscape(event) ? nil : event }
+            guard let view = self.view(for: event.window) else { return event }
             return view.handleKeyDown(event) ? nil : event
+        }
+        // 菜单栏应用的浮层可能可见却没有键盘焦点。仅在截图期间兜底，不请求额外权限。
+        if AXIsProcessTrusted() {
+            inactiveEscapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53, !NSApp.isActive else { return }
+                _ = self?.handleEscape(event)
+            }
         }
 
         let mouseLocation = NSEvent.mouseLocation
@@ -98,6 +109,23 @@ final class ScreenshotOverlaySession {
     private func view(for window: NSWindow?) -> ScreenshotOverlayView? {
         guard let window else { return nil }
         return views.first { $0.window === window }
+    }
+
+    private func handleEscape(_ event: NSEvent) -> Bool {
+        guard !isFinished, !isSavePanelOpen else { return false }
+        guard !event.isARepeat else { return true }
+        // 无窗口事件、工具栏获得焦点、或事件仍指向设置窗口时也要找到实际浮层。
+        let target = Self.escapeTarget(eventView: view(for: event.window), keyView: view(for: NSApp.keyWindow),
+                                       visibleViews: views.filter { $0.window?.isVisible == true },
+                                       savePanelOpen: isSavePanelOpen)
+        return target?.handleKeyDown(event) ?? false
+    }
+
+    static func escapeTarget<T: Equatable>(eventView: T?, keyView: T?, visibleViews: [T], savePanelOpen: Bool) -> T? {
+        guard !savePanelOpen else { return nil }
+        if let eventView, visibleViews.contains(eventView) { return eventView }
+        if let keyView, visibleViews.contains(keyView) { return keyView }
+        return visibleViews.first
     }
 
     // MARK: - 收尾
@@ -118,6 +146,10 @@ final class ScreenshotOverlaySession {
     }
 
     private func cleanup() {
+        if let inactiveEscapeMonitor {
+            NSEvent.removeMonitor(inactiveEscapeMonitor)
+            self.inactiveEscapeMonitor = nil
+        }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil

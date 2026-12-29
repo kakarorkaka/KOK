@@ -155,6 +155,10 @@ class HotKeyManager: ObservableObject {
     struct Shortcut {
         let key: Key
         let modifiers: NSEvent.ModifierFlags
+
+        var isReservedForWindow: Bool {
+            (key == .q || key == .w) && modifiers.intersection([.command, .option, .control, .shift]) == .command
+        }
         
         /// 只比较用户可感知的部分（忽略设备相关标志位）
         func isSame(as other: Shortcut) -> Bool {
@@ -233,20 +237,35 @@ class HotKeyManager: ObservableObject {
     
     /// 注册（或替换）某个动作的快捷键。旧实例释放时会自动注销。
     func register(_ action: HotKeyAction, key: Key, modifiers: NSEvent.ModifierFlags) {
-        let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+        let modifiers = modifiers.intersection([.command, .option, .control, .shift])
+        // 先注销再探测，避免重录同一组合时把自己当成冲突；废弃句柄不能再触发动作。
+        if let old = hotKeys.removeValue(forKey: action) {
+            old.keyDownHandler = nil
+            old.keyUpHandler = nil
+            old.isPaused = true
+        }
+        let shortcut = Shortcut(key: key, modifiers: modifiers)
+        if action == .screenshot && (shortcut.isReservedForWindow || modifiers.isEmpty || key == .escape) {
+            // 旧版误录的组合仅展示，不能抢占关闭、退出或裸按键，也不推测用户原本的选择。
+            shortcuts[action] = shortcut
+            conflictedActions.insert(action)
+            return
+        }
 
         // 先探一次：注册动作本身不会告诉我们「这个组合已经被别人占了」。
         let usable = system.isCombinationUsable(key: key, modifiers: modifiers)
         
         let hotKey = system.makeHotKey(key: key, modifiers: modifiers)
         
-        hotKey.keyDownHandler = { [weak self] in
-            self?.handlers[action]?()
+        hotKey.keyDownHandler = { [weak self, weak hotKey] in
+            guard let self, let hotKey, self.hotKeys[action] === hotKey, !hotKey.isPaused else { return }
+            self.handlers[action]?()
         }
         
         // 「按住说话」靠它判断松手
-        hotKey.keyUpHandler = { [weak self] in
-            self?.releaseHandlers[action]?()
+        hotKey.keyUpHandler = { [weak self, weak hotKey] in
+            guard let self, let hotKey, self.hotKeys[action] === hotKey, !hotKey.isPaused else { return }
+            self.releaseHandlers[action]?()
         }
         
         hotKeys[action] = hotKey
@@ -347,14 +366,14 @@ class HotKeyManager: ObservableObject {
     @discardableResult
     func applySuggestedAlternative(for action: HotKeyAction) -> Bool {
         guard let alternative = suggestedAlternative(for: action) else { return false }
-        assignShortcut(action, key: alternative.key, modifiers: alternative.modifiers)
-        return true
+        return assignShortcut(action, key: alternative.key, modifiers: alternative.modifiers) == .applied
     }
 
     enum ShortcutAssignment: Equatable {
         case applied
         case swapped(HotKeyAction)
         case swappedWithVoiceInput
+        case rejected(String)
     }
 
     /// 用户显式录制一个快捷键时调用：和 KoK 内其它动作撞键就直接交换，
@@ -365,11 +384,15 @@ class HotKeyManager: ObservableObject {
         key: Key,
         modifiers: NSEvent.ModifierFlags
     ) -> ShortcutAssignment {
-        let normalized = modifiers.intersection(.deviceIndependentFlagsMask)
+        let normalized = modifiers.intersection([.command, .option, .control, .shift])
         let candidate = Shortcut(key: key, modifiers: normalized)
+        if action == .screenshot && (candidate.isReservedForWindow || normalized.isEmpty || key == .escape) {
+            return .rejected("请换一个组合，保留关闭和退出快捷键")
+        }
 
         if let voice = VoiceShortcutManager.shared.hotKeyShortcut,
            voice.isSame(as: candidate) {
+            if action == .screenshot { return .rejected("该组合已用于语音输入") }
             if let previous = shortcuts[action] {
                 register(action, key: key, modifiers: normalized)
                 VoiceShortcutManager.shared.adoptHotKey(key: previous.key, modifiers: previous.modifiers)
@@ -378,6 +401,9 @@ class HotKeyManager: ObservableObject {
         }
 
         if let other = shortcuts.first(where: { $0.key != action && $0.value.isSame(as: candidate) })?.key {
+            if action == .screenshot || other == .screenshot {
+                return .rejected("该组合已用于「\(other.title)」，请换一个组合")
+            }
             if let previous = shortcuts[action] {
                 register(other, key: previous.key, modifiers: previous.modifiers)
             }

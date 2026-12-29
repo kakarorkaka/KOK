@@ -100,7 +100,7 @@ struct ShortcutActionRow: View {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(KOKColor.warning)
-                Text("快捷键已被占用")
+                Text(action == .screenshot ? "截图快捷键不可用，请重新录制" : "快捷键已被占用")
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)

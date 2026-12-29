@@ -200,7 +200,8 @@ class PanelController: NSObject, NSWindowDelegate {
         
         // Esc 关闭；其余快捷键交给子类（翻译卡片的 ⌘↩ / ⌘C / ⌘R）
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
+            guard let self, let panel = self.panel, panel.isKeyWindow,
+                  (event.window ?? NSApp.keyWindow) === panel, !ScreenshotCapture.isActive else { return event }
             // 选字期间 Esc / 回车 / 组合键归输入法，不能关闭面板或覆盖原文。
             if let editor = self.panel?.firstResponder as? NSTextView, editor.hasMarkedText() {
                 return event

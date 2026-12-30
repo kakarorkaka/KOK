@@ -46,7 +46,8 @@ public sealed class KoKApiClient : IDisposable
     public async IAsyncEnumerable<string> StreamAsync(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
+        bool requireCompletion = false)
     {
         if (config.Type == EngineType.DeepL)
         {
@@ -60,7 +61,7 @@ public sealed class KoKApiClient : IDisposable
         var yielded = false;
         Exception? error = null;
 
-        await using (var enumerator = StreamRawAsync(messages, config, cancellationToken).GetAsyncEnumerator(cancellationToken))
+        await using (var enumerator = StreamRawAsync(messages, config, cancellationToken, requireCompletion).GetAsyncEnumerator(cancellationToken))
         {
             while (true)
             {
@@ -97,7 +98,7 @@ public sealed class KoKApiClient : IDisposable
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        if (yielded)
+        if (yielded || requireCompletion)
         {
             throw error;
         }
@@ -137,7 +138,7 @@ public sealed class KoKApiClient : IDisposable
     private async IAsyncEnumerable<string> StreamRawAsync(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken, bool requireCompletion)
     {
         using var request = BuildRequest(messages, config, stream: true);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -169,6 +170,7 @@ public sealed class KoKApiClient : IDisposable
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
             using var reader = new StreamReader(stream, Encoding.UTF8);
+            var finished = false;
 
             while (true)
             {
@@ -193,6 +195,7 @@ public sealed class KoKApiClient : IDisposable
 
                 if (line is null)
                 {
+                    if (requireCompletion && !finished) throw new InvalidDataException("连接提前结束，结果不完整。请重试。");
                     break;
                 }
                 if (!line.StartsWith("data:", StringComparison.Ordinal))
@@ -222,6 +225,12 @@ public sealed class KoKApiClient : IDisposable
                         (int)response.StatusCode,
                         frame.Error,
                         includeRawDetail: false);
+                }
+                if (requireCompletion && !string.IsNullOrEmpty(frame.Finish))
+                {
+                    if (!string.Equals(frame.Finish, "stop", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("服务未正常完成，结果可能被截断。请缩短原文后重试。");
+                    finished = true;
                 }
                 if (!string.IsNullOrEmpty(frame.Text))
                 {

@@ -37,7 +37,8 @@ public sealed class TranslationService
         TranslateDirection direction,
         EngineConfig engine,
         string? promptTemplate,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
+        bool requireCompletion = false)
     {
         var target = direction.MakeTarget(text);
         if (engine.Type == EngineType.DeepL)
@@ -54,7 +55,7 @@ public sealed class TranslationService
 
         var messages = BuildMessages(text, direction, promptTemplate);
         await foreach (var chunk in _client
-                           .StreamAsync(messages, engine, cancellationToken)
+                           .StreamAsync(messages, engine, cancellationToken, requireCompletion)
                            .WithCancellation(cancellationToken)
                            .ConfigureAwait(false))
         {

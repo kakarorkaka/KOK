@@ -1,0 +1,50 @@
+<Window x:Class="KoK.Windows.Views.ActionPaletteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KoK Actions" Width="680" Height="660" MinWidth="560" MinHeight="520"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource KoKWindowBrush}" PreviewKeyDown="HandleKeys">
+    <Grid Margin="20,14,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="1.1*"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="1.3*"/><RowDefinition Height="Auto"/><RowDefinition Height="1.3*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,8">
+            <Button DockPanel.Dock="Right" Content="管理动作" Style="{StaticResource KoKGhostButton}" Click="Manage"/>
+            <Button x:Name="Dictate" DockPanel.Dock="Right" Content="说出原文" Style="{StaticResource KoKGhostButton}" Click="Speak"/>
+            <Button x:Name="Paste" DockPanel.Dock="Right" Content="粘贴" Style="{StaticResource KoKGhostButton}" Click="PasteText"/>
+            <TextBlock Text="原文" Style="{StaticResource KoKSectionTitle}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBox Grid.Row="1" x:Name="SourceBox" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10" VerticalContentAlignment="Top" AutomationProperties.Name="原文"/>
+        <StackPanel Grid.Row="2" Margin="0,12,0,6">
+            <TextBlock Text="搜索动作，或写一句临时要求" Style="{StaticResource KoKCaption}" Margin="0,0,0,5"/>
+            <DockPanel>
+                <Button x:Name="SpeakInstruction" DockPanel.Dock="Right" Content="说出要求" Style="{StaticResource KoKGhostButton}" Click="Speak"/>
+                <Button x:Name="Save" DockPanel.Dock="Right" Content="存为动作" Style="{StaticResource KoKGhostButton}" Click="SaveAction"/>
+                <TextBox x:Name="Query" AutomationProperties.Name="搜索动作或写临时要求"/>
+            </DockPanel>
+        </StackPanel>
+        <ListBox Grid.Row="3" x:Name="Choices" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
+                 AutomationProperties.Name="选择动作即执行" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate><DataTemplate>
+                <Button Style="{StaticResource KoKGhostButton}" HorizontalContentAlignment="Stretch" Click="SelectAction" ToolTip="{Binding Instruction}">
+                    <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Shortcut}" Style="{StaticResource KoKCaption}"/>
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </Button>
+            </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+        <DockPanel Grid.Row="4" Margin="0,8">
+            <Button x:Name="Stop" DockPanel.Dock="Right" Content="停止" Visibility="Collapsed" Click="StopRun" Style="{StaticResource KoKSecondaryButton}"/>
+            <TextBlock x:Name="Status" Text="点选动作运行 · ↑ ↓ 选择 · Enter 执行" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBox x:Name="Output" Grid.Row="5" Padding="10" IsReadOnly="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="动作结果"/>
+        <WrapPanel Grid.Row="6" Margin="0,12,0,8">
+            <Button x:Name="Copy" Content="复制" Style="{StaticResource KoKPrimaryButton}" Click="CopyResult"/>
+            <Button x:Name="Continue" Content="继续处理" Style="{StaticResource KoKSecondaryButton}" Margin="8,0" Click="ContinueResult"/>
+            <Button x:Name="Replace" Content="替换原处" Style="{StaticResource KoKSecondaryButton}" Click="ReplaceResult"/>
+            <Button Content="服务设置" Style="{StaticResource KoKGhostButton}" Click="Settings"/>
+        </WrapPanel>
+        <TextBlock Grid.Row="7" x:Name="Notice" TextWrapping="Wrap" Style="{StaticResource KoKHintText}"/>
+    </Grid>
+</Window>

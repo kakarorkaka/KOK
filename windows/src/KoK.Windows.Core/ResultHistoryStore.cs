@@ -28,6 +28,14 @@ public sealed class ResultHistoryStore
         }
     }
 
+    public IReadOnlyList<TranslationRecord> Search(string query)
+    {
+        query = query.Trim();
+        if (query.Length == 0) return Records;
+        return Records.Where(r => r.SourceText?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+            r.OutputText?.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToList();
+    }
+
     private void Load()
     {
         lock (_gate)

@@ -158,6 +158,11 @@ public partial class ScreenshotOcrWindow : Window
             : (Brush)FindResource("KoKInkSecondaryBrush");
     }
 
+    private void Actions_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(SourceBox.Text)) AppHost.Current?.OpenActions(SourceBox.Text);
+    }
+
     private void CopySourceButton_Click(object sender, RoutedEventArgs e)
     {
         InfoText.Text = ClipboardService.TrySetText(SourceBox.Text)

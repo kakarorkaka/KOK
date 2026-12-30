@@ -35,6 +35,7 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <DockPanel Grid.Row="0" Margin="2,0,0,6">
+                    <Button DockPanel.Dock="Right" Content="用动作处理" Style="{StaticResource KoKGhostButton}" Click="Actions_Click"/>
                     <Button DockPanel.Dock="Right" Content="复制原文"
                             Style="{StaticResource KoKGhostButton}"
                             Click="CopySourceButton_Click"/>

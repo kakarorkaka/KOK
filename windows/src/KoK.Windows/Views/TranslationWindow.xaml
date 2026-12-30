@@ -58,9 +58,14 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="原文" Style="{StaticResource KoKCaption}" Margin="2,0,0,4"/>
+                    <DockPanel Grid.Row="0" Margin="2,0,0,4">
+                        <Button x:Name="PasteButton" Content="粘贴并翻译" DockPanel.Dock="Right" Style="{StaticResource KoKGhostButton}" Visibility="Collapsed" Click="Paste_Click"/>
+                        <Button x:Name="ActionsButton" Content="用动作处理译文" DockPanel.Dock="Right" Style="{StaticResource KoKGhostButton}" Click="Actions_Click"/>
+                        <Button x:Name="AskButton" Content="追问" DockPanel.Dock="Right" Style="{StaticResource KoKGhostButton}" Click="Ask_Click"/>
+                        <TextBlock Text="原文" Style="{StaticResource KoKCaption}" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <Border Grid.Row="1" Style="{StaticResource KoKCard}" Padding="0" MaxHeight="118">
-                        <TextBox x:Name="SourceText" IsReadOnly="True" TextWrapping="Wrap"
+                        <TextBox x:Name="SourceText" IsReadOnly="True" TextWrapping="Wrap" PreviewKeyDown="Source_KeyDown"
                                  AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                                  Background="Transparent" BorderThickness="0"
                                  Margin="7,3,7,3" MaxHeight="112" Padding="3"/>

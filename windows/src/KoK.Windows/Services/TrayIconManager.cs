@@ -23,6 +23,10 @@ public sealed class TrayIconManager : IDisposable
         }
 
         var menu = new Forms.ContextMenuStrip();
+        var actions = new Forms.ToolStripMenuItem("动作菜单…");
+        actions.Click += (_, _) => _host.OpenActionSelection(Guid.Empty);
+        var manage = new Forms.ToolStripMenuItem("管理动作…");
+        manage.Click += (_, _) => _host.ManageActions();
         var translateItem = new Forms.ToolStripMenuItem("翻译选中文字");
         translateItem.Click += (_, _) => _ = _host.TriggerTranslateAsync();
         var askItem = new Forms.ToolStripMenuItem("打开提问");
@@ -35,12 +39,13 @@ public sealed class TrayIconManager : IDisposable
         screenshotItem.Click += (_, _) => _host.Screenshots.Start();
         var settingsItem = new Forms.ToolStripMenuItem("设置");
         settingsItem.Click += (_, _) => _host.OpenSettings();
-        var historyItem = new Forms.ToolStripMenuItem("最近翻译");
+        var historyItem = new Forms.ToolStripMenuItem("翻译与听写历史");
         historyItem.Click += (_, _) => _host.OpenHistory();
         var exitItem = new Forms.ToolStripMenuItem("退出");
         exitItem.Click += (_, _) => _host.Shutdown();
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
+            actions, manage, new Forms.ToolStripSeparator(),
             translateItem, askItem, voiceInputItem, voiceAskItem, screenshotItem,
             new Forms.ToolStripSeparator(),
             settingsItem, historyItem, new Forms.ToolStripSeparator(), exitItem

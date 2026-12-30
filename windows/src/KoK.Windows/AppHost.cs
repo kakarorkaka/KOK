@@ -12,12 +12,13 @@ namespace KoK.Windows;
 /// The Windows app deliberately keeps its own shell and settings storage while using
 /// the same provider, prompt and relay wire contracts as the macOS client.
 /// </summary>
-public sealed class AppHost : IDisposable
+public sealed partial class AppHost : IDisposable
 {
     public static AppHost? Current { get; private set; }
 
     public SettingsStore SettingsStore { get; }
     public ResultHistoryStore History { get; }
+    public ResultHistoryStore Dictations { get; }
     public KoKApiClient ApiClient { get; }
     public TranslationService TranslationService { get; }
     public GlobalHotkeyManager Hotkeys { get; }
@@ -45,12 +46,18 @@ public sealed class AppHost : IDisposable
         var directory = dataDirectory ?? KoKPaths.DataDirectory;
         Directory.CreateDirectory(directory);
         SettingsStore = new SettingsStore(Path.Combine(directory, "settings.json"));
+        Actions = new UserActionStore(Path.Combine(directory, "actions.json"));
         History = new ResultHistoryStore(Path.Combine(directory, "results.json"));
+        Dictations = new ResultHistoryStore(Path.Combine(directory, "dictations.json"));
         ApiClient = new KoKApiClient();
         TranslationService = new TranslationService(ApiClient);
         Hotkeys = new GlobalHotkeyManager();
         Hotkeys.TranslatePressed += OnTranslateHotkey;
         Hotkeys.AskPressed += OnAskHotkey;
+        Hotkeys.ActionPressed += (id, key) =>
+        {
+            if (CurrentActionKeys().TryGetValue(key, out var current) && current == id) OpenActionSelection(id);
+        };
         Tray = new TrayIconManager(this);
         VoiceController = new VoiceInputController(this);
         Hotkeys.VoiceInputPressed += VoiceController.ToggleInput;
@@ -77,6 +84,7 @@ public sealed class AppHost : IDisposable
         else
         {
             AppLog.Info("startup: hotkeys registered");
+            RefreshActionKeys();
         }
     }
 
@@ -90,7 +98,7 @@ public sealed class AppHost : IDisposable
         _ = TriggerAskAsync();
     }
 
-    /// <summary>Ctrl+2: copy the current selection, then show the streaming translation panel.</summary>
+    /// <summary>Ctrl+2: translate only verified text; otherwise offer manual entry.</summary>
     public async Task TriggerTranslateAsync()
     {
         if (IsShuttingDown || Interlocked.CompareExchange(ref _translateCaptureBusy, 1, 0) != 0)
@@ -100,23 +108,14 @@ public sealed class AppHost : IDisposable
 
         try
         {
-            var capture = await ClipboardService.CaptureSelectionAsync();
-            if (capture.FromOwnApp)
+            var verified = await VerifiedSelection.CaptureAsync();
+            if (IsShuttingDown) return;
+            if (verified is not null)
             {
-                Tray.ShowInfo("KoK", "请先切到要翻译的窗口并选中文字。");
+                GetOrCreateTranslationWindow().ShowForText(verified.Text, false, verified);
                 return;
             }
-            if (string.IsNullOrWhiteSpace(capture.Text))
-            {
-                Tray.ShowInfo("KoK", ClipboardService.IsLikelyTerminal(capture.SourceWindow)
-                    ? "终端里的 Ctrl+C 会发送中断信号，KoK 不会模拟复制。请换一个可复制的窗口。"
-                    : "未检测到选中的文字，请先选中文字再按快捷键。");
-                return;
-            }
-
-            AppLog.Info($"translate: captured {capture.Text.Length} chars");
-            var window = GetOrCreateTranslationWindow();
-            window.ShowForText(capture.Text, capture.Truncated, capture.SourceWindow);
+            GetOrCreateTranslationWindow().ShowManual();
         }
         catch (Exception error)
         {
@@ -138,10 +137,8 @@ public sealed class AppHost : IDisposable
         }
         try
         {
-            var capture = await ClipboardService.CaptureSelectionAsync(TimeSpan.FromMilliseconds(700));
-            var context = capture.FromOwnApp || string.IsNullOrWhiteSpace(capture.Text)
-                ? null
-                : capture.Text;
+            var context = (await VerifiedSelection.CaptureAsync())?.Text;
+            if (IsShuttingDown) return;
             if (context is not null)
             {
                 AppLog.Info($"ask: captured context {context.Length} chars");
@@ -223,8 +220,14 @@ public sealed class AppHost : IDisposable
         string voiceInputText,
         string voiceAskText,
         string screenshotText,
+        string actionMenuText,
         out string? error)
     {
+        var primary = new[] { translateText, askText, voiceInputText, voiceAskText, screenshotText };
+        if (!BuildActionKeys(Actions.Items, actionMenuText, primary, out var keys, out error)) return false;
+        var oldKeys = CurrentActionKeys();
+        var started = Hotkeys.Started;
+        if (started && !Hotkeys.SetActions(keys, out error)) return false;
         if (!Hotkeys.Update(
                 translateText,
                 askText,
@@ -233,8 +236,10 @@ public sealed class AppHost : IDisposable
                 screenshotText,
                 out error))
         {
+            Hotkeys.SetActions(oldKeys, out _);
             return false;
         }
+        if (!started && !Hotkeys.SetActions(keys, out error)) { Hotkeys.Dispose(); return false; }
         HotkeyGesture.TryParse(translateText, out var translate);
         HotkeyGesture.TryParse(askText, out var ask);
         HotkeyGesture.TryParse(voiceInputText, out var voiceInput);
@@ -245,6 +250,7 @@ public sealed class AppHost : IDisposable
         Settings.VoiceInputHotkey = voiceInput!.ToString();
         Settings.VoiceAskHotkey = voiceAsk!.ToString();
         Settings.ScreenshotHotkey = screenshot!.ToString();
+        Settings.ActionMenuHotkey = actionMenuText.Trim();
         SettingsStore.Save();
         return true;
     }
@@ -311,6 +317,8 @@ public sealed class AppHost : IDisposable
             AskWindow?.Close();
             SettingsWindow?.Close();
             HistoryWindow?.Close();
+            _actionManager?.Close();
+            _palette?.Close();
         }
         catch
         {

@@ -110,6 +110,10 @@ public sealed class AppSettings
     public string TencentAsrSecretId { get; set; } = "";
     public string TencentAsrSecretKey { get; set; } = "";
     public string ScreenshotHotkey { get; set; } = "Alt+C";
+    public string ActionMenuHotkey { get; set; } = "";
+    public bool VoiceAskAutoSend { get; set; } = true;
+    public bool KeepDictationHistory { get; set; }
+    public string VoiceTerms { get; set; } = "";
     public bool LaunchAtLogin { get; set; }
 
     public static AppSettings CreateDefault() => new();

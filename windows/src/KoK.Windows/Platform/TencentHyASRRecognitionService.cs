@@ -61,7 +61,7 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
             settings.TencentAsrSecretId,
             settings.TencentAsrSecretKey);
         _hotwordList = TencentHyASRHotwords.Make(
-            Array.Empty<string>(),
+            TencentHyASRHotwords.PersonalTerms(settings.VoiceTerms),
             TencentHyASRHotwords.BuiltInTerms);
     }
 

@@ -14,8 +14,9 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        ShortcutRecorder.Attach(MenuKeyBox, TranslateHotkeyBox, AskHotkeyBox, VoiceInputHotkeyBox, VoiceAskHotkeyBox, ScreenshotHotkeyBox);
         _host = AppHost.Current ?? throw new InvalidOperationException("AppHost is not initialized");
-        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "5.20.0"} Preview";
+        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "6.0.0"} Preview";
         LoadFromSettings();
     }
 
@@ -31,6 +32,10 @@ public partial class SettingsWindow : Window
             VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
             VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
             ScreenshotHotkeyBox.Text = _host.Settings.ScreenshotHotkey;
+            MenuKeyBox.Text = _host.Settings.ActionMenuHotkey;
+            AutoSendBox.IsChecked = _host.Settings.VoiceAskAutoSend;
+            KeepDictationsBox.IsChecked = _host.Settings.KeepDictationHistory;
+            VoiceTermsBox.Text = _host.Settings.VoiceTerms;
             LoadVoiceEngines();
             LoadVoiceLanguages();
             LaunchAtLoginBox.IsChecked = StartupManager.IsEnabled();
@@ -209,14 +214,25 @@ public partial class SettingsWindow : Window
         _host.NotifySettingsChanged();
     }
 
+    private void Example_Click(object sender, RoutedEventArgs e) => _host.OpenActionExample();
+    private void Manage_Click(object sender, RoutedEventArgs e) => _host.ManageActions();
+
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
+        var terms = TencentHyASRHotwords.PersonalTerms(VoiceTermsBox.Text);
+        if (terms.Length > TencentHyASRHotwords.MaximumCount || terms.Any(t => !TencentHyASRHotwords.ValidTerm(t)))
+        {
+            SetStatus("最多 128 个热词，每词最多 30 字符，不含空格、英文逗号和竖线。", error: true);
+            VoiceTermsBox.Focus();
+            return;
+        }
         if (!_host.TryUpdateHotkeys(
                 TranslateHotkeyBox.Text,
                 AskHotkeyBox.Text,
                 VoiceInputHotkeyBox.Text,
                 VoiceAskHotkeyBox.Text,
                 ScreenshotHotkeyBox.Text,
+                MenuKeyBox.Text,
                 out var hotkeyError))
         {
             SetStatus(hotkeyError ?? "快捷键注册失败。", error: true);
@@ -224,6 +240,9 @@ public partial class SettingsWindow : Window
         }
 
         _host.Settings.GlobalSystemPrompt = TranslationPromptBox.Text;
+        _host.Settings.VoiceAskAutoSend = AutoSendBox.IsChecked == true;
+        _host.Settings.KeepDictationHistory = KeepDictationsBox.IsChecked == true;
+        _host.Settings.VoiceTerms = string.Join(Environment.NewLine, terms);
         _host.Settings.ChatSystemPrompt = ChatPromptBox.Text;
         _host.Settings.VoiceLanguage =
             (VoiceLanguageBox.SelectedItem as VoiceLanguageInfo)?.CultureName ?? "";

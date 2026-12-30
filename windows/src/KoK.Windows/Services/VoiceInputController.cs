@@ -9,7 +9,7 @@ namespace KoK.Windows.Services;
 /// <summary>
 /// Toggle-to-talk voice controller for the two Windows voice shortcuts:
 /// voice typing inserts into the window that was focused at start; voice ask
-/// sends the transcript into the ask panel. Only text is kept in memory.
+/// sends the transcript into the ask panel. Only dictation can opt into local history.
 /// </summary>
 public sealed class VoiceInputController : IDisposable
 {
@@ -17,7 +17,8 @@ public sealed class VoiceInputController : IDisposable
     {
         None,
         Input,
-        Ask
+        Ask,
+        Draft
     }
 
     private readonly AppHost _host;
@@ -29,6 +30,30 @@ public sealed class VoiceInputController : IDisposable
     private int _session;
     private bool _finishing;
     private bool _disposed;
+    private Action<string?>? _draft;
+    public bool Busy => _mode != VoiceMode.None || _finishing;
+
+    public bool BeginDraft(Action<string?> completed)
+    {
+        if (Busy || _disposed) return false;
+        _draft = completed;
+        Start(VoiceMode.Draft);
+        if (_mode == VoiceMode.Draft) return true;
+        _draft = null;
+        return false;
+    }
+
+    public void FinishDraft()
+    {
+        if (_mode == VoiceMode.Draft) _ = FinishAsync();
+    }
+
+    private void DeliverDraft(string? text)
+    {
+        var callback = _draft;
+        _draft = null;
+        callback?.Invoke(text);
+    }
 
     public VoiceInputController(AppHost host)
     {
@@ -57,6 +82,7 @@ public sealed class VoiceInputController : IDisposable
 
     private void Start(VoiceMode mode)
     {
+        if (_host.Screenshots.Busy) return;
         IVoiceRecognitionSession service = _host.Settings.VoiceRecognitionEngine switch
         {
             VoiceRecognitionEngine.System => new VoiceRecognitionService(),
@@ -105,10 +131,11 @@ public sealed class VoiceInputController : IDisposable
         var shortcut = mode == VoiceMode.Input
             ? _host.Settings.VoiceInputHotkey
             : _host.Settings.VoiceAskHotkey;
-        var action = mode == VoiceMode.Input ? "结束并插入" : "结束并发送";
+        var action = mode == VoiceMode.Input ? "结束并插入" : _host.Settings.VoiceAskAutoSend ? "结束并发送" : "结束后核对";
         var cloud = _host.Settings.VoiceRecognitionEngine.SendsAudioToCloud()
             ? "录音会发到腾讯云 · "
             : "";
+        if (mode == VoiceMode.Draft) return $"{cloud}点「结束听写」填入草稿 · 不自动执行 · 最长 60 秒";
         return $"{cloud}再次按 {shortcut} {action} · {(escapeAvailable ? "Esc 取消" : "点「取消」停止")} · 最长 60 秒";
     }
 
@@ -166,7 +193,7 @@ public sealed class VoiceInputController : IDisposable
         {
             _hud?.SetStatus(
                 "正在完成…",
-                mode == VoiceMode.Input ? "正在识别并插入文字…" : "正在识别并发送问题…",
+                mode == VoiceMode.Input ? "正在识别并插入文字…" : "正在整理转写…",
                 canCancel: false);
 
             var text = service is null
@@ -182,8 +209,15 @@ public sealed class VoiceInputController : IDisposable
                 return;
             }
 
-            if (mode == VoiceMode.Input)
+            if (_disposed) return;
+            if (mode == VoiceMode.Draft) DeliverDraft(text);
+            else if (mode == VoiceMode.Input)
             {
+                if (_host.Settings.KeepDictationHistory)
+                {
+                    try { _host.Dictations.Add(new TranslationRecord { Kind = "dictation", EngineName = "听写", OutputText = text }); }
+                    catch (Exception) { _host.Tray.ShowError("未保存听写记录", "请检查本地存储空间和访问权限。"); }
+                }
                 var inserted = await ClipboardService.PasteTextAsync(text, targetWindow);
                 if (inserted)
                 {
@@ -201,7 +235,8 @@ public sealed class VoiceInputController : IDisposable
             else
             {
                 _host.OpenAsk();
-                _host.AskWindow?.AskWithTranscript(text);
+                if (_host.Settings.VoiceAskAutoSend) _host.AskWindow?.AskWithTranscript(text);
+                else _host.AskWindow?.SetDraftText(text);
             }
         }
         catch (Exception error)
@@ -213,6 +248,7 @@ public sealed class VoiceInputController : IDisposable
         }
         finally
         {
+            DeliverDraft(null);
             CloseHud();
             _finishing = false;
         }
@@ -239,6 +275,7 @@ public sealed class VoiceInputController : IDisposable
         }
         finally
         {
+            DeliverDraft(null);
             CloseHud();
             _finishing = false;
         }

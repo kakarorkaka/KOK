@@ -7,7 +7,7 @@ public static class KoKStreamParser
 {
     private const string FallbackStreamError = "模型服务返回了流式错误";
 
-    internal readonly record struct StreamFrame(string? Text, string? Error);
+    internal readonly record struct StreamFrame(string? Text, string? Error, string? Finish = null);
 
     public static string? ExtractText(string json, EngineType type) => ReadFrame(json, type).Text;
 
@@ -53,11 +53,17 @@ public static class KoKStreamParser
                 EngineType.Gemini => ExtractGeminiText(root),
                 _ => null
             };
-            return new StreamFrame(text, null);
+            var gemini = type == EngineType.Gemini;
+            string? finish = null;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(gemini ? "candidates" : "choices", out var rows)
+                && rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() > 0 && rows[0].ValueKind == JsonValueKind.Object
+                && rows[0].TryGetProperty(gemini ? "finishReason" : "finish_reason", out var reason) && reason.ValueKind == JsonValueKind.String)
+                finish = reason.GetString();
+            return new StreamFrame(text, null, finish);
         }
         catch (JsonException)
         {
-            return new StreamFrame(null, null);
+            return new StreamFrame(null, null, "invalid-json");
         }
     }
 

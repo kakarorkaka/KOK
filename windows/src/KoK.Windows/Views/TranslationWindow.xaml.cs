@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using KoK.Windows.Core;
 using KoK.Windows.Services;
+using KoK.Windows.Platform;
 
 namespace KoK.Windows.Views;
 
@@ -14,7 +15,7 @@ public partial class TranslationWindow : Window
     private readonly StringBuilder _stream = new();
     private CancellationTokenSource? _cts;
     private string _sourceText = "";
-    private IntPtr _sourceWindow;
+    private VerifiedSelection? _selection;
     private bool _truncated;
     private bool _busy;
     private bool _incomplete;
@@ -29,11 +30,49 @@ public partial class TranslationWindow : Window
         Closed += (_, _) => CancelCurrent();
     }
 
-    public void ShowForText(string text, bool truncated, IntPtr sourceWindow)
+    internal void ShowManual()
     {
+        CancelCurrent();
+        _selection = null;
+        _sourceText = "";
+        SourceText.IsReadOnly = false;
+        SourceText.Clear();
+        ResultText.Clear();
+        PasteButton.Visibility = Visibility.Visible;
+        SetBusy(false);
+        RetryButton.Content = "翻译";
+        RetryButton.IsEnabled = true;
+        SetStatus("输入原文后回车，或粘贴并翻译。");
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        SourceText.Focus();
+    }
+
+    private void Manual(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) { SetStatus("请先输入或复制文字。"); return; }
+        if (!ActionPolicy.Fits(text, 20000)) { SetStatus("超过 20,000 字，请分段翻译。"); return; }
+        ShowForText(text, false, null);
+    }
+
+    private void Paste_Click(object sender, RoutedEventArgs e) => Manual(ClipboardService.TryGetText() ?? "");
+    private void Source_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (!SourceText.IsReadOnly && e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+        { e.Handled = true; Manual(SourceText.Text); }
+    }
+    private void Actions_Click(object sender, RoutedEventArgs e) => _host.OpenActions(ResultText.Text);
+    private void Ask_Click(object sender, RoutedEventArgs e) => _host.OpenAsk($"原文：{_sourceText}\n译文：{ResultText.Text}");
+
+    internal void ShowForText(string text, bool truncated, VerifiedSelection? selection)
+    {
+        PasteButton.Visibility = Visibility.Collapsed;
+        SourceText.IsReadOnly = true;
+        RetryButton.Content = "重译";
         _sourceText = text;
         _truncated = truncated;
-        _sourceWindow = sourceWindow;
+        _selection = selection;
         SourceText.Text = text;
         SourceText.ScrollToHome();
         if (!IsVisible)
@@ -105,7 +144,7 @@ public partial class TranslationWindow : Window
                                _host.Settings.Direction,
                                engine,
                                _host.Settings.GlobalSystemPrompt,
-                               cts.Token))
+                               cts.Token, requireCompletion: _selection?.CanReplace == true))
             {
                 if (!ReferenceEquals(_cts, cts))
                 {
@@ -174,7 +213,9 @@ public partial class TranslationWindow : Window
         var canAct = !_busy && !string.IsNullOrWhiteSpace(ResultText.Text);
         CopyButton.IsEnabled = canAct;
         // 已流出的半截译文可以复制，但绝不能当作完整译文替换回原文。
-        ReplaceButton.IsEnabled = canAct && !_incomplete;
+        ActionsButton.IsEnabled = AskButton.IsEnabled = canAct && !_incomplete;
+        ReplaceButton.IsEnabled = canAct && !_incomplete && !_truncated && _selection?.CanReplace == true;
+        ReplaceButton.Visibility = ReplaceButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// 流式中途失败时，已经显示过的内容不能突然蒸发；标成未完成，保住可复制部分。
@@ -243,10 +284,7 @@ public partial class TranslationWindow : Window
         if (DirectionBox.SelectedItem is DirectionChoice choice && _host.Settings.Direction != choice.Value)
         {
             _host.SettingsStore.SetDirection(choice.Value);
-            if (!string.IsNullOrWhiteSpace(_sourceText))
-            {
-                _ = BeginTranslationAsync();
-            }
+            SetStatus("方向已更改，点击重译后生效。");
         }
     }
 
@@ -267,6 +305,7 @@ public partial class TranslationWindow : Window
 
     private async void RetryButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!SourceText.IsReadOnly) { Manual(SourceText.Text); return; }
         await BeginTranslationAsync();
     }
 
@@ -277,23 +316,15 @@ public partial class TranslationWindow : Window
             return;
         }
         var result = ResultText.Text;
-        var sourceWindow = _sourceWindow;
-        if (sourceWindow == IntPtr.Zero)
-        {
-            ClipboardService.TrySetText(result);
-            SetStatus("找不到来源窗口，译文已复制到剪贴板。", error: true);
-            return;
-        }
-
-        Hide();
-        var pasted = await ClipboardService.PasteTextAsync(result, sourceWindow);
-        if (!pasted)
-        {
-            ClipboardService.TrySetText(result);
-            Show();
-            Activate();
-            SetStatus("无法切回来源窗口，译文已复制到剪贴板。", error: true);
-        }
+        var origin = _selection;
+        if (origin == null || _incomplete || _truncated) return;
+        _selection = null;
+        UpdateActionButtons();
+        var source = _sourceText;
+        var pasted = await origin.ReplaceAsync(source, result);
+        if (_sourceText != source || _selection != null) return;
+        if (pasted) Hide();
+        else SetStatus("无法确认替换，请核对原处后手动复制。");
     }
 
     private void CopyButton_Click(object sender, RoutedEventArgs e)

@@ -18,6 +18,31 @@ public class KoKApiClientTests
     };
 
     [Fact]
+    public async Task ActionsAcceptDoneOrStop()
+    {
+        foreach (var end in new[] { "data: [DONE]", "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}" })
+        {
+            var handler = new ScriptedHandler((_, _) => Task.FromResult(SseResponse(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n" + end + "\n\n")));
+            using var client = new KoKApiClient(new HttpClient(handler));
+            Assert.Equal("ok", Assert.Single(await CollectAsync(client.StreamAsync([], OpenAIConfig(), requireCompletion: true))));
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\ndata: [DONE]")]
+    [InlineData("data: {broken\n\ndata: [DONE]")]
+    public async Task IncompleteActionNeverSucceedsOrReplays(string ending)
+    {
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(SseResponse(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n" + ending)));
+        using var client = new KoKApiClient(new HttpClient(handler));
+        await Assert.ThrowsAsync<InvalidDataException>(() => CollectAsync(client.StreamAsync([], OpenAIConfig(), requireCompletion: true)));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
     public async Task StreamAsync_YieldsOpenAIChunksAndSendsTheExpectedRequest()
     {
         var handler = new ScriptedHandler((_, _) => Task.FromResult(SseResponse(

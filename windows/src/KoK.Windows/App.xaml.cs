@@ -102,6 +102,8 @@ public partial class App : Application
             var windows = new Window[]
             {
                 new Views.TranslationWindow(),
+                new Views.ActionPaletteWindow(host, "示例", null),
+                new Views.ActionManagerWindow(host.Actions, _ => null, () => { }, () => { }),
                 new Views.AskWindow(),
                 new Views.SettingsWindow(),
                 new Views.HistoryWindow(),

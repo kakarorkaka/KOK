@@ -182,9 +182,8 @@ public static class ClipboardService
         }
 
         var snapshot = ClipboardSnapshot.TryCapture();
-        if (!TrySetText(text))
+        if (snapshot == null || snapshot.Sequence != NativeMethods.GetClipboardSequenceNumber() || !TrySetText(text))
         {
-            snapshot?.RestoreIfUnchanged(NativeMethods.GetClipboardSequenceNumber());
             return false;
         }
         var writtenSequence = NativeMethods.GetClipboardSequenceNumber();
@@ -192,7 +191,6 @@ public static class ClipboardService
         try
         {
             FocusWindow(targetWindow);
-            NativeMethods.GetWindowThreadProcessId(targetWindow, out var targetProcessId);
 
             var activated = false;
             for (var attempt = 0; attempt < 24; attempt++)
@@ -204,15 +202,10 @@ public static class ClipboardService
                     activated = true;
                     break;
                 }
-                NativeMethods.GetWindowThreadProcessId(foreground, out var foregroundProcessId);
-                if (foregroundProcessId == targetProcessId)
-                {
-                    activated = true;
-                    break;
-                }
             }
 
-            if (!activated)
+            if (!activated || NativeMethods.GetForegroundWindow() != targetWindow ||
+                NativeMethods.GetClipboardSequenceNumber() != writtenSequence || TryGetText() != text)
             {
                 return false;
             }

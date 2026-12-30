@@ -3,7 +3,7 @@ using KoK.Windows.Core;
 
 namespace KoK.Windows.Platform;
 
-/// <summary>Message-only hotkey window hosting the four global shortcuts.</summary>
+/// <summary>Message-only window for standard shortcuts and user actions.</summary>
 public sealed class GlobalHotkeyManager : IDisposable
 {
     private const int TranslateId = 0x4B01;
@@ -24,6 +24,40 @@ public sealed class GlobalHotkeyManager : IDisposable
     private HotkeyGesture? _screenshot;
     private bool _escapeRegistered;
     private bool _enterRegistered;
+    private readonly Dictionary<int, (HotkeyGesture Key, Guid Action)> _actions = new();
+    private int _nextActionId = 0x5000;
+    public bool Started => _source != null;
+    public event Action<Guid, HotkeyGesture>? ActionPressed;
+
+    public bool SetActions(IReadOnlyDictionary<HotkeyGesture, Guid> bindings, out string? error)
+    {
+        error = null;
+        if (_source is null) { error = "请先检查全局快捷键。"; return false; }
+        var added = new List<int>();
+        foreach (var (gesture, action) in bindings)
+        {
+            if (_actions.Values.Any(old => old.Key == gesture)) continue;
+            while (_actions.ContainsKey(_nextActionId)) AdvanceId();
+            var id = _nextActionId;
+            AdvanceId();
+            if (!Register(id, gesture))
+            {
+                foreach (var undo in added) { NativeMethods.UnregisterHotKey(_source.Handle, undo); _actions.Remove(undo); }
+                error = $"{gesture} 已被占用，请换一个组合。";
+                return false;
+            }
+            _actions[id] = (gesture, action);
+            added.Add(id);
+        }
+        foreach (var (id, old) in _actions.ToArray())
+        {
+            if (bindings.TryGetValue(old.Key, out var action)) _actions[id] = (old.Key, action);
+            else { NativeMethods.UnregisterHotKey(_source.Handle, id); _actions.Remove(id); }
+        }
+        return true;
+    }
+
+    private void AdvanceId() => _nextActionId = _nextActionId == 0xBFFF ? 0x5000 : _nextActionId + 1;
 
     public event Action? TranslatePressed;
     public event Action? AskPressed;
@@ -293,6 +327,8 @@ public sealed class GlobalHotkeyManager : IDisposable
         if (msg == NativeMethods.WmHotkey)
         {
             handled = true;
+            var packed = unchecked((int)lParam.ToInt64());
+            if (Views.ShortcutRecorder.TryRecord(packed & 0xffff, (packed >> 16) & 0xffff)) return IntPtr.Zero;
             switch (wParam.ToInt32())
             {
                 case TranslateId:
@@ -316,6 +352,9 @@ public sealed class GlobalHotkeyManager : IDisposable
                 case EnterId:
                     CaptureFinishPressed?.Invoke();
                     break;
+                default:
+                    if (_actions.TryGetValue(wParam.ToInt32(), out var binding)) ActionPressed?.Invoke(binding.Action, binding.Key);
+                    break;
             }
         }
         return IntPtr.Zero;
@@ -323,6 +362,9 @@ public sealed class GlobalHotkeyManager : IDisposable
 
     public void Dispose()
     {
+        if (_source is not null)
+            foreach (var id in _actions.Keys) NativeMethods.UnregisterHotKey(_source.Handle, id);
+        _actions.Clear();
         UnregisterMain();
         DisableLongCaptureKeys();
         _source?.RemoveHook(WndProc);

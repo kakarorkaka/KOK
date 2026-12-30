@@ -12,7 +12,7 @@
         </Grid.RowDefinitions>
 
         <TabControl Grid.Row="0">
-            <TabItem Header="引擎">
+            <TabItem Header="服务">
                 <Grid Margin="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="260"/>
@@ -64,6 +64,20 @@
                 </Grid>
             </TabItem>
 
+            <TabItem Header="动作">
+                <StackPanel Margin="18">
+                    <TextBlock Text="KoK Actions" Style="{StaticResource KoKSectionTitle}"/>
+                    <TextBlock Margin="0,8,0,16" TextWrapping="Wrap" Text="选中文字，打开动作菜单。点击动作会将原文和要求交给当前提问服务，可能消耗额度。独立动作快捷键会直接发送已核实的选区。"/>
+                    <WrapPanel>
+                        <Button Content="打开示例" Click="Example_Click" Style="{StaticResource KoKPrimaryButton}"/>
+                        <Button Content="管理动作和模板" Click="Manage_Click" Margin="8,0" Style="{StaticResource KoKSecondaryButton}"/>
+                    </WrapPanel>
+                    <TextBlock Text="动作菜单快捷键（可选）" Margin="0,24,0,6"/>
+                    <TextBox x:Name="MenuKeyBox" Width="220" HorizontalAlignment="Left"/>
+                    <TextBlock Style="{StaticResource KoKHintText}" Margin="0,6,0,0" Text="点击输入框后按下组合键，例如 Ctrl+Shift+J。退格清除，留空仅用托盘打开。点保存后生效。"/>
+                    <TextBlock Style="{StaticResource KoKHintText}" Margin="0,20,0,0" TextWrapping="Wrap" Text="打开示例不会读取选区或发送请求。用语音说出原文或临时要求时，只填入草稿。导入的动作先停用，核对要求后再启用。"/>
+                </StackPanel>
+            </TabItem>
             <TabItem Header="提示词">
                 <StackPanel Margin="16">
                     <TextBlock Text="翻译提示词" Style="{StaticResource KoKSectionTitle}"/>
@@ -87,7 +101,7 @@
                 <StackPanel Margin="16">
                     <TextBlock Text="全局快捷键" Style="{StaticResource KoKSectionTitle}"/>
                     <TextBlock Style="{StaticResource KoKHintText}" Margin="0,4,0,10"
-                               Text="示例：Ctrl+2、Ctrl+Shift+Q、Alt+F3。支持 Ctrl / Alt / Shift / Win + 字母、数字或 F1-F12。"
+                               Text="点击输入框后按下组合键，或输入名称。支持 Ctrl / Alt / Shift / Win + 字母、数字或 F1-F12。"
                               />
                     <TextBlock Text="翻译选中文字" Style="{StaticResource KoKCaption}" Margin="0,0,0,4"/>
                     <TextBox x:Name="TranslateHotkeyBox" Width="220" HorizontalAlignment="Left"/>
@@ -96,9 +110,12 @@
                     <TextBlock Text="语音输入（按一次开始，再按一次结束并插入光标）"
                                Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
                     <TextBox x:Name="VoiceInputHotkeyBox" Width="220" HorizontalAlignment="Left"/>
-                    <TextBlock Text="语音提问（按一次开始，再按一次结束并发送）"
+                    <TextBlock Text="语音提问（按一次开始，再按一次结束）"
                                Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
                     <TextBox x:Name="VoiceAskHotkeyBox" Width="220" HorizontalAlignment="Left"/>
+                    <CheckBox x:Name="AutoSendBox" Content="语音提问结束后自动发送" Margin="0,8,0,0"/>
+                    <CheckBox x:Name="KeepDictationsBox" Content="在本机保留最近 100 条听写文字（不含提问和动作口述）" Margin="0,8,0,0"/>
+                    <TextBlock Style="{StaticResource KoKHintText}" Text="默认关闭。关闭后不再新增，已有记录可在「翻译与听写历史 → 听写」中清空。"/>
                     <TextBlock Text="截图 / 长截图 / 图片文字翻译"
                                Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
                     <TextBox x:Name="ScreenshotHotkeyBox" Width="220" HorizontalAlignment="Left"/>
@@ -109,6 +126,9 @@
                               SelectionChanged="VoiceRecognitionEngineBox_SelectionChanged"/>
                     <TextBlock x:Name="VoiceRecognitionEngineHint" Style="{StaticResource KoKHintText}"
                                Margin="0,6,0,0" TextWrapping="Wrap"/>
+                    <TextBlock Text="个人热词（混元识别，可选）" Style="{StaticResource KoKCaption}" Margin="0,12,0,4"/>
+                    <TextBox x:Name="VoiceTermsBox" AcceptsReturn="True" Height="76" VerticalScrollBarVisibility="Auto"/>
+                    <TextBlock Style="{StaticResource KoKHintText}" Text="每行一词，最多 128 词。使用混元时热词会发送至腾讯云，内置模式还会发给 KoK 签名服务。请勿填写敏感信息。系统识别不使用此词表。"/>
                     <StackPanel x:Name="TencentAsrCredentialsPanel" Margin="0,10,0,0">
                         <TextBlock Style="{StaticResource KoKHintText}" TextWrapping="Wrap"
                                    Text="使用自己的腾讯云凭证：需要开通 Hy-ASR 并给子账号授予 QcloudASRFullAccess；大模型 2.0 按量计费。凭证只保存在本机设置文件。"/>

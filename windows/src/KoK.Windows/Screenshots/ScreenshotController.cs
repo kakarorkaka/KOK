@@ -20,9 +20,11 @@ public sealed class ScreenshotController : IDisposable
         _long = new LongScreenshotController(host);
     }
 
+    public bool Busy => _capturing || _long.IsActive;
+
     public void Start()
     {
-        if (_disposed || _capturing || _long.IsActive)
+        if (_disposed || Busy || _host.VoiceController.Busy)
         {
             return;
         }

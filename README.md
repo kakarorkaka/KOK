@@ -28,6 +28,6 @@ Mac 上的划词翻译与语音输入工具。选中文字，按 **⌘2** 查看
 
 - [从源码运行与贡献](CONTRIBUTING.md) · [架构](docs/architecture.md) · [发布记录](CHANGELOG.md)
 - [反馈问题](https://github.com/kakarorkaka/KOK/issues/new/choose) · [私下报告安全问题](SECURITY.md)
-- [Windows 预览版](windows/README.md) 是独立的 WPF 客户端，功能与 Mac 版不同，已暂停功能更新。
+- [Windows 6.0 预览版](windows/README.md) 是独立的 WPF 客户端，支持 KoK Actions，功能与 Mac 版不同。查看 [Windows 发布与下载](https://github.com/kakarorkaka/KOK/releases?q=windows)。
 
 [MIT License](LICENSE)

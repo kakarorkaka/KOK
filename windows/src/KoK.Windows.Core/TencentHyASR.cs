@@ -83,8 +83,14 @@ public static class TencentHyASRHotwords
 {
     public const int MaximumCount = 128;
 
-    // Same technical terms as the macOS client. Windows has no voice dictionary yet,
-    // so only these built-in terms are sent.
+    public static string[] PersonalTerms(string? text) => (text ?? "")
+        .Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public static bool ValidTerm(string term) => term.Length is > 0 and <= 30 &&
+        !term.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '|' or ',');
+
+    // User-provided terms take priority over the built-in technical terms.
     public static readonly IReadOnlyList<string> BuiltInTerms =
     [
         "API", "API Key", "JSON", "HTTP", "HTTPS", "URL", "SDK", "CLI",
@@ -106,9 +112,7 @@ public static class TencentHyASRHotwords
         void Add(string? rawTerm, int weight)
         {
             var term = (rawTerm ?? "").Trim();
-            if (term.Length == 0 || term.Length > 30) return;
-            if (term.Any(char.IsWhiteSpace)) return;
-            if (term.Contains('|') || term.Contains(',')) return;
+            if (!ValidTerm(term)) return;
             if (!seen.Add(term)) return;
             entries.Add($"{term}|{weight}");
         }

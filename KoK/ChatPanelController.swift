@@ -371,7 +371,8 @@ final class ChatPanelController: PanelController {
     /// 抓取选中内容并按当前动作处理。抓取期间不主动显示面板，
     /// 免得把面板自己截进选区，也免得抢走原 App 的焦点。
     func triggerTransform() {
-        guard !VoiceTypingController.shared.isActive, !ScreenshotCapture.isActive,
+        guard !ActionPanelController.shared.recordingSpeech,
+              !VoiceTypingController.shared.isActive, !ScreenshotCapture.isActive,
               !LongScreenshotController.shared.isActive else { return }
         // 面板开着的时候按 ⌘2，先让位，否则模拟 ⌘C 会打在 KoK 自己身上
         if isVisible { hideWindow() }
@@ -392,7 +393,7 @@ final class ChatPanelController: PanelController {
     /// - 换了一段文字：停掉旧的，读新的；
     /// - 没有选中文字：正在读就停止，否则给一句能解决问题的提示。
     func pronounceSelection() {
-        guard !isCapturingPronunciation else { return }
+        guard !isCapturingPronunciation, !ActionPanelController.shared.recordingSpeech else { return }
         guard !VoiceTypingController.shared.isActive,
               !ScreenshotCapture.isActive,
               !LongScreenshotController.shared.isActive,
@@ -468,6 +469,7 @@ final class ChatPanelController: PanelController {
     /// 打开面板并聚焦输入框。已可见时只聚焦、不关闭——
     /// 否则「按住问完 → 点按追问」会变成把面板关了。
     func openChat() {
+        guard !ActionPanelController.shared.recordingSpeech else { return }
         // 点按打开不做抓取：来源 App 里有没有选区是未知的，
         // 上一轮留下的「没有选区」结论不能带进这一轮。
         viewModel.noteRoundWithoutCapture()
@@ -514,7 +516,7 @@ final class ChatPanelController: PanelController {
     /// 按下：面板先以不抢焦点的方式弹出（按住时要模拟 ⌘C，焦点必须留在原 App），
     /// 同时启动判别计时器。
     func chatKeyDown() {
-        guard holdTask == nil, !VoiceTypingController.shared.isActive,
+        guard holdTask == nil, !ActionPanelController.shared.recordingSpeech, !VoiceTypingController.shared.isActive,
               !ScreenshotCapture.isActive, !LongScreenshotController.shared.isActive else { return }
         
         resizeForConversation()
@@ -571,7 +573,7 @@ final class ChatPanelController: PanelController {
     
     /// 独立截图：框选后进入 KoK 自己的标注浮层，确认复制或保存。
     func captureScreenshot() {
-        guard holdTask == nil, !ScreenshotCapture.isActive,
+        guard holdTask == nil, !ActionPanelController.shared.recordingSpeech, !ScreenshotCapture.isActive,
               !LongScreenshotController.shared.isActive,
               !VoiceTypingController.shared.isActive,
               !viewModel.isListening,

@@ -1,0 +1,178 @@
+import AppKit
+import Combine
+import HotKey
+import SwiftUI
+
+/// 存物理键位，不把键盘布局生成的字符当作身份。Fn 仍专用于听写。
+struct ActionShortcut: Codable, Hashable {
+    let code: UInt32
+    let flags: UInt
+    private static let mask: NSEvent.ModifierFlags = [.command, .option, .shift, .control]
+
+    init(key: Key, modifiers: NSEvent.ModifierFlags) {
+        code = key.carbonKeyCode
+        flags = modifiers.intersection(Self.mask).rawValue
+    }
+
+    var shortcut: HotKeyManager.Shortcut? {
+        guard let key = Key(carbonKeyCode: code) else { return nil }
+        return .init(key: key, modifiers: NSEvent.ModifierFlags(rawValue: flags))
+    }
+    var displayString: String { shortcut?.displayString ?? "无效快捷键" }
+    var validationError: String? {
+        guard let shortcut, flags & ~Self.mask.rawValue == 0 else { return "无法识别这个组合，请重新录制" }
+        if let issue = HotKeyManager.rejectionMessage(for: shortcut) { return issue }
+        if shortcut.modifiers == .shift { return "请搭配 ⌘、⌥ 或 ⌃，避免影响正常输入" }
+        if shortcut.modifiers == .command, [Key.c, .v, .x, .a, .z, .s, .f, .tab, .space, .return, .comma].contains(shortcut.key) {
+            return "这是常用的系统操作，请换一个组合"
+        }
+        return nil
+    }
+}
+
+struct ActionProblem: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+@MainActor
+final class ActionHotKeys: ObservableObject {
+    static let shared = ActionHotKeys(store: .shared, system: LiveHotKeySystem()) {
+        var result = HotKeyManager.shared.shortcuts.map { ($0.value, $0.key.title) }
+        if let voice = VoiceShortcutManager.shared.hotKeyShortcut { result.append((voice, "语音输入")) }
+        return result
+    }
+    @Published private(set) var issues: [UUID: String] = [:]
+    @Published private(set) var paletteIssue: String?
+    private let system: HotKeySystem
+    private let store: ActionStore
+    private var registrations: [UUID?: (ActionShortcut, HotKeyHandle)] = [:]
+    private var subscriptions = Set<AnyCancellable>()
+    private var paused = false
+    private var handler: ((UUID?) -> Void)?
+    private let existing: () -> [(HotKeyManager.Shortcut, String)]
+
+    init(store: ActionStore, system: HotKeySystem,
+         existing: @escaping () -> [(HotKeyManager.Shortcut, String)]) {
+        self.store = store
+        self.system = system
+        self.existing = existing
+    }
+
+    func start(_ handler: @escaping (UUID?) -> Void) {
+        self.handler = handler
+        subscriptions.removeAll()
+        store.$actions.combineLatest(store.$paletteShortcut).dropFirst().sink { [weak self] _ in
+            // @Published 在赋值前通知；合并同一轮编辑后再读完整快照。
+            Task { @MainActor [weak self] in self?.refresh() }
+        }.store(in: &subscriptions)
+        refresh()
+    }
+
+    func setPaused(_ value: Bool) {
+        guard paused != value else { return }
+        paused = value
+        if !value { refresh() }
+        for (_, handle) in registrations.values where handle.isPaused != value { handle.isPaused = value }
+    }
+
+    func owner(of shortcut: HotKeyManager.Shortcut) -> String? {
+        if store.paletteShortcut?.shortcut?.isSame(as: shortcut) == true { return "动作菜单" }
+        return store.actions.first { $0.isEnabled && $0.shortcut?.shortcut?.isSame(as: shortcut) == true }?.name
+    }
+
+    func check(_ shortcut: ActionShortcut?, excluding id: UUID?) throws {
+        guard let shortcut else { return }
+        if let message = shortcut.validationError { throw ActionProblem(message) }
+        guard let combo = shortcut.shortcut else { throw ActionProblem("请重新录制快捷键") }
+        if let owner = existing().first(where: { $0.0.isSame(as: combo) }) {
+            throw ActionProblem("\(shortcut.displayString) 已用于「\(owner.1)」。可先在「通用」修改原快捷键。")
+        }
+        if id != nil && store.paletteShortcut == shortcut { throw ActionProblem("这个组合已用于动作菜单") }
+        if let other = store.actions.first(where: { $0.id != id && $0.isEnabled && $0.shortcut == shortcut }) {
+            throw ActionProblem("这个组合已用于「\(other.name)」")
+        }
+        if registrations[id]?.0 != shortcut || registrations[id]?.1.isPaused == true {
+            guard system.isCombinationUsable(key: combo.key, modifiers: combo.modifiers) else {
+                throw ActionProblem("这个组合不可用。请换一个，或清除快捷键后从菜单运行。")
+            }
+        }
+    }
+
+    func refresh() {
+        guard handler != nil else { return }
+        guard !paused else { return }
+        var desired: [UUID?: ActionShortcut] = [:]
+        desired[nil] = store.paletteShortcut
+        for action in store.actions where action.isEnabled { desired[action.id] = action.shortcut }
+        for (id, binding) in registrations where desired[id] != binding.0 {
+            binding.1.keyDownHandler = nil
+            binding.1.isPaused = true
+            registrations[id] = nil
+        }
+        var errors: [UUID: String] = [:]
+        var menuError: String?
+        for (id, key) in desired {
+            do {
+                try check(key, excluding: id)
+                guard registrations[id] == nil, let combo = key.shortcut else { continue }
+                let handle = system.makeHotKey(key: combo.key, modifiers: combo.modifiers)
+                handle.keyDownHandler = { [weak self, weak handle] in
+                    guard let self, let handle, !self.paused, !handle.isPaused,
+                          self.registrations[id]?.1 === handle else { return }
+                    if let id {
+                        guard self.store.actions.contains(where: { $0.isEnabled && $0.id == id && $0.shortcut == key }) else { return }
+                    } else if self.store.paletteShortcut != key { return }
+                    self.handler?(id)
+                }
+                registrations[id] = (key, handle)
+            } catch {
+                if let (_, old) = registrations.removeValue(forKey: id) { old.keyDownHandler = nil; old.isPaused = true }
+                if let id { errors[id] = error.localizedDescription } else { menuError = error.localizedDescription }
+            }
+        }
+        issues = errors
+        paletteIssue = menuError
+    }
+}
+
+struct ActionShortcutPicker: View {
+    @Binding var shortcut: ActionShortcut?
+    @State private var recording = false
+    @State private var issue: String?
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                Button {
+                    guard !recording, let window = NSApp.keyWindow else { return }
+                    issue = nil
+                    ShortcutRecordingSession.shared.start(window: window, action: nil, onEnd: { recording = false }) { captured in
+                        guard case .hotKey(let key, let flags) = captured else {
+                            issue = "Fn 保留给语音输入，请使用组合键"
+                            return
+                        }
+                        let candidate = ActionShortcut(key: key, modifiers: flags)
+                        issue = candidate.validationError
+                        if issue == nil { shortcut = candidate }
+                    }
+                    recording = true
+                } label: {
+                    if shortcut != nil || recording {
+                        KOKShortcutRecorderLabel(shortcut: shortcut?.displayString ?? "", isRecording: recording, recordingTitle: "请按组合键…")
+                    } else {
+                        Text("录制快捷键").font(KOKType.control)
+                    }
+                }
+                .buttonStyle(KOKShortcutRecorderButtonStyle(isRecording: recording))
+                .accessibilityLabel(recording ? "请按组合键，Esc 取消" : "录制快捷键，当前\(shortcut?.displayString ?? "未设置")")
+                if shortcut != nil && !recording {
+                    Button { shortcut = nil; issue = nil } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(KOKColor.inkMuted).help("清除快捷键").accessibilityLabel("清除快捷键")
+                }
+            }
+            if let issue { Text(issue).font(KOKType.caption).foregroundStyle(KOKColor.danger) }
+        }
+        .onDisappear { if recording { ShortcutRecordingSession.shared.cancel() } }
+    }
+}

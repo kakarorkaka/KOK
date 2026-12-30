@@ -151,6 +151,8 @@ class HotKeyManager: ObservableObject {
     
     /// 是不是正在录制
     var isRecording: Bool { recordingAction != nil }
+    var actionShortcutOwner: ((Shortcut) -> String?)?
+    var actionPauseChanged: ((Bool) -> Void)?
     
     struct Shortcut {
         let key: Key
@@ -382,6 +384,7 @@ class HotKeyManager: ObservableObject {
     func suggestedAlternative(for action: HotKeyAction) -> Shortcut? {
         for candidate in action.alternativeShortcuts {
             let shortcut = Shortcut(key: candidate.key, modifiers: candidate.modifiers)
+            guard actionShortcutOwner?(shortcut) == nil else { continue }
             // 不能和 KoK 自己的其它动作撞
             guard !shortcuts.contains(where: { $0.key != action && $0.value.isSame(as: shortcut) }) else {
                 continue
@@ -421,6 +424,7 @@ class HotKeyManager: ObservableObject {
         if let message = Self.rejectionMessage(for: candidate) {
             return .rejected(message)
         }
+        if let owner = actionShortcutOwner?(candidate) { return .rejected("该组合已用于「\(owner)」") }
 
         if let voice = VoiceShortcutManager.shared.hotKeyShortcut,
            voice.isSame(as: candidate) {
@@ -458,11 +462,13 @@ class HotKeyManager: ObservableObject {
 
     /// 录制快捷键时暂停所有监听，避免误触发
     func pause() {
+        actionPauseChanged?(true)
         hotKeys.values.forEach { $0.isPaused = true }
     }
     
     func resume() {
         hotKeys.values.forEach { $0.isPaused = false }
+        actionPauseChanged?(false)
     }
     
     // MARK: - 持久化

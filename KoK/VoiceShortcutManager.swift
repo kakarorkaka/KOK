@@ -136,6 +136,9 @@ final class VoiceShortcutManager: ObservableObject {
         case .hotKey(let key, let modifiers):
             let normalized = modifiers.intersection([.command, .option, .control, .shift])
             let candidate = HotKeyManager.Shortcut(key: key, modifiers: normalized)
+            if let owner = HotKeyManager.shared.actionShortcutOwner?(candidate) {
+                return .rejected("该组合已用于「\(owner)」")
+            }
 
             if let other = HotKeyManager.shared.shortcuts.first(where: {
                 $0.value.isSame(as: candidate)

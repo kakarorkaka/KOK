@@ -224,6 +224,17 @@ struct ChatView: View {
             engineMenu
             Spacer(minLength: 4)
 
+            if standalone, !viewModel.isStreaming, let card = viewModel.displayedMessages.last,
+               card.transformState == nil, card.canCopyContent {
+                Button {
+                    ActionPanelController.shared.offer(card.content, source: "译文")
+                } label: {
+                    Image(systemName: "bolt.horizontal.circle").font(.system(size: 13)).frame(width: 28, height: 28)
+                }
+                .buttonStyle(IconButtonStyle()).foregroundStyle(toolbarInk)
+                .help("用动作处理译文").accessibilityLabel("用动作处理译文")
+            }
+
             // 此刻没有结果就不摆一个灰着的按钮；第一份结果出现时再淡入。
             if canOpenHistory {
                 Button { showingHistory.toggle() } label: {

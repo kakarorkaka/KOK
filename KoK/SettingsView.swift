@@ -36,13 +36,14 @@ enum SettingsTab: String, Hashable, CaseIterable {
     }
 }
 
-/// 最常用的两件事单独成入口，直接可点。
+/// 高频操作单独成入口，保留旧版翻译与听写路径。
 /// 不并入 `SettingsTab`：五个页签与外部旧路由保持不变。
 enum SettingsTask: String, Hashable, CaseIterable {
-    case translation, voiceInput
+    case actions, translation, voiceInput
 
     var title: String {
         switch self {
+        case .actions: return "动作"
         case .translation: return "翻译"
         case .voiceInput: return "语音输入"
         }
@@ -50,6 +51,7 @@ enum SettingsTask: String, Hashable, CaseIterable {
 
     var iconName: String {
         switch self {
+        case .actions: return "bolt.horizontal.circle"
         case .translation: return "character.book.closed"
         case .voiceInput: return "mic"
         }
@@ -69,6 +71,7 @@ final class SettingsRouter: ObservableObject {
     }
     /// 任务入口；nil 时展示 `tab` 对应的页。
     @Published var task: SettingsTask?
+    @Published var actionDraft: KoKAction?
 }
 
 struct SettingsView: View {
@@ -98,6 +101,8 @@ struct SettingsView: View {
                         AdvancedSettingsTab()
                     case .tab(.personal):
                         PersonalDataPage()
+                    case .task(.actions):
+                        ActionSettingsPage()
                     case .task(.translation):
                         TranslationSettingsPage()
                     case .task(.voiceInput):

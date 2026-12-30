@@ -44,7 +44,7 @@ enum SelectionProvider {
     
     /// 模拟 ⌘C 抓取选中内容；没选中任何东西时返回空 Capture。
     /// - Parameter timeout: 等待剪贴板变化的最长时间
-    static func capture(timeout: TimeInterval = 0.6) async -> Capture {
+    static func capture(timeout: TimeInterval = 0.6, textOnly: Bool = false) async -> Capture {
         let originalApp = NSWorkspace.shared.frontmostApplication
         while borrowingClipboard {
             do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return Capture() }
@@ -66,13 +66,13 @@ enum SelectionProvider {
         guard !Task.isCancelled else { return Capture() }
         if let pendingOrigin, !pendingOrigin.stillMatches() { return Capture(failure: .focusChanged) }
         let capture = await Task { @MainActor in
-            await captureOnce(from: originalApp, timeout: timeout)
+            await captureOnce(from: originalApp, timeout: timeout, textOnly: textOnly)
         }.value
         guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication == originalApp else { return Capture(failure: .focusChanged) }
         return capture
     }
 
-    private static func captureOnce(from sourceApp: NSRunningApplication, timeout: TimeInterval) async -> Capture {
+    private static func captureOnce(from sourceApp: NSRunningApplication, timeout: TimeInterval, textOnly: Bool) async -> Capture {
         guard NSWorkspace.shared.frontmostApplication == sourceApp else { return Capture(failure: .focusChanged) }
         guard !IsSecureEventInputEnabled() else { return Capture(failure: .secure) }
         guard AXIsProcessTrusted() else { return Capture(failure: .permission) }
@@ -86,7 +86,7 @@ enum SelectionProvider {
         
         // 先看一眼「按快捷键之前」剪贴板里有没有 KoK 自己刚写进去的图片（例如 ⌥C 截图）。
         // 只认自己写的：用户很久以前复制的图片不能被当成这次的上下文。
-        let existingOwnImage = ownClipboardImage(in: pasteboard)
+        let existingOwnImage = textOnly ? nil : ownClipboardImage(in: pasteboard)
         
         Diagnostics.log("capture: 开始  辅助功能=已授权  changeCount=\(before)"
                         + "  按之前有自己写的图片=\(existingOwnImage != nil ? "是" : "否")")
@@ -111,7 +111,7 @@ enum SelectionProvider {
                     }
                     return Capture(failure: .focusChanged)
                 }
-                var capture = read(from: pasteboard)
+                var capture = read(from: pasteboard, textOnly: textOnly)
                 guard pasteboard.changeCount == capturedChangeCount else { return Capture(failure: .focusChanged) }
                 if capture.text == nil { capture.failure = .unsupported }
                 capture.sourceApp = sourceApp
@@ -162,13 +162,13 @@ enum SelectionProvider {
     
     /// 从剪贴板内容读出选中内容（内部可见：单元测试直接喂命名剪贴板）。
     /// 图片和文字同时存在时两者都带上——原先图片优先直接 return，文字被静默丢掉。
-    static func read(from pasteboard: NSPasteboard) -> Capture {
+    static func read(from pasteboard: NSPasteboard, textOnly: Bool = false) -> Capture {
         var capture = Capture()
         
         // 复制图片 / 截图时剪贴板里是位图
-        if let image = ImageEncoder.encode(pasteboard: pasteboard) {
+        if !textOnly, let image = ImageEncoder.encode(pasteboard: pasteboard) {
             capture.image = image
-        } else if let fileImage = imageFromFileURL(on: pasteboard) {
+        } else if !textOnly, let fileImage = imageFromFileURL(on: pasteboard) {
             // Finder 里复制图片文件：拿到的是文件路径
             capture.image = fileImage
         }

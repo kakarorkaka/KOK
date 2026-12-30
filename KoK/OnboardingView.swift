@@ -5,6 +5,7 @@ struct OnboardingView: View {
     let onOpenSettings: (SettingsTab) -> Void
     let onDismiss: () -> Void
     var onTrySample: (() -> Void)? = nil
+    var onActions: (() -> Void)?
 
     @ObservedObject private var engines = EngineManager.shared
     @ObservedObject private var hotKeys = HotKeyManager.shared
@@ -16,10 +17,11 @@ struct OnboardingView: View {
 
     init(onOpenSettings: @escaping (SettingsTab) -> Void, onDismiss: @escaping () -> Void,
          onTrySample: (() -> Void)? = nil, accessibilityGranted: Bool = Permissions.accessibilityTrusted,
-         serviceAvailable: Bool? = nil) {
+         serviceAvailable: Bool? = nil, onActions: (() -> Void)? = nil) {
         self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
         self.onTrySample = onTrySample
+        self.onActions = onActions
         _trusted = State(initialValue: accessibilityGranted)
         serviceOverride = serviceAvailable
     }
@@ -33,20 +35,28 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 KOKBrandMark(size: 36).accessibilityHidden(true)
-                Text(trusted ? "选中翻译已授权" : "开启选中翻译")
-                    .font(KOKType.title).accessibilityAddTraits(.isHeader)
-                if trusted { Image(systemName: "checkmark.circle.fill").foregroundStyle(KOKColor.success) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("KoK Actions").font(KOKType.title).accessibilityAddTraits(.isHeader)
+                    Text("把常做的事变成快捷键。先试试润色、精简或回复。")
+                        .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                }
+                Spacer(minLength: 4)
+                if let onActions {
+                    Button("探索动作", action: onActions).buttonStyle(KOKPrimaryButtonStyle())
+                }
             }
             if !trusted {
-                Text("在「隐私与安全性 → 辅助功能」中打开 KoK，允许读取选区和粘贴译文。")
+                Text("要处理其他应用的选中文字，请在「辅助功能」里允许 KoK 取词和粘贴。也可以先手动输入。")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("打开系统设置") {
                         waiting = true
                         Permissions.grantAccessibility()
-                    }.buttonStyle(KOKPrimaryButtonStyle())
+                    }.buttonStyle(KOKSubtleButtonStyle())
                     if waiting { Text("正在检查授权…").foregroundStyle(KOKColor.inkSecondary) }
                 }
+            } else {
+                Label("已允许读取选区和粘贴", systemImage: "checkmark.circle.fill").foregroundStyle(KOKColor.success)
             }
             usageNote
             shortcutRemediation

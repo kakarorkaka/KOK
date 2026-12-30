@@ -670,6 +670,13 @@ private struct VoiceHistoryRow: View {
             Spacer(minLength: 8)
 
             Button {
+                ActionPanelController.shared.offer(entry.text, source: "语音记录")
+            } label: {
+                Image(systemName: "bolt.horizontal.circle").frame(width: 24, height: 24)
+            }
+            .buttonStyle(IconButtonStyle()).help("用动作处理这条语音记录").accessibilityLabel("用动作处理这条语音记录")
+
+            Button {
                 guard KOKClipboard.copy(entry.text) else { return }
                 copied = true
                 copiedToken += 1

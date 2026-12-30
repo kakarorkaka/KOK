@@ -129,6 +129,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         // Fn 是单独监听的（Carbon 不能注册纯 Fn 键）。默认开启，可在设置里关。
         // 这个监听只负责按下/松开；录音启停与 ⌘3 语音提问的互斥在 VoiceTypingController 里。
         VoiceShortcutManager.shared.start()
+        let actionKeys = ActionHotKeys.shared
+        HotKeyManager.shared.actionShortcutOwner = { actionKeys.owner(of: $0) }
+        HotKeyManager.shared.actionPauseChanged = { actionKeys.setPaused($0) }
+        actionKeys.start { id in ActionPanelController.shared.invoke(id: id) }
+        ActionPanelController.shared.openSettings = { [weak self] draft in
+            if let draft { SettingsRouter.shared.actionDraft = draft }
+            self?.openActionsSettings()
+        }
+        ChatPanelController.shared.onWillShow = { ActionPanelController.shared.hideWindow() }
         
         // 2.5 主线程心跳：每秒一次，冻住时文件停更，便于事后定位
         Diagnostics.heartbeat()
@@ -230,6 +239,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         
         if event.type == .rightMouseUp {
             let menu = NSMenu()
+            let actionMenu = NSMenuItem(title: "动作菜单…", action: #selector(openActionMenu), keyEquivalent: "")
+            actionMenu.target = self
+            menu.addItem(actionMenu)
+            let manage = NSMenuItem(title: "管理动作…", action: #selector(openActionsSettings), keyEquivalent: "")
+            manage.target = self
+            menu.addItem(manage)
+            menu.addItem(.separator())
             
             let chatItem = NSMenuItem(title: "打开提问", action: #selector(openChat), keyEquivalent: "")
             menu.addItem(chatItem)
@@ -310,6 +326,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
                 }
                 window.close()
                 panel.presentOnboardingSample()
+            },
+            onActions: { [weak self] in
+                self?.onboardingWindow?.close()
+                self?.openActionsSettings()
             }
         )
         let size = OnboardingCopy.windowSize
@@ -382,6 +402,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
 
     func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
         pendingUpdateVersion = nil
+    }
+
+    @objc private func openActionMenu() {
+        ActionPanelController.shared.invoke(id: nil)
+    }
+
+    @objc private func openActionsSettings() {
+        SettingsRouter.shared.task = .actions
+        showSettings(tab: nil)
     }
 
     @objc func openSettings() {

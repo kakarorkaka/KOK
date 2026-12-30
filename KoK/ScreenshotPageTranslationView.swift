@@ -186,6 +186,11 @@ struct ScreenshotPageTranslationView: View {
             }
 
             SettingsNote("OCR 在本机完成；识别出的文字会发送给当前翻译引擎。")
+            Button("用动作处理识别文字…") {
+                ActionPanelController.shared.offer(model.sourceText, source: "截图识别")
+            }
+            .buttonStyle(KOKLinkButtonStyle()).disabled(model.sourceText.isEmpty)
+            .padding(.top, 8)
         }
     }
 

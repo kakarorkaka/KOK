@@ -458,10 +458,46 @@ final class DesignContrastTests: XCTestCase {
             try snapshot(VoiceTypingHUDView(model: hud, voice: service).environment(\.colorScheme, .dark), "hud-\(phase)", 344, 96)
         }
         let welcome = OnboardingView(onOpenSettings: { _ in }, onDismiss: {}, onTrySample: {},
-                                     accessibilityGranted: false, serviceAvailable: true)
+                                     accessibilityGranted: false, serviceAvailable: true, onActions: {})
         for scheme in [ColorScheme.light, .dark] {
             try snapshot(welcome.environment(\.colorScheme, scheme), "welcome-\(scheme)", 520, 460)
         }
+    }
+
+    func testActionSurfacesWithSyntheticText() async throws {
+        let suite = "KoKActions.Layout.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ActionStore(defaults: defaults)
+        let input = "你们这个价格还是有点贵，我们再考虑一下。"
+        let action = try XCTUnwrap(store.actions.first { $0.name == "帮我回复" })
+        let config = EngineConfig(id: UUID(), name: "示例服务", type: .openAICompatible, apiURL: "", apiKey: "", modelName: "demo", isEnabled: true)
+        let run = ActionRun { _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("理解，预算确实需要仔细考虑。方便说说您最在意的功能吗？我可以帮您看看有没有更合适的方案。")
+                continuation.finish()
+            }
+        }
+        let model = ActionWorkspace(store: store, run: run, engine: { config })
+        func snapshot<V: View>(_ view: V, _ name: String, _ width: Int, _ height: Int) throws {
+            for appearance in [ColorScheme.light, .dark] {
+                let rep = try XCTUnwrap(renderHosted(view.environment(\.colorScheme, appearance), size: .init(width: width, height: height)))
+                if let dir = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
+                    try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: dir).appendingPathComponent("action-\(name)-\(appearance).png"))
+                }
+            }
+        }
+        let workspace = ActionWorkspaceView(model: model, close: {}, settings: { _ in }, replace: {})
+        model.prepare(input: ActionInput(text: input), action: nil, hint: nil)
+        try snapshot(workspace, "menu", 480, 456)
+        try snapshot(workspace, "narrow", 390, 370)
+        let editor = ActionEditorSheet(context: .init(action: action, isNew: false, title: "编辑动作", subtitle: nil), onSaved: { _ in })
+        try snapshot(editor, "editor", 580, 552)
+        try snapshot(ActionTrialView(action: action), "trial", 520, 458)
+        model.execute(action)
+        for _ in 0..<50 where run.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(run.complete)
+        try snapshot(workspace, "result", 480, 456)
     }
 
     func testSettingsTabsRenderWithoutCrashing() throws {
@@ -489,6 +525,7 @@ final class DesignContrastTests: XCTestCase {
             (SettingsTab.personal.title, AnyView(PersonalDataPage())),
             (SettingsTab.advanced.title, AnyView(AdvancedSettingsTab())),
             (SettingsTask.translation.title, AnyView(TranslationSettingsPage())),
+            (SettingsTask.actions.title, AnyView(ActionSettingsPage())),
             (SettingsTask.voiceInput.title, AnyView(VoiceInputSettingsPage())),
         ]
         for (name, view) in tabs {

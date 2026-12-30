@@ -113,9 +113,18 @@ struct WriteBackTarget: Equatable {
         return Self(app: app, editor: snapshot.editor, range: snapshot.range, selection: snapshot.selection)
     }
 
+    /// 只读网页也可能提供精确选区。此入口只返回匹配与否，不构造可写目标。
+    static func verifiesSelection(_ text: String, in app: NSRunningApplication) -> Bool {
+        guard !app.isTerminated, !text.isEmpty,
+              let snapshot = readEditor(pid: app.processIdentifier, limit: SelectionProvider.maxTextLength,
+                                        requiresWritable: false),
+              let selection = snapshot.selection else { return false }
+        return selection.trimmingCharacters(in: .whitespacesAndNewlines) == text
+    }
+
     /// 读取聚焦控件、选区范围和有选区时的原文，不读取整个输入框。
     /// 浏览器正文、受保护输入框和未实现 AX 编辑接口的应用均只提供复制。
-    private nonisolated static func readEditor(pid expected: pid_t, limit: Int) -> Snapshot? {
+    private nonisolated static func readEditor(pid expected: pid_t, limit: Int, requiresWritable: Bool = true) -> Snapshot? {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
               expected != ProcessInfo.processInfo.processIdentifier else { return nil }
         let application = AXUIElementCreateApplication(expected)
@@ -142,7 +151,7 @@ struct WriteBackTarget: Equatable {
         guard AXValueGetValue(value as! AXValue, .cfRange, &selected),
               selected.location >= 0, selected.location != NSNotFound,
               selected.length >= 0, selected.length <= limit else { return nil }
-        guard writable(kAXSelectedTextAttribute) else { return nil }
+        guard !requiresWritable || writable(kAXSelectedTextAttribute) else { return nil }
         let text: String?
         if selected.length > 0 {
             guard let raw = attribute(editor, kAXSelectedTextAttribute) as? String,

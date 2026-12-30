@@ -220,7 +220,16 @@ class LLMClient {
     /// 否则下一次请求还会复用那条已经死掉的连接，永远「不返回结果」）。
     private static let pool = ModelSessionPool(make: LLMClient.makeSession)
 
-    private var session: URLSession { Self.pool.current }
+    #if DEBUG
+    /// 合成响应的端到端测试专用；发布版始终使用原连接池。
+    var testTransport: URLSession?
+    #endif
+    private var session: URLSession {
+        #if DEBUG
+        if let testTransport { return testTransport }
+        #endif
+        return Self.pool.current
+    }
     
     nonisolated private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
@@ -266,7 +275,11 @@ class LLMClient {
         return lower.contains("stream") && ["not supported", "unsupported", "does not support", "不支持", "must be false"].contains { lower.contains($0) }
     }
 
-    func stream(messages: [ChatMessage], using config: EngineConfig) -> AsyncThrowingStream<String, Error> {
+    func stream(
+        messages: [ChatMessage],
+        using config: EngineConfig,
+        strict: Bool = false
+    ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -284,16 +297,22 @@ class LLMClient {
                             }
                         }
                         do {
-                            try await self.performStream(messages: messages, config: config, onChunk: emit)
+                            try await self.performStream(
+                                messages: messages, config: config, strict: strict, onChunk: emit
+                            )
                         } catch {
                             try Task.checkCancellation()
                             guard !started else { throw error }
                             if Self.streamUnsupported(error) {
-                                let completion = try await self.requestCompletion(messages: messages, using: config)
+                                let completion = try await self.requestCompletion(
+                                    messages: messages, using: config, strict: strict
+                                )
                                 emit(completion.text)
                             } else if Self.isStaleConnectionError(error) {
                                 self.resetSession()
-                                try await self.performStream(messages: messages, config: config, onChunk: emit)
+                                try await self.performStream(
+                                    messages: messages, config: config, strict: strict, onChunk: emit
+                                )
                             } else {
                                 throw error
                             }
@@ -302,7 +321,8 @@ class LLMClient {
                     }
                     continuation.finish()
                 } catch is CancellationError {
-                    continuation.finish()
+                    if strict { continuation.finish(throwing: CancellationError()) }
+                    else { continuation.finish() }
                 } catch {
                     continuation.finish(throwing: error)
                 }
@@ -310,6 +330,17 @@ class LLMClient {
             
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// 自定义动作的独立入口：正文仍按原来的流式方式交付，但必须收到明确的正常结束信号。
+    ///
+    /// 普通对话/翻译继续使用默认的 `stream` 行为，避免兼容服务漏发结束标记时突然失败。
+    /// 模型输出始终只是数据，这里只校验传输完整性，不解释或执行其中的任何指令。
+    func actionStream(
+        messages: [ChatMessage],
+        using config: EngineConfig
+    ) -> AsyncThrowingStream<String, Error> {
+        stream(messages: messages, using: config, strict: true)
     }
     
     /// 非流式请求（降级路径，也用于连通性测试）
@@ -334,7 +365,8 @@ class LLMClient {
 
     private func requestCompletion(
         messages: [ChatMessage], using config: EngineConfig,
-        disableThinking: Bool = false, temperature: Double? = nil, topP: Double? = nil
+        disableThinking: Bool = false, temperature: Double? = nil, topP: Double? = nil,
+        strict: Bool = false
     ) async throws -> LLMCompletion {
         let apiKey = config.resolvedAPIKey
         guard !apiKey.isEmpty else { throw ServiceError.missingAPIKey(config.name) }
@@ -351,6 +383,9 @@ class LLMClient {
                 topP: topP
             )
             let data = try await send(request, engine: config.name)
+            if strict {
+                return LLMCompletion(text: try Self.actionCompletionText(data, type: .openAICompatible, engine: config.name), usage: nil)
+            }
             return try parseOpenAI(data, engine: config.name)
             
         case .gemini:
@@ -363,6 +398,9 @@ class LLMClient {
                 topP: topP
             )
             let data = try await send(request, engine: config.name)
+            if strict {
+                return LLMCompletion(text: try Self.actionCompletionText(data, type: .gemini, engine: config.name), usage: nil)
+            }
             return try parseGemini(data, engine: config.name)
             
         case .deepL:
@@ -382,6 +420,7 @@ class LLMClient {
     private func performStream(
         messages: [ChatMessage],
         config: EngineConfig,
+        strict: Bool = false,
         onChunk: (String) -> Void
     ) async throws {
         let apiKey = config.resolvedAPIKey
@@ -413,11 +452,40 @@ class LLMClient {
             var data = Data()
             for try await byte in bytes { data.append(byte) }
             try Self.checkResponseBody(data, engine: config.name)
+            if strict {
+                onChunk(try Self.actionCompletionText(data, type: config.type, engine: config.name))
+                return
+            }
             switch config.type {
             case .openAICompatible: onChunk(try parseOpenAI(data, engine: config.name).text)
             case .gemini: onChunk(try parseGemini(data, engine: config.name).text)
             case .deepL: throw ServiceError.unsupportedEngine(config.name)
             }
+            return
+        }
+
+        if strict {
+            var validator = ActionStreamValidator(type: config.type, engine: config.name)
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
+                if payload.isEmpty { continue }
+
+                switch try validator.consume(payload) {
+                case .ignored:
+                    break
+                case .text(let text):
+                    onChunk(text)
+                case .done:
+                    try Task.checkCancellation()
+                    try validator.finish()
+                    return
+                }
+            }
+            try Task.checkCancellation()
+            try validator.finish()
             return
         }
         
@@ -433,6 +501,291 @@ class LLMClient {
                 onChunk(text)
             }
         }
+    }
+
+    // MARK: - 自定义动作的完整性校验
+
+    private struct ActionTextPart: Decodable {
+        let text: String?
+        let thought: Bool?
+        var answer: String { thought == true ? "" : (text ?? "") }
+    }
+
+    /// 严格模式只认 provider 的明确结束标记：
+    /// OpenAI 兼容：`finish_reason == "stop"` 或 `[DONE]`；Gemini：`finishReason == "STOP"`。
+    /// 截断、安全过滤、连接提前结束和结构畸形都抛错，且错误详情只带固定分类码，不回显响应。
+    struct ActionStreamValidator {
+        enum Event: Equatable {
+            case ignored
+            case text(String)
+            case done
+        }
+
+        private struct OpenAIChunk: Decodable {
+            struct Choice: Decodable {
+                struct Delta: Decodable { let content: String? }
+                let index: Int?
+                let delta: Delta?
+                let finish_reason: String?
+            }
+            let choices: [Choice]
+        }
+
+        private struct GeminiChunk: Decodable {
+            struct Candidate: Decodable {
+                struct Content: Decodable {
+                    let parts: [ActionTextPart]?
+                }
+                let index: Int?
+                let content: Content?
+                let finishReason: String?
+            }
+            struct PromptFeedback: Decodable { let blockReason: String? }
+            struct UsageMetadata: Decodable { let promptTokenCount: Int? }
+            let candidates: [Candidate]?
+            let promptFeedback: PromptFeedback?
+            let usageMetadata: UsageMetadata?
+        }
+
+        private let type: EngineConfig.EngineType
+        private let engine: String
+        private var seenChoices: Set<Int> = []
+        private var stoppedChoices: Set<Int> = []
+        private var sawDone = false
+
+        init(type: EngineConfig.EngineType, engine: String) {
+            self.type = type
+            self.engine = engine
+        }
+
+        /// 消费一条 SSE 的 data 负载。只有 `.text` 交给调用方，`.done` 是 OpenAI 的终止帧。
+        mutating func consume(_ payload: String) throws -> Event {
+            guard type != .deepL else { throw ServiceError.unsupportedEngine(engine) }
+            if payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .ignored }
+
+            if payload == "[DONE]" {
+                guard type == .openAICompatible else {
+                    throw LLMClient.actionStreamMalformed(engine)
+                }
+                sawDone = true
+                return .done
+            }
+
+            let data = Data(payload.utf8)
+            try LLMClient.checkResponseBody(data, engine: engine)
+            do {
+                switch type {
+                case .openAICompatible:
+                    return try consumeOpenAI(payload)
+                case .gemini:
+                    return try consumeGemini(payload)
+                case .deepL:
+                    throw ServiceError.unsupportedEngine(engine)
+                }
+            } catch let error as ServiceError {
+                throw error
+            } catch {
+                throw LLMClient.actionStreamMalformed(engine)
+            }
+        }
+
+        /// 网络流结束时调用：没有明确正常结束标记就按中断处理。
+        mutating func finish() throws {
+            guard type != .deepL else { throw ServiceError.unsupportedEngine(engine) }
+            switch type {
+            case .openAICompatible:
+                guard sawDone || (!seenChoices.isEmpty && seenChoices.isSubset(of: stoppedChoices)) else {
+                    throw LLMClient.actionStreamIncomplete(engine)
+                }
+            case .gemini:
+                guard !seenChoices.isEmpty, seenChoices.isSubset(of: stoppedChoices) else {
+                    throw LLMClient.actionStreamIncomplete(engine)
+                }
+            case .deepL:
+                throw ServiceError.unsupportedEngine(engine)
+            }
+        }
+
+        private mutating func consumeOpenAI(_ payload: String) throws -> Event {
+            let chunk: OpenAIChunk
+            do {
+                chunk = try JSONDecoder().decode(OpenAIChunk.self, from: Data(payload.utf8))
+            } catch {
+                throw LLMClient.actionStreamMalformed(engine)
+            }
+
+            var text: String?
+            for (position, choice) in chunk.choices.enumerated() {
+                guard choice.delta != nil || choice.finish_reason != nil else {
+                    throw LLMClient.actionStreamMalformed(engine)
+                }
+                let key = choice.index ?? position
+                seenChoices.insert(key)
+                if let reason = choice.finish_reason {
+                    try LLMClient.validateOpenAIFinishReason(reason, engine: engine)
+                    stoppedChoices.insert(key)
+                }
+                if key == 0, let content = choice.delta?.content, !content.isEmpty {
+                    text = content
+                }
+            }
+            if let text { return .text(text) }
+            return .ignored
+        }
+
+        private mutating func consumeGemini(_ payload: String) throws -> Event {
+            let chunk: GeminiChunk
+            do {
+                chunk = try JSONDecoder().decode(GeminiChunk.self, from: Data(payload.utf8))
+            } catch {
+                throw LLMClient.actionStreamMalformed(engine)
+            }
+
+            if let block = chunk.promptFeedback?.blockReason, !block.isEmpty {
+                throw LLMClient.actionStreamFiltered(engine)
+            }
+            if chunk.candidates == nil, chunk.promptFeedback == nil, chunk.usageMetadata == nil {
+                throw LLMClient.actionStreamMalformed(engine)
+            }
+            guard let candidates = chunk.candidates else { return .ignored }
+
+            var text: String?
+            for (position, candidate) in candidates.enumerated() {
+                guard candidate.content != nil || candidate.finishReason != nil else {
+                    throw LLMClient.actionStreamMalformed(engine)
+                }
+                let key = candidate.index ?? position
+                seenChoices.insert(key)
+                if let reason = candidate.finishReason {
+                    try LLMClient.validateGeminiFinishReason(reason, engine: engine)
+                    stoppedChoices.insert(key)
+                }
+                if key == 0,
+                   let content = candidate.content?.parts?.map(\.answer).joined(), !content.isEmpty {
+                    text = content
+                }
+            }
+            if let text { return .text(text) }
+            return .ignored
+        }
+    }
+
+    /// 完整 JSON（忽略 stream 的兼容服务，或服务明确拒绝流式后的非流式降级）也按同一标准验收。
+    /// 这里只返回正文，不记录原始响应。
+    static func actionCompletionText(
+        _ data: Data,
+        type: EngineConfig.EngineType,
+        engine: String
+    ) throws -> String {
+        try checkResponseBody(data, engine: engine)
+
+        switch type {
+        case .openAICompatible:
+            struct Response: Decodable {
+                struct Choice: Decodable {
+                    struct Message: Decodable { let content: String? }
+                    let message: Message?
+                    let finish_reason: String?
+                }
+                let choices: [Choice]
+            }
+            let decoded: Response
+            do {
+                decoded = try JSONDecoder().decode(Response.self, from: data)
+            } catch {
+                throw actionStreamMalformed(engine)
+            }
+            guard let first = decoded.choices.first, let reason = first.finish_reason else {
+                throw actionStreamIncomplete(engine)
+            }
+            try validateOpenAIFinishReason(reason, engine: engine)
+            for choice in decoded.choices.dropFirst() {
+                guard let otherReason = choice.finish_reason else {
+                    throw actionStreamIncomplete(engine)
+                }
+                try validateOpenAIFinishReason(otherReason, engine: engine)
+            }
+            guard let text = first.message?.content,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ServiceError.emptyResponse(engine)
+            }
+            return text
+
+        case .gemini:
+            struct Response: Decodable {
+                struct Candidate: Decodable {
+                    struct Content: Decodable {
+                        let parts: [ActionTextPart]?
+                    }
+                    let content: Content?
+                    let finishReason: String?
+                }
+                struct PromptFeedback: Decodable { let blockReason: String? }
+                let candidates: [Candidate]?
+                let promptFeedback: PromptFeedback?
+            }
+            let decoded: Response
+            do {
+                decoded = try JSONDecoder().decode(Response.self, from: data)
+            } catch {
+                throw actionStreamMalformed(engine)
+            }
+            if let block = decoded.promptFeedback?.blockReason, !block.isEmpty {
+                throw actionStreamFiltered(engine)
+            }
+            guard let candidates = decoded.candidates, !candidates.isEmpty else {
+                throw actionStreamIncomplete(engine)
+            }
+            for candidate in candidates {
+                guard let reason = candidate.finishReason else {
+                    throw actionStreamIncomplete(engine)
+                }
+                try validateGeminiFinishReason(reason, engine: engine)
+            }
+            guard let text = candidates[0].content?.parts?.map(\.answer).joined(),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ServiceError.emptyResponse(engine)
+            }
+            return text
+
+        case .deepL:
+            throw ServiceError.unsupportedEngine(engine)
+        }
+    }
+
+    fileprivate static func validateOpenAIFinishReason(_ reason: String, engine: String) throws {
+        switch reason {
+        case "stop":
+            return
+        case "content_filter":
+            throw actionStreamFiltered(engine)
+        default:
+            throw actionStreamIncomplete(engine)
+        }
+    }
+
+    fileprivate static func validateGeminiFinishReason(_ reason: String, engine: String) throws {
+        switch reason {
+        case "STOP":
+            return
+        case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+             "IMAGE_SAFETY", "MALFORMED_FUNCTION_CALL":
+            throw actionStreamFiltered(engine)
+        default:
+            throw actionStreamIncomplete(engine)
+        }
+    }
+
+    fileprivate static func actionStreamIncomplete(_ engine: String) -> ServiceError {
+        .apiError(engine, "stream_incomplete")
+    }
+
+    fileprivate static func actionStreamFiltered(_ engine: String) -> ServiceError {
+        .apiError(engine, "stream_filtered")
+    }
+
+    fileprivate static func actionStreamMalformed(_ engine: String) -> ServiceError {
+        .apiError(engine, "stream_malformed")
     }
 
     static func streamText(_ payload: String, type: EngineConfig.EngineType, engine: String) throws -> String? {

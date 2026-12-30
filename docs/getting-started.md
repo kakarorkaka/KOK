@@ -1,4 +1,8 @@
-# 第一次翻译
+# 开始使用 KoK
+
+**6.0 预览：** 不只做翻译。打开「设置 → 动作 → 打开示例」，先点「简短一点」。常用要求可以保存为自己的快捷键。[阅读动作指南](actions.md)
+
+## 第一次翻译
 
 1. [下载 macOS 安装包](https://api.openvoice.top/updates/downloads/KoK-5.38.dmg)（[GitHub 备用](https://github.com/kakarorkaka/KOK/releases/tag/v5.38)）。将 KoK 拖到「应用程序」，再打开它。它常驻菜单栏。
 2. 在备忘录里写下 `Can we move the meeting up to Friday?`，选中这句话，按 **⌘2**。

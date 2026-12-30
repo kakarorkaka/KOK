@@ -120,6 +120,7 @@ final class VoiceTypingController {
 
         // 和 ⌘3 的语音提问互斥：两边同时开 AVAudioEngine 会抢麦克风。
         if ScreenshotCapture.isActive || LongScreenshotController.shared.isActive
+            || ActionPanelController.shared.recordingSpeech
             || ChatPanelController.shared.hasPendingChatPress
             || ChatPanelController.shared.viewModel.isListening
             || ChatPanelController.shared.viewModel.isTranscribing {

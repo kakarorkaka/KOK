@@ -56,6 +56,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     private var settingsWindow: NSWindow?
     private var settingsCloseObserver: NSObjectProtocol?
     private var onboardingWindow: NSWindow?
+    private var isActionPreview: Bool { Bundle.main.bundleIdentifier == "Translator-App.KoK.ActionPreview" }
     #if DEBUG
     private var debugRenderObserver: NSObjectProtocol?
     #endif
@@ -77,6 +78,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         }
 
         #if DEBUG
+        if let folder = ProcessInfo.processInfo.environment["KOK_ACTION_PREVIEW_DIR"] {
+            Task { @MainActor in
+                DebugPreviewRenderer.renderActions(folder: folder)
+                exit(0)
+            }
+            return
+        }
         // 开发用：离屏渲染界面截图，不启动快捷键 / 状态栏，便于在无录屏权限时做视觉回归。
         if ProcessInfo.processInfo.environment["KOK_DEBUG_RENDER"] == "1" {
             Task { @MainActor in
@@ -151,6 +159,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         }
         
         // 2.8 自动更新：把「设置」里的开关同步给 Sparkle，并接上「检查更新」请求。
+        if !isActionPreview { connectUpdater() }
+
+        setupStatusBar()
+        VoiceInputService.prewarmVoiceModel(localeIdentifier: EngineManager.shared.voiceLocale)
+        StatusToast.shared.anchor = { [weak self] in self?.statusItem?.button }
+        if isActionPreview {
+            openActionsSettings()
+        } else {
+            showOnboardingIfNeeded()
+        }
+
+        finishLaunch()
+    }
+
+    private func connectUpdater() {
         updaterController.updater.automaticallyChecksForUpdates = UpdaterBridge.automaticChecksEnabled
         updaterObservers.append(
             NotificationCenter.default.addObserver(
@@ -172,17 +195,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             }
         )
 
-        // 3. 初始化状态栏
-        setupStatusBar()
+    }
 
-        // macOS 26：后台预热当前语言的 SpeechAnalyzer 模型，降低第一次听写冷启动。
-        VoiceInputService.prewarmVoiceModel(localeIdentifier: EngineManager.shared.voiceLocale)
-        // 状态栏轻提示（截图成功 / 缺权限）挂在状态栏按钮下面
-        StatusToast.shared.anchor = { [weak self] in self?.statusItem?.button }
-        
-        // 3.5 首次启动引导
-        showOnboardingIfNeeded()
-        
+    private func finishLaunch() {
         // 4. 面板预热：面板是「预创建 + 只做 Show/Hide」，
         //    创建一次实测约 400ms，之后唤出只要几毫秒。
         //    放到启动完成之后再异步做，状态栏就不会被这段开销拖慢；
@@ -283,7 +298,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
                 action: #selector(checkForUpdates),
                 keyEquivalent: ""
             )
-            menu.addItem(updateItem)
+            if !isActionPreview { menu.addItem(updateItem) }
 
             menu.addItem(NSMenuItem.separator())
             menu.addItem(NSMenuItem(title: "退出", action: #selector(quitApp), keyEquivalent: "q"))

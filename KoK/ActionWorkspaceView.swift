@@ -39,7 +39,7 @@ struct ActionWorkspaceView: View {
                 TextField("输入或粘贴要处理的文字", text: Binding(get: { model.input.text }, set: {
                     model.input = ActionInput(text: $0); model.notice = nil
                 }), axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(2...4).font(KOKType.body)
+                    .textFieldStyle(.plain).lineLimit(2...5).font(KOKType.body)
                     .padding(10).background(KOKColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10))
                     .focused($focus, equals: .text).accessibilityLabel("要处理的文字")
                     .disabled(speech.active)
@@ -122,7 +122,9 @@ struct ActionWorkspaceView: View {
     }
 
     private var disclosure: some View {
-        Text(engines.selectedChatEngine.map { "运行时，原文和要求将发给「\($0.name)」" } ?? "请先在设置中选择提问服务")
+        let rows = model.choices
+        let current = model.chosen ?? (rows.indices.contains(model.highlight) ? rows[model.highlight] : model.temporary)
+        return Text(current?.isLocal == true ? "在本机处理 · 不发送原文" : (engines.selectedChatEngine.map { "原文和要求将发给「\($0.name)」" } ?? "AI 动作需先选择提问服务"))
             .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary).lineLimit(2)
     }
 
@@ -131,10 +133,25 @@ struct ActionWorkspaceView: View {
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(KOKColor.inkMuted)
-                TextField("搜索动作，或写一句临时要求", text: $model.query)
+                TextField("想怎么处理？搜动作，或写一句要求", text: $model.query)
                     .textFieldStyle(.plain).font(KOKType.body).focused($focus, equals: .search)
                     .onSubmit { model.chooseHighlighted() }
-            }.padding(.horizontal, 6).frame(height: 30)
+                if !model.query.isEmpty {
+                    Button { model.query = ""; focus = .search } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(KOKColor.inkMuted).accessibilityLabel("清空要求")
+                }
+            }.padding(.horizontal, 10).frame(height: 36)
+                .background(KOKColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10))
+            if model.query.isEmpty {
+                HStack(spacing: 10) {
+                    Text("本机快捷处理").foregroundStyle(KOKColor.inkMuted)
+                    ForEach(["去空行、去重", "加序号", "转大写"], id: \.self) { phrase in
+                        Button(phrase) {
+                            model.query = phrase; model.highlight = model.choices.count; focus = .search
+                        }.buttonStyle(KOKLinkButtonStyle())
+                    }
+                }.font(KOKType.caption)
+            }
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -153,7 +170,7 @@ struct ActionWorkspaceView: View {
                         }
                     }
                 }.onChange(of: model.highlight) { _, value in proxy.scrollTo(value) }
-                .onChange(of: model.query) { _, _ in proxy.scrollTo(0, anchor: .top) }
+                .onChange(of: model.query) { _, _ in proxy.scrollTo(model.highlight, anchor: .top) }
             }
             HStack {
                 disclosure
@@ -166,30 +183,37 @@ struct ActionWorkspaceView: View {
     private func choice(_ action: KoKAction, index: Int, temporary: Bool) -> some View {
         Button { model.execute(action, adHoc: temporary) } label: {
             HStack(spacing: 10) {
-                Image(systemName: temporary ? "text.cursor" : action.symbol)
+                Image(systemName: temporary && !action.isLocal ? "text.cursor" : action.symbol)
                     .frame(width: 18).foregroundStyle(KOKColor.inkSecondary)
-                Text(temporary ? "执行：\(action.instruction)" : action.name).lineLimit(1).font(KOKType.body)
+                Text(temporary ? action.recipe : action.name).lineLimit(1).font(KOKType.body)
                 Spacer(minLength: 0)
+                Text(action.isLocal ? "本机" : "AI").font(KOKType.caption)
+                    .foregroundStyle(action.isLocal ? KOKColor.success : KOKColor.inkMuted)
                 if let key = action.shortcut { Text(key.displayString).font(KOKType.caption) }
                 if model.highlight == index { Image(systemName: "return").font(KOKType.caption) }
             }.padding(.horizontal, 10).frame(height: 37).contentShape(Rectangle())
                 .background(model.highlight == index ? KOKColor.pressedFill : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain).help(action.instruction)
+        }.buttonStyle(.plain).help(action.recipe)
             .onHover { inside in if inside { model.highlight = index } }
     }
 
     @ViewBuilder private func result(_ action: KoKAction) -> some View {
         Divider()
         if run.phase == .idle {
-            ScrollView { Text(action.instruction).font(KOKType.body).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView { Text(action.recipe).font(KOKType.body).frame(maxWidth: .infinity, alignment: .leading) }
             disclosure
         } else {
             ActionOutputView(run: run, resize: resize)
         }
         HStack {
             if model.isTemporary {
-                Button("存为动作…") { settings(KoKAction(name: "", instruction: action.instruction)) }
-                    .buttonStyle(KOKLinkButtonStyle()).disabled(run.busy)
+                Button {
+                    var draft = action
+                    draft.name = action.isLocal ? action.recipe.replacingOccurrences(of: " → ", with: " · ") : String(action.instruction.prefix(16))
+                    settings(draft)
+                } label: { Label("存为动作", systemImage: "plus") }
+                    .buttonStyle(KOKTonalButtonStyle()).disabled(run.busy)
+                    .help("只保存处理方法，不带入原文和结果")
             }
             if run.complete, run.output.count <= SelectionProvider.maxTextLength {
                 Button("继续处理") { model.continueWithResult() }
@@ -256,17 +280,17 @@ struct ActionTrialView: View {
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("只发送下方文字和动作要求给「\(engines.selectedChatEngine?.name ?? "未选择提问服务")」。可能消耗额度，不保存结果，不替换原文。")
+            Text(action.isLocal ? "本机处理 · 不发送、不保存，也不替换原文。" : "只发送下方文字和动作要求给「\(engines.selectedChatEngine?.name ?? "未选择提问服务")」。可能消耗额度，不保存结果，不替换原文。")
                 .font(KOKType.control).foregroundStyle(KOKColor.inkSecondary).fixedSize(horizontal: false, vertical: true)
             TextEditor(text: $example).font(KOKType.body).padding(8).scrollContentBackground(.hidden)
                 .frame(height: 104).background(KOKColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityLabel("测试原文").disabled(run.busy).onChange(of: example) { _, _ in run.reset() }
             HStack {
-                Button("填入示例") { example = "我们这边就是想问一下，之前说的那份设计稿，这周五之前方便发我一份吗？" }.disabled(run.busy || !example.isEmpty)
+                Button("填入示例") { example = action.isLocal ? "KoK\n\nStudio\nKoK\nApple" : "我们这边就是想问一下，之前说的那份设计稿，这周五之前方便发我一份吗？" }.disabled(run.busy || !example.isEmpty)
                 Spacer()
                 if run.busy { Button("停止") { run.stop() } }
                 else {
-                    Button("试运行") { run.run(action: action, text: example, config: engines.selectedChatEngine) }
+                    Button("试运行") { run.run(action: action, text: example, config: action.isLocal ? nil : engines.selectedChatEngine) }
                         .disabled(example.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).buttonStyle(KOKPrimaryButtonStyle(height: 30))
                 }
             }

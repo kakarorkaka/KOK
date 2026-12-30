@@ -11,6 +11,21 @@ import SwiftUI
 
 @MainActor
 enum DebugPreviewRenderer {
+    static func renderActions(folder: String) {
+        let model = ActionWorkspace()
+        model.input = ActionInput(text: "确认设计稿\n\n整理素材\n确认设计稿\n发出邀请")
+        model.query = "去空行、去重、加序号"
+        guard let recipe = model.temporary, recipe.isLocal else { return }
+        let view = ActionWorkspaceView(model: model, close: {}, settings: { _ in }, replace: {})
+        renderInWindow(view, size: NSSize(width: 480, height: 390), to: folder + "/command.png")
+        model.execute(recipe, adHoc: true)
+        renderInWindow(view, size: NSSize(width: 480, height: 320), to: folder + "/result.png")
+        var draft = recipe
+        draft.name = "整理待办"
+        let context = ActionEditorContext(action: draft, isNew: true, title: "存为我的动作", subtitle: "下次选中文字就能用。原文与处理结果不会保存。")
+        renderInWindow(ActionEditorSheet(context: context, onSaved: { _ in }), size: NSSize(width: 580, height: 552), to: folder + "/editor.png")
+    }
+
     static func renderSettingsAndOnboarding() {
         let settingsSize = NSSize(
             width: KOKSettingsWindow.defaultWidth,

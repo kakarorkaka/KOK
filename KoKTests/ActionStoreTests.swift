@@ -31,6 +31,49 @@ final class ActionStoreTests: XCTestCase {
         ActionStore(defaults: defaults)
     }
 
+    func testCreateRunSaveAndShareLocalRecipe() async throws {
+        let store = makeStore()
+        try store.save(KoKAction(name: "去空行、去重、加序号", instruction: "不应执行同名 AI 动作"))
+        let run = ActionRun { _, _ in
+            XCTFail("本机步骤不得调用模型")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        let model = ActionWorkspace(store: store, run: run) { XCTFail("不应读取服务"); return nil }
+        model.input = ActionInput(text: "Alice\n\nBob\nAlice")
+        model.query = "去空行、去重、加序号"
+        model.chooseHighlighted()
+        XCTAssertTrue(run.complete)
+        XCTAssertEqual(run.output, "1. Alice\n2. Bob")
+        var saved = try XCTUnwrap(model.chosen)
+        XCTAssertThrowsError(try ActionRun.request(action: saved, text: "test"))
+        saved.name = "整理报名表"
+        saved.shortcut = shortcut()
+        try store.save(saved)
+        let restored = makeStore()
+        XCTAssertEqual(restored.actions.last, saved)
+        let data = try restored.exportData(only: saved.id)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("Alice"))
+        XCTAssertEqual(try restored.importData(data), 1)
+        let imported = try XCTUnwrap(restored.actions.last)
+        XCTAssertFalse(imported.isEnabled)
+        XCTAssertNil(imported.shortcut)
+        XCTAssertNotEqual(imported.id, saved.id)
+        XCTAssertEqual(imported.localSteps, [.removeEmptyLines, .uniqueLines, .numbered])
+        XCTAssertThrowsError(try restored.exportData(only: UUID()))
+    }
+
+    func testInvalidLocalRecipeCannotFallBackToAI() async throws {
+        let store = makeStore()
+        for steps in [[], Array(repeating: ActionTextStep.bullets, count: 9)] {
+            let invalid = KoKAction.local(steps, name: "无效动作")
+            XCTAssertThrowsError(try store.save(invalid))
+            XCTAssertFalse(ActionRun().run(action: invalid, text: "text", config: nil))
+        }
+        var mixed = KoKAction.local([.bullets], name: "混合")
+        mixed.instruction = "不允许隐式外发"
+        XCTAssertThrowsError(try store.save(mixed))
+    }
+
     private func makeEmptyStore() throws -> ActionStore {
         let store = makeStore()
         for action in store.actions {

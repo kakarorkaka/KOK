@@ -25,6 +25,7 @@ final class ActionRun: ObservableObject {
     }
 
     static func request(action: KoKAction, text: String) throws -> [ChatMessage] {
+        guard !action.isLocal else { throw ActionProblem("本机动作不能发送给服务") }
         try ActionStore.validate(action)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ActionProblem("请先输入要处理的文字") }
         guard text.count <= SelectionProvider.maxTextLength else { throw ActionProblem("文字超过 20,000 字，请分段处理") }
@@ -66,6 +67,24 @@ final class ActionRun: ObservableObject {
     @discardableResult
     func run(action: KoKAction, text: String, config: EngineConfig?) -> Bool {
         reset()
+        if let steps = action.localSteps {
+            do {
+                try ActionStore.validate(action)
+                guard text.count <= SelectionProvider.maxTextLength, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ActionProblem("请输入 1 到 20,000 字的原文")
+                }
+                var value = text
+                for step in steps {
+                    value = step.apply(value)
+                    guard value.utf8.count <= Self.outputLimit else { throw ActionProblem("结果过长，请缩短原文") }
+                }
+                guard !value.isEmpty else { throw ActionProblem("处理后没有文字，请调整步骤") }
+                serviceName = "本机 · " + action.recipe
+                output = value
+                phase = .complete
+                return true
+            } catch { phase = .failed(error.localizedDescription); return false }
+        }
         guard let config, config.isEnabled, config.type.supportsChat else {
             phase = .failed("请先在「设置 → 服务」选择可用的提问服务")
             return false

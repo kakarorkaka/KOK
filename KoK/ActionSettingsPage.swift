@@ -19,6 +19,7 @@ struct ActionSettingsPage: View {
     @State private var templates: [KoKAction] = ActionStore.templates
     @State private var notice: String?
     @State private var alert: ActionPageAlert?
+    @State private var search = ""
 
     var body: some View {
         SettingsPage("动作") {
@@ -49,6 +50,7 @@ struct ActionSettingsPage: View {
         }
         .sheet(item: $editorContext, onDismiss: { presentPendingEditorIfNeeded() }) { context in
             ActionEditorSheet(context: context) { saved in
+                search = ""
                 let name = actionDisplayName(saved)
                 let message = context.isNew
                     ? "已添加动作「\(name)」。"
@@ -89,24 +91,29 @@ struct ActionSettingsPage: View {
 
     private var menuSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("从选中文字开始")
+            SettingsSectionHeader("从一句要求开始")
 
             SettingsCard {
-                SettingsRow("动作菜单", subtitle: "选中文字后，右键点菜单栏的 KoK，或用你设置的快捷键打开菜单。") {
-                    ActionShortcutPicker(shortcut: paletteShortcutBinding)
+                SettingsRawRow(verticalPadding: 14) {
+                    HStack(spacing: 14) {
+                        Image(systemName: "wand.and.stars").font(.system(size: 20))
+                            .foregroundStyle(KOKAccent.strong).frame(width: 42, height: 42)
+                            .background(KOKAccent.base.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("去空行 → 去重 → 加序号").font(KOKType.label.weight(.semibold))
+                            Text("先试一次，满意就存为自己的动作。示例在本机处理。")
+                                .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                        }
+                        Spacer(minLength: 6)
+                        Button("试一试") { ActionPanelController.shared.showManual(recipe: true) }
+                            .buttonStyle(KOKPrimaryButtonStyle(height: 30))
+                    }
                 }
 
                 SettingsRowDivider()
 
-                SettingsRow(
-                    "试试这句话",
-                    subtitle: "用示例体验动作，不读取当前选区。选择动作后才发送。"
-                ) {
-                    Button("打开示例") {
-                        ActionPanelController.shared.showManual()
-                    }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .help("手动输入示例；不读取当前选区")
+                SettingsRow("动作菜单", subtitle: "选中文字，按快捷键或右键点菜单栏的 KoK。可以选动作，也可以直接说出要求。") {
+                    ActionShortcutPicker(shortcut: paletteShortcutBinding)
                 }
             }
 
@@ -149,7 +156,7 @@ struct ActionSettingsPage: View {
     // MARK: - 我的动作
 
     private var actionsSection: some View {
-        let actions = orderedActions
+        let actions = orderedActions.filter { PersonalSearch.matches(query: search, fields: [$0.name, $0.recipe]) }
         return VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(
                 "我的动作",
@@ -168,6 +175,13 @@ struct ActionSettingsPage: View {
                         .buttonStyle(KOKSubtleButtonStyle())
 
                         Menu {
+                            Button("整理待办 · 本机") {
+                                openTemplate(.local([.removeEmptyLines, .uniqueLines, .numbered], name: "整理待办"))
+                            }
+                            Button("清理行首尾空白 · 本机") {
+                                openTemplate(.local([.trimLines, .removeEmptyLines], name: "清理行首尾空白"))
+                            }
+                            Divider()
                             ForEach(templates) { template in
                                 Button(template.name) {
                                     openTemplate(template)
@@ -185,6 +199,10 @@ struct ActionSettingsPage: View {
                         .accessibilityLabel("从模板添加")
 
                         Spacer(minLength: 0)
+                        if !store.actions.isEmpty {
+                            TextField("搜索我的动作", text: $search).textFieldStyle(.roundedBorder)
+                                .frame(maxWidth: 155).accessibilityLabel("搜索我的动作")
+                        }
                     }
                 }
 
@@ -192,7 +210,7 @@ struct ActionSettingsPage: View {
 
                 if actions.isEmpty {
                     SettingsRawRow(verticalPadding: 16) {
-                        Text("还没有动作。新建一个，或从模板添加。")
+                        Text(store.actions.isEmpty ? "还没有动作。新建一个，或从模板添加。" : "没有匹配的动作，换个词试试。")
                             .font(KOKType.caption)
                             .foregroundStyle(KOKColor.inkMuted)
                     }
@@ -206,7 +224,7 @@ struct ActionSettingsPage: View {
                 }
             }
 
-            SettingsNote("列表按置顶优先排列。停用动作不会出现在动作菜单中，也不会响应其快捷键。")
+            SettingsNote("点 … 可制作副本或单独导出。停用后不在菜单中显示，也不响应快捷键。")
         }
     }
 
@@ -248,6 +266,7 @@ struct ActionSettingsPage: View {
                     Menu {
                         Button(action.isPinned ? "取消置顶" : "置顶") { togglePinned(action) }
                         Button("制作副本") { duplicateAction(action) }
+                        Button("导出这个动作…") { exportActions(only: action) }
                         Divider()
                         Button("删除…", role: .destructive) { alert = .confirmDelete(id: action.id, name: name) }
                     } label: {
@@ -266,7 +285,7 @@ struct ActionSettingsPage: View {
 
     private func actionSubtitle(_ action: KoKAction) -> String {
         let prefix = (action.isPinned ? "置顶 · " : "") + (action.allowsReplacement ? "可替换 · " : "")
-        return prefix + compactText(action.instruction, limit: 30)
+        return prefix + (action.isLocal ? "本机 · " : "AI · ") + compactText(action.recipe, limit: 30)
     }
 
     private func enabledBinding(for action: KoKAction) -> Binding<Bool> {
@@ -414,8 +433,8 @@ struct ActionSettingsPage: View {
             ActionEditorContext(
                 action: draft,
                 isNew: true,
-                title: "保存动作",
-                subtitle: "已预填动作草稿；请确认后保存。"
+                title: "存为我的动作",
+                subtitle: "下次选中文字就能用。原文与处理结果不会保存。"
             )
         )
     }
@@ -500,13 +519,14 @@ struct ActionSettingsPage: View {
         }
     }
 
-    private func exportActions() {
+    private func exportActions(only action: KoKAction? = nil) {
         do {
-            let data = try store.exportData()
+            let data = try store.exportData(only: action?.id)
             let panel = NSSavePanel()
             panel.title = "导出动作"
             panel.prompt = "导出"
-            panel.nameFieldStringValue = "KoK-动作.json"
+            panel.message = "包含名称和处理方法，请先检查敏感信息。不含快捷键、原文或结果。"
+            panel.nameFieldStringValue = action.map { "KoK-" + $0.name.replacingOccurrences(of: "/", with: "-") + ".json" } ?? "KoK-动作.json"
             panel.allowedContentTypes = [.json]
             panel.canCreateDirectories = true
 
@@ -576,6 +596,8 @@ struct ActionEditorSheet: View {
 
     @State private var name: String
     @State private var instruction: String
+    @State private var local: Bool
+    @State private var steps: [ActionTextStep]
     @State private var shortcut: ActionShortcut?
     @State private var isEnabled: Bool
     @State private var isPinned: Bool
@@ -589,6 +611,8 @@ struct ActionEditorSheet: View {
         let action = context.action
         _name = State(initialValue: action.name)
         _instruction = State(initialValue: action.instruction)
+        _local = State(initialValue: action.isLocal)
+        _steps = State(initialValue: action.localSteps ?? [])
         _shortcut = State(initialValue: action.shortcut)
         _isEnabled = State(initialValue: action.isEnabled)
         _isPinned = State(initialValue: action.isPinned)
@@ -652,7 +676,7 @@ struct ActionEditorSheet: View {
                     .padding(.top, 1)
                     .accessibilityHidden(true)
 
-                Text("使用当前提问服务。试运行只处理你提供的示例。")
+                Text(local ? "文字选区 → 本机处理 → 预览结果" : "文字选区 → 当前提问服务 → 预览结果")
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -672,15 +696,30 @@ struct ActionEditorSheet: View {
 
             SettingsRowDivider()
 
-            SettingsFieldRow("要求") {
-                VStack(alignment: .leading, spacing: 6) {
-                    SettingsTextEditor(text: $instruction, height: 118)
-                        .accessibilityLabel("动作要求")
-
-                    Text("例如：把这段话改成一封简短、礼貌的邮件，只返回正文。")
-                        .font(KOKType.caption)
-                        .foregroundStyle(KOKColor.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+            SettingsFieldRow("处理方式") {
+                Picker("处理方式", selection: $local) {
+                    Text("AI 要求").tag(false)
+                    Text("本机步骤").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 192)
+            }
+            SettingsRowDivider()
+            if local {
+                SettingsFieldRow("按顺序处理") { LocalRecipeEditor(steps: $steps) }
+            } else {
+                SettingsFieldRow("要求") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SettingsTextEditor(text: $instruction, height: 118)
+                            .accessibilityLabel("动作要求")
+                        if let suggestion = ActionTextStep.suggest(instruction) {
+                            Button("改用本机步骤：" + suggestion.map(\.title).joined(separator: " → ")) {
+                                steps = suggestion; local = true
+                            }.buttonStyle(KOKLinkButtonStyle())
+                        } else {
+                            Text("例如：把这段话改成一封简短、礼貌的邮件，只返回正文。")
+                                .font(KOKType.caption).foregroundStyle(KOKColor.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
 
@@ -691,7 +730,7 @@ struct ActionEditorSheet: View {
             }
 
             if shortcut != nil {
-                SettingsNote("按下快捷键时，已核实的选中文字和动作要求会直接发给当前提问服务。只想手动确认？请清除快捷键，改用动作菜单。")
+                SettingsNote(local ? "按下快捷键后直接在本机处理已核实的选中文字。" : "按下快捷键时，已核实的选中文字和动作要求会直接发给当前提问服务。只想手动确认？请清除快捷键，改用动作菜单。")
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }
 
@@ -721,8 +760,7 @@ struct ActionEditorSheet: View {
                 Label("试运行…", systemImage: "play")
             }
             .buttonStyle(KOKSubtleButtonStyle())
-            .help("打开手动试运行；只有点击运行后才会发送给当前提问服务")
-            .accessibilityHint("打开手动试运行；只有点击运行后才会发送给当前提问服务")
+            .help("用自己的示例检查结果，不替换原文")
 
             Spacer(minLength: 8)
 
@@ -737,7 +775,7 @@ struct ActionEditorSheet: View {
             }
             .buttonStyle(KOKPrimaryButtonStyle())
             .keyboardShortcut(.defaultAction)
-            .disabled(draft.name.isEmpty || draft.instruction.isEmpty)
+            .disabled(draft.name.isEmpty || (local ? steps.isEmpty : draft.instruction.isEmpty))
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
@@ -749,15 +787,17 @@ struct ActionEditorSheet: View {
     }
 
     private var draft: KoKAction {
-        KoKAction(
+        var action = KoKAction(
             id: context.action.id,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
+            instruction: local ? "" : instruction.trimmingCharacters(in: .whitespacesAndNewlines),
             shortcut: shortcut,
             isEnabled: isEnabled,
             isPinned: isPinned,
             allowsReplacement: allowsReplacement
         )
+        action.localSteps = local ? steps : nil
+        return action
     }
 
     private func startTrial() {
@@ -785,6 +825,39 @@ struct ActionEditorSheet: View {
 }
 
 // MARK: - 小组件
+
+private struct LocalRecipeEditor: View {
+    @Binding var steps: [ActionTextStep]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(spacing: 10) {
+                    Text("\(index + 1)").font(KOKType.caption.monospacedDigit()).foregroundStyle(KOKColor.inkMuted)
+                    Text(step.title).font(KOKType.control)
+                    Spacer()
+                    Button { if index > 0, steps.indices.contains(index) { steps.swapAt(index, index - 1) } } label: {
+                        Image(systemName: "arrow.up")
+                    }.disabled(index == 0).help("上移").accessibilityLabel("上移\(step.title)")
+                    Button { if steps.indices.contains(index + 1) { steps.swapAt(index, index + 1) } } label: {
+                        Image(systemName: "arrow.down")
+                    }.disabled(index + 1 == steps.count).help("下移").accessibilityLabel("下移\(step.title)")
+                    Button { if steps.indices.contains(index) { steps.remove(at: index) } } label: {
+                        Image(systemName: "minus.circle")
+                    }.help("移除").accessibilityLabel("移除\(step.title)")
+                }.buttonStyle(.plain).padding(8)
+                    .background(KOKColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: 8))
+            }
+            Menu {
+                ForEach(ActionTextStep.allCases, id: \.self) { step in
+                    Button(step.title) { if steps.count < 8 { steps.append(step) } }
+                }
+            } label: { Label("添加步骤", systemImage: "plus") }
+                .fixedSize().disabled(steps.count >= 8)
+            Text("最多 8 步 · 不发送原文，不消耗 AI 额度").font(KOKType.caption).foregroundStyle(KOKColor.inkMuted)
+        }
+    }
+}
 
 private struct ActionCallout: View {
     private let text: String

@@ -93,9 +93,16 @@ final class ActionPanelController: PanelController {
             && !HotKeyManager.shared.isRecording
     }
 
-    func showManual() {
+    func showManual(recipe: Bool = false) {
         guard canPresent else { return }
+        if model.run.busy { panel?.makeKeyAndOrderFront(nil); return }
         hideWindow()
+        if recipe {
+            present(input: ActionInput(text: "确认设计稿\n\n整理素材\n确认设计稿\n发出邀请"), action: nil, hint: "示例 · 按回车试一试，不会改动原文")
+            model.query = "去空行、去重、加序号"
+            model.highlight = model.choices.count
+            return
+        }
         present(input: ActionInput(text: "我们这边就是想问一下，之前说的那份设计稿，这周五之前方便发我一份吗？"), action: nil, hint: "示例文字 · 可以修改后再运行")
     }
 
@@ -107,7 +114,7 @@ final class ActionPanelController: PanelController {
             return
         }
         hideWindow()
-        present(input: ActionInput(text: text), action: nil, hint: "来自\(source) · 选择动作后才发送")
+        present(input: ActionInput(text: text), action: nil, hint: "来自\(source) · 请选择动作")
     }
 
     func invoke(id: UUID?) {
@@ -122,7 +129,7 @@ final class ActionPanelController: PanelController {
         let action = ActionStore.shared.actions.first { $0.id == id && $0.isEnabled }
         guard id == nil || action != nil else { return }
         let source = NSWorkspace.shared.frontmostApplication
-        let expectedService = EngineManager.shared.selectedChatEngine
+        let expectedService = action?.isLocal == true ? nil : EngineManager.shared.selectedChatEngine
         let token = UUID()
         invocation = token
         capture = Task { [weak self] in
@@ -140,13 +147,13 @@ final class ActionPanelController: PanelController {
             if let action, !ActionStore.shared.actions.contains(action) { return }
             var input = ActionInput(capture: selection)
             var hint: String?
-            if selection.truncated { hint = "选区超过 20,000 字，未发送。请缩短后再试。" }
+            if selection.truncated { hint = "选区超过 20,000 字，未处理。请缩短后再试。" }
             else if selection.failure == .secure { hint = "安全输入期间无法读取选区。" }
             else if selection.failure == .permission { hint = "读取选区需要辅助功能权限，也可以手动粘贴。" }
             else if selection.sourceApp != source || selection.failure == .focusChanged {
-                input = ActionInput(); hint = "来源已变化，未发送。请重新选择或粘贴。"
+                input = ActionInput(); hint = "来源已变化，未处理。请重新选择或粘贴。"
             } else if input.text.isEmpty { hint = "没有读到选中文字。可以直接粘贴或输入。" }
-            let verified = action != nil && hint == nil && expectedService == EngineManager.shared.selectedChatEngine
+            let verified = action != nil && hint == nil && (action?.isLocal == true || expectedService == EngineManager.shared.selectedChatEngine)
                 && WriteBackTarget.verifiesSelection(input.text, in: source)
             guard NSWorkspace.shared.frontmostApplication == source else { return }
             if action != nil && hint == nil && !verified { hint = "请先核对获取的文字，再运行。" }
@@ -205,7 +212,12 @@ final class ActionWorkspace: ObservableObject {
     @Published var input = ActionInput()
     @Published var chosen: KoKAction?
     @Published private(set) var isTemporary = false
-    @Published var query = "" { didSet { if query != oldValue { highlight = 0 } } }
+    @Published var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            highlight = temporary?.isLocal == true ? choices.count : 0
+        }
+    }
     @Published var highlight = 0
     @Published var notice: String?
     @Published var copied = false
@@ -222,9 +234,16 @@ final class ActionWorkspace: ObservableObject {
     var temporary: KoKAction? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 4000 else { return nil }
+        if let steps = ActionTextStep.suggest(trimmed) {
+            return .local(steps, name: "临时动作")
+        }
         return KoKAction(name: "临时要求", instruction: trimmed)
     }
-    var choices: [KoKAction] { store.matching(query) }
+    var choices: [KoKAction] {
+        let matches = store.matching(query)
+        // 输入明确的本机指令时，不能被同名 AI 动作抢走回车，也不因鼠标停留而外发。
+        return temporary?.isLocal == true ? matches.filter(\.isLocal) : matches
+    }
     var selectionCount: Int { choices.count + (temporary == nil ? 0 : 1) }
     func move(_ delta: Int) {
         let count = selectionCount
@@ -262,7 +281,7 @@ final class ActionWorkspace: ObservableObject {
         if input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             notice = "先输入需要处理的文字"; focusToken = UUID(); return
         }
-        if run.run(action: action, text: input.text, config: engine()), !adHoc { store.recordUse(id: action.id) }
+        if run.run(action: action, text: input.text, config: action.isLocal ? nil : engine()), !adHoc { store.recordUse(id: action.id) }
     }
     func copyResult() {
         guard run.complete else { return }

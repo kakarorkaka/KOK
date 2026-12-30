@@ -16,8 +16,18 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         ShortcutRecorder.Attach(MenuKeyBox, TranslateHotkeyBox, AskHotkeyBox, VoiceInputHotkeyBox, VoiceAskHotkeyBox, ScreenshotHotkeyBox);
         _host = AppHost.Current ?? throw new InvalidOperationException("AppHost is not initialized");
-        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "6.0.0"} Preview";
+        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "6.0.0"} Preview 2";
         LoadFromSettings();
+    }
+
+    private void SectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Nested engine and provider selectors also bubble SelectionChanged.
+        if (sender is TabControl tabs && e.OriginalSource == tabs &&
+            tabs.Template?.FindName("PageScroll", tabs) is ScrollViewer page)
+        {
+            page.ScrollToTop();
+        }
     }
 
     private void LoadFromSettings()
@@ -94,7 +104,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        ProviderTitleText.Text = provider.Name + (provider.IsBuiltIn() ? " · 内置" : "");
+        ProviderTitleText.Text = provider.Name;
         var models = provider.Models.Any()
             ? string.Join("、", provider.Models.Take(12).Select(model => model.Name))
             : "无";
@@ -108,7 +118,7 @@ public partial class SettingsWindow : Window
             $"模型：{models}",
             $"API Key：{keyStatus}"
         };
-        if (!string.IsNullOrWhiteSpace(provider.Note))
+        if (!string.IsNullOrWhiteSpace(provider.Note) && !(provider.IsBuiltIn() && provider.Note == "免配置"))
         {
             lines.Add(provider.Note);
         }
@@ -223,7 +233,10 @@ public partial class SettingsWindow : Window
         if (terms.Length > TencentHyASRHotwords.MaximumCount || terms.Any(t => !TencentHyASRHotwords.ValidTerm(t)))
         {
             SetStatus("最多 128 个热词，每词最多 30 字符，不含空格、英文逗号和竖线。", error: true);
+            Sections.SelectedItem = VoiceSection;
+            Sections.UpdateLayout();
             VoiceTermsBox.Focus();
+            VoiceTermsBox.BringIntoView();
             return;
         }
         if (!_host.TryUpdateHotkeys(

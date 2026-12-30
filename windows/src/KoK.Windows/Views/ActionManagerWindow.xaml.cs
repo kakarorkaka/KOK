@@ -87,7 +87,7 @@ public partial class ActionManagerWindow : Window
             ShowNoSelection();
         }
 
-        StatusText.Text = "更改会保存到本机；列表按置顶优先排列。";
+        StatusText.Text = "置顶的动作优先显示。";
     }
 
     private void ReloadList(Guid? selectId)
@@ -204,7 +204,7 @@ public partial class ActionManagerWindow : Window
             };
             EditorHintText.Text = mode switch
             {
-                EditorMode.Existing => "修改后点「保存更改」；更改会保存到本机。",
+                EditorMode.Existing => "更改仅保存在这台电脑上。",
                 EditorMode.New => "填写名称、要求和选项后保存；新动作保存后才会出现在动作菜单中。",
                 EditorMode.Template =>
                     $"已预填模板「{templateSourceName}」；请检查名称、要求、快捷键和写回选项后再保存。",

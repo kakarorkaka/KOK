@@ -3,8 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="KoK · 提问"
-        Width="720" Height="640" MinWidth="480" MinHeight="360"
+        Width="760" Height="700" MinWidth="560" MinHeight="460"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Foreground="{StaticResource KoKInkBrush}"
+        FontFamily="{StaticResource KoKFont}" FontSize="13"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_KeyDown">
@@ -13,11 +17,38 @@
                             GlassFrameThickness="0" CornerRadius="0"
                             UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- 输入框嵌在一体化输入卡片里，自身不再画边框；模板只保留文本宿主，滚动条按需出现。 -->
+        <Style x:Key="AskInputBoxStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="2,2,2,2"/>
+            <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+            <Setter Property="CaretBrush" Value="{StaticResource KoKInkBrush}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource KoKAccentBrush}"/>
+            <Setter Property="SelectionOpacity" Value="0.25"/>
+            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <Grid Margin="10">
-        <Border Background="{StaticResource KoKWindowBrush}" CornerRadius="12"
+        <Border Background="{StaticResource KoKWindowBrush}" CornerRadius="14"
                 BorderBrush="{StaticResource KoKHairlineBrush}" BorderThickness="1">
             <Border.Effect>
-                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16"/>
+                <DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.18"/>
             </Border.Effect>
             <Grid>
                 <Grid.RowDefinitions>
@@ -26,90 +57,168 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" Margin="14,10,10,6" Background="Transparent"
+                <!-- 顶部栏：可拖动；左侧引擎，右侧会话操作 -->
+                <Grid Grid.Row="0" Margin="20,14,12,8" Background="Transparent"
                       MouseLeftButtonDown="Header_MouseLeftButtonDown">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="5*" MaxWidth="240"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="提问" FontWeight="SemiBold" VerticalAlignment="Center"
-                               Margin="2,0,10,0"/>
-                    <ComboBox x:Name="EngineBox" Grid.Column="1" MinWidth="170" MaxWidth="260"
-                              DisplayMemberPath="Display"
-                              SelectionChanged="EngineBox_SelectionChanged"/>
-                    <Button x:Name="NewConversationButton" Grid.Column="3" Content="新对话" Style="{StaticResource KoKGhostButton}"
-                            Click="NewConversationButton_Click" Margin="0,0,2,0"/>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <Border Width="28" Height="28" CornerRadius="9" Background="{StaticResource KoKAccentSoftBrush}">
+                            <TextBlock Text="&#xE8BD;" FontFamily="Segoe MDL2 Assets" FontSize="15" FontWeight="SemiBold"
+                                       Foreground="{StaticResource KoKAccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="提问" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{StaticResource KoKInkBrush}"
+                                   VerticalAlignment="Center" Margin="9,0,0,0"/>
+                    </StackPanel>
+                    <ComboBox x:Name="EngineBox" Grid.Column="1" MinWidth="120" MaxWidth="240" AutomationProperties.Name="提问引擎"
+                              VerticalAlignment="Center" DisplayMemberPath="Display"
+                              SelectionChanged="EngineBox_SelectionChanged"
+                              ToolTip="当前提问引擎"/>
+                    <Button x:Name="NewConversationButton" Grid.Column="3" Content="新对话"
+                            Style="{StaticResource KoKGhostButton}"
+                            Click="NewConversationButton_Click" Margin="0,0,2,0"
+                            VerticalAlignment="Center" ToolTip="开始新的对话"/>
                     <Button Grid.Column="4" Content="历史" Style="{StaticResource KoKGhostButton}"
-                            Click="HistoryButton_Click" Margin="0,0,2,0"/>
+                            Click="HistoryButton_Click" Margin="0,0,2,0"
+                            VerticalAlignment="Center" ToolTip="查看翻译与听写历史"/>
                     <Button Grid.Column="5" Content="设置" Style="{StaticResource KoKGhostButton}"
-                            Click="SettingsButton_Click" Margin="0,0,2,0"/>
-                    <Button Grid.Column="6" Content="✕" Width="28" Height="28"
+                            Click="SettingsButton_Click" Margin="0,0,2,0"
+                            VerticalAlignment="Center" ToolTip="打开设置"/>
+                    <Button Grid.Column="6" Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" Padding="0" Width="32" Height="32"
                             Style="{StaticResource KoKGhostButton}" FontSize="14"
-                            Click="CloseButton_Click" ToolTip="关闭 (Esc)"/>
+                            Click="CloseButton_Click" ToolTip="关闭 (Esc)"
+                            AutomationProperties.Name="关闭窗口" VerticalAlignment="Center"/>
                 </Grid>
 
-                <Border Grid.Row="1" Margin="16,0,16,0" Style="{StaticResource KoKCard}"
-                        Padding="0" CornerRadius="10">
+                <!-- 会话区 -->
+                <Grid Grid.Row="1">
                     <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="MessagesPanel" Margin="14,10,14,10">
-                            <TextBlock x:Name="EmptyHint"
-                                       Text="问点什么吧。&#x0a;Enter 发送 · Shift+Enter 换行"
-                                       Foreground="{StaticResource KoKInkMutedBrush}"
-                                       FontSize="12.5" TextWrapping="Wrap"
-                                       Margin="4,6,4,6"/>
-                        </StackPanel>
+                        <StackPanel x:Name="MessagesPanel" Margin="20,12,20,16"/>
                     </ScrollViewer>
-                </Border>
 
-                <StackPanel Grid.Row="2" Margin="16,8,16,12">
-                    <Border x:Name="ContextPanel" Visibility="Collapsed"
-                            Background="{StaticResource KoKAccentSoftBrush}"
-                            BorderBrush="{StaticResource KoKHairlineBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="9,6" Margin="0,0,0,8">
-                        <Grid>
+                    <!-- 空态：徽标 → 标题 → 说明 → 数据提示，逐层弱化 -->
+                    <Viewbox StretchDirection="DownOnly" Margin="24,12,24,16" IsHitTestVisible="False">
+                        <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="400">
+                            <Border Width="56" Height="56" CornerRadius="16" HorizontalAlignment="Center"
+                                    Background="{StaticResource KoKAccentBrush}">
+                                <TextBlock Text="K" FontSize="26" FontWeight="Bold"
+                                           Foreground="{StaticResource KoKOnAccentBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="有什么可以帮你？" FontSize="22" FontWeight="SemiBold"
+                                       Foreground="{StaticResource KoKInkBrush}"
+                                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                                       Margin="0,18,0,0"/>
+                            <TextBlock Text="直接输入问题，或把选中的内容带进来一起问。"
+                                       FontSize="13" Foreground="{StaticResource KoKInkSecondaryBrush}"
+                                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                                       Margin="0,8,0,0"/>
+                            <TextBlock Text="附带的内容会随提问一起发送给当前引擎。"
+                                       FontSize="12" Foreground="{StaticResource KoKInkMutedBrush}"
+                                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                                       Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Viewbox>
+                </Grid>
+
+                <!-- 一体化输入区：附带内容、输入框、快捷键与发送按钮共用一张卡片 -->
+                <Border x:Name="ComposerCard" Grid.Row="2" Margin="20,0,20,18">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{StaticResource KoKSurfaceBrush}"/>
+                            <Setter Property="BorderBrush" Value="{StaticResource KoKHairlineBrush}"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="CornerRadius" Value="12"/>
+                            <Setter Property="Padding" Value="14,12,12,10"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter Property="BorderBrush" Value="{StaticResource KoKAccentBrush}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Border x:Name="ContextPanel" Grid.Row="0" Visibility="Collapsed"
+                                Background="{StaticResource KoKAccentSoftBrush}" CornerRadius="8"
+                                Padding="10,7,6,7" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="3" CornerRadius="1.5"
+                                        Background="{StaticResource KoKAccentBrush}" Margin="0,1,9,1"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock x:Name="ContextHeader" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource KoKInkSecondaryBrush}"/>
+                                    <TextBlock x:Name="ContextPreview" FontSize="12"
+                                               Foreground="{StaticResource KoKInkBrush}"
+                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                               Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="2" Content="移除" Style="{StaticResource KoKGhostButton}"
+                                        VerticalAlignment="Center" Click="RemoveContextButton_Click"
+                                        Margin="8,0,0,0" ToolTip="不附带这段内容"/>
+                            </Grid>
+                        </Border>
+
+                        <Grid Grid.Row="1">
+                            <TextBox x:Name="InputBox" Style="{StaticResource AskInputBoxStyle}"
+                                     AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="64" MaxHeight="132"
+                                     VerticalScrollBarVisibility="Auto"
+                                     PreviewKeyDown="InputBox_PreviewKeyDown"/>
+                            <TextBlock Text="输入你的问题…" FontSize="14"
+                                       Foreground="{StaticResource KoKInkMutedBrush}"
+                                       VerticalAlignment="Top" Margin="2,2,0,0"
+                                       IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=InputBox}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=InputBox}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+
+                        <Grid Grid.Row="2" Margin="0,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock x:Name="ContextHeader" FontSize="11.5"
-                                           Foreground="{StaticResource KoKInkSecondaryBrush}"/>
-                                <TextBlock x:Name="ContextPreview" FontSize="11.5"
-                                           Foreground="{StaticResource KoKInkBrush}"
-                                           TextWrapping="Wrap" MaxHeight="42"
-                                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                            </StackPanel>
-                            <Button Grid.Column="1" Content="移除"
-                                    Style="{StaticResource KoKGhostButton}"
-                                    VerticalAlignment="Top"
-                                    Click="RemoveContextButton_Click" Margin="8,0,0,0"/>
+                            <TextBlock Grid.Column="0" Text="Enter 发送 · Shift+Enter 换行 · Esc 关闭"
+                                       Style="{StaticResource KoKHintText}"
+                                       VerticalAlignment="Center" Margin="2,0,12,0"/>
+                            <Button x:Name="SendButton" Grid.Column="1" Content="发送" MinWidth="72"
+                                    Style="{StaticResource KoKPrimaryButton}"
+                                    Click="SendButton_Click" VerticalAlignment="Center"/>
                         </Grid>
-                    </Border>
-
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="InputBox" Grid.Column="0" AcceptsReturn="True"
-                                 TextWrapping="Wrap" MinHeight="46" MaxHeight="150"
-                                 VerticalScrollBarVisibility="Auto"
-                                 PreviewKeyDown="InputBox_PreviewKeyDown"/>
-                        <Button x:Name="SendButton" Grid.Column="1" Content="发送"
-                                Style="{StaticResource KoKPrimaryButton}"
-                                Margin="8,0,0,0" VerticalAlignment="Bottom"
-                                Click="SendButton_Click"/>
                     </Grid>
-                    <TextBlock Text="Enter 发送 · Shift+Enter 换行 · Esc 关闭"
-                               Style="{StaticResource KoKHintText}"
-                               Margin="2,5,0,0"/>
-                </StackPanel>
+                </Border>
             </Grid>
         </Border>
     </Grid>

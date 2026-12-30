@@ -27,16 +27,37 @@ public partial class HistoryWindow : Window
     {
         var records = Store.Search(SearchBox.Text);
         RecordsList.ItemsSource = records;
+        ClearHistory.IsEnabled = Store.Records.Count > 0;
         HeaderText.Text = $"{records.Count} 条";
         StatusText.Text = "";
         if (records.Count > 0 && RecordsList.SelectedIndex < 0)
         {
             RecordsList.SelectedIndex = 0;
         }
-        if (records.Count == 0)
+        UpdateEmptyState(records.Count, !string.IsNullOrWhiteSpace(SearchBox.Text));
+    }
+
+    private void UpdateEmptyState(int count, bool filtering)
+    {
+        EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (count > 0)
         {
-            StatusText.Text = !string.IsNullOrWhiteSpace(SearchBox.Text) ? "没有匹配记录。" :
-                Kind.SelectedIndex == 1 && !_host.Settings.KeepDictationHistory ? "可在设置 → 快捷键开启听写记录。" : $"还没有{Category}记录。";
+            return;
+        }
+        if (filtering)
+        {
+            EmptyTitle.Text = "没有匹配的记录";
+            EmptyHint.Text = $"试试其他关键词，或清除搜索查看全部{Category}记录。";
+        }
+        else if (Kind.SelectedIndex == 1 && !_host.Settings.KeepDictationHistory)
+        {
+            EmptyTitle.Text = "还没有听写记录";
+            EmptyHint.Text = "可在「设置 → 语音与听写」开启听写记录。";
+        }
+        else
+        {
+            EmptyTitle.Text = $"还没有{Category}记录";
+            EmptyHint.Text = $"完成一次{Category}后，记录会出现在这里。";
         }
     }
 

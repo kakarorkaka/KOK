@@ -138,15 +138,14 @@ public partial class AskWindow : Window
 
         InputBox.Clear();
         _messages.Add(new ChatMessage { Role = ChatRole.User, Content = apiText });
-        AddBubble(question, isUser: true);
+        AddBubble(question, isUser: true, out _);
         _contextText = null;
         HideContextPanel();
 
         var cts = new CancellationTokenSource();
         _cts = cts;
         _stream.Clear();
-        var bubble = AddBubble("…", isUser: false);
-        var textBlock = (TextBlock)bubble.Child;
+        var bubble = AddBubble("…", isUser: false, out var textBlock);
         SetBusy(true);
 
         try
@@ -243,50 +242,73 @@ public partial class AskWindow : Window
         EngineBox.IsEnabled = !busy;
         NewConversationButton.IsEnabled = !busy;
         SendButton.Content = busy ? "停止" : "发送";
+        SendButton.Style = (Style)FindResource(busy ? "KoKSecondaryButton" : "KoKPrimaryButton");
     }
 
-    private Border AddBubble(string text, bool isUser)
+    private Border AddBubble(string text, bool isUser, out TextBlock textBlock)
     {
-        EmptyHint.Visibility = Visibility.Collapsed;
-        var textBlock = new TextBlock
+        EmptyState.Visibility = Visibility.Collapsed;
+        textBlock = new TextBlock
         {
             Text = text,
             TextWrapping = TextWrapping.Wrap,
-            FontSize = 13,
-            LineHeight = 20,
+            FontSize = 13.5,
+            LineHeight = 21,
             Foreground = (Brush)FindResource("KoKInkBrush")
         };
         var bubble = new Border
         {
             Child = textBlock,
-            CornerRadius = new CornerRadius(11),
-            Padding = new Thickness(10, 7, 10, 7),
-            Margin = new Thickness(0, 0, 0, 8),
-            MaxWidth = 520,
+            CornerRadius = isUser ? new CornerRadius(14, 14, 4, 14) : new CornerRadius(4, 14, 14, 14),
+            Padding = new Thickness(13, 9, 13, 10),
+            MaxWidth = isUser ? 520 : 580,
             HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Background = (Brush)FindResource(isUser ? "KoKAccentSoftBrush" : "KoKSubtleBrush")
+            Background = (Brush)FindResource(isUser ? "KoKAccentSoftBrush" : "KoKSurfaceBrush")
         };
-        MessagesPanel.Children.Add(bubble);
+        if (!isUser)
+        {
+            bubble.BorderBrush = (Brush)FindResource("KoKHairlineBrush");
+            bubble.BorderThickness = new Thickness(1);
+        }
+
+        // 每条消息带一个弱化的角色标签，长对话里仍能一眼分清谁在说话。
+        var message = new StackPanel
+        {
+            Margin = new Thickness(0, 0, 0, 12),
+            HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left
+        };
+        message.Children.Add(new TextBlock
+        {
+            Text = isUser ? "你" : "KoK",
+            FontSize = 11,
+            Foreground = (Brush)FindResource("KoKInkMutedBrush"),
+            HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            Margin = new Thickness(3, 0, 3, 4)
+        });
+        message.Children.Add(bubble);
+        MessagesPanel.Children.Add(message);
         ChatScroll.ScrollToEnd();
         return bubble;
     }
 
     private void RemoveBubble(Border bubble)
     {
-        MessagesPanel.Children.Remove(bubble);
-        if (MessagesPanel.Children.Count <= 1)
+        if (bubble.Parent is Panel message && MessagesPanel.Children.Contains(message))
         {
-            EmptyHint.Visibility = Visibility.Visible;
+            MessagesPanel.Children.Remove(message);
         }
+        UpdateEmptyState();
+    }
+
+    private void UpdateEmptyState()
+    {
+        EmptyState.Visibility = MessagesPanel.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AddErrorBubble(string text)
     {
-        var bubble = AddBubble(text, isUser: false);
-        if (bubble.Child is TextBlock textBlock)
-        {
-            textBlock.Foreground = (Brush)FindResource("KoKDangerBrush");
-        }
+        AddBubble(text, isUser: false, out var textBlock);
+        textBlock.Foreground = (Brush)FindResource("KoKDangerBrush");
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -327,8 +349,7 @@ public partial class AskWindow : Window
         _contextText = null;
         HideContextPanel();
         MessagesPanel.Children.Clear();
-        EmptyHint.Visibility = Visibility.Visible;
-        MessagesPanel.Children.Add(EmptyHint);
+        UpdateEmptyState();
         InputBox.Clear();
         InputBox.Focus();
     }

@@ -114,6 +114,29 @@ public partial class App : Application
             {
                 window.Show();
                 window.UpdateLayout();
+                if (window is Views.SettingsWindow settings)
+                {
+                    // The selected tab is the only page WPF realizes. Exercise every page,
+                    // including the popup template, at the smallest supported size.
+                    settings.Width = settings.MinWidth;
+                    settings.Height = settings.MinHeight;
+                    for (var index = 0; index < settings.Sections.Items.Count; index++)
+                    {
+                        settings.Sections.SelectedIndex = index;
+                        settings.UpdateLayout();
+                        var tab = (System.Windows.Controls.TabItem)settings.Sections.Items[index];
+                        if (tab.Content is not FrameworkElement { IsVisible: true, ActualWidth: > 0 })
+                            throw new InvalidOperationException($"Settings page {index} did not render");
+                    }
+                    settings.Sections.SelectedIndex = 0;
+                    settings.UpdateLayout();
+                    var selector = settings.TranslationEngineBox;
+                    selector.IsDropDownOpen = true;
+                    selector.UpdateLayout();
+                    if (selector.Template.FindName("PART_Popup", selector) is not System.Windows.Controls.Primitives.Popup { IsOpen: true })
+                        throw new InvalidOperationException("Engine selector did not open");
+                    selector.IsDropDownOpen = false;
+                }
                 window.Close();
             }
 
@@ -123,6 +146,7 @@ public partial class App : Application
             var overlay = new ScreenshotOverlayForm(screenShot, screenBounds);
             overlay.Show();
             overlay.Update();
+            overlay.ExerciseAnnotationUi();
             overlay.Close();
 
             using (var preview = new Drawing.Bitmap(160, 80, Imaging.PixelFormat.Format32bppPArgb))
@@ -152,13 +176,6 @@ public partial class App : Application
                 ocrWindow.UpdateLayout();
                 ocrWindow.Close();
             }
-            using (var textEntry = new ScreenshotTextEntryForm())
-            {
-                textEntry.Show();
-                textEntry.Update();
-                textEntry.Close();
-            }
-
             ExerciseLongScreenshotMatcher();
             await ExerciseOcrAsync();
 

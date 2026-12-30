@@ -10,8 +10,8 @@
     <ApplicationIcon>Resources\kok.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
-    <Version>6.0.0-preview.1</Version>
-    <FileVersion>6.0.0.75</FileVersion>
+    <Version>6.0.0-preview.2</Version>
+    <FileVersion>6.0.0.76</FileVersion>
     <AssemblyTitle>KoK for Windows</AssemblyTitle>
     <Product>KoK</Product>
     <Company>KoK</Company>

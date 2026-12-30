@@ -1,4 +1,5 @@
 using Drawing = System.Drawing;
+using Drawing2D = System.Drawing.Drawing2D;
 using Forms = System.Windows.Forms;
 
 namespace KoK.Windows.Screenshots;
@@ -7,14 +8,32 @@ namespace KoK.Windows.Screenshots;
 /// Full-virtual-screen frozen screenshot overlay. It handles the region
 /// selection, all six annotation tools, undo/redo and the screenshot actions.
 /// The window is intentionally WinForms so mouse coordinates and GDI+ pixels
-/// are the same physical pixels as the captured bitmap.
+/// are the same physical pixels as the captured bitmap. The floating toolbars
+/// are painted directly by the overlay (not by child controls) so their
+/// translucency, rounded corners and DPI scaling stay under our control; the
+/// only child control is the inline text editor used by the Text tool.
 /// </summary>
-public sealed class ScreenshotOverlayForm : Forms.Form
+public sealed partial class ScreenshotOverlayForm : Forms.Form
 {
-    private static readonly Drawing.Color BarBackground = Drawing.Color.FromArgb(31, 34, 38);
-    private static readonly Drawing.Color BarButton = Drawing.Color.FromArgb(54, 59, 66);
-    private static readonly Drawing.Color BarActive = Drawing.Color.FromArgb(47, 111, 235);
-    private static readonly Drawing.Color ConfirmGreen = Drawing.Color.FromArgb(43, 148, 86);
+    private const string UiFontFamily = "Microsoft YaHei UI";
+    private const float UiFontSize = 12f;               // device px at 96 dpi
+    private const float AnnotationFontSize = 18f;       // must match ScreenshotAnnotationRenderer
+    private const float BarCornerRadius = 15f;
+    private const float GroupCornerRadius = 10f;
+    private const float ButtonHeight = 32f;
+    private const float TextEditorMinWidth = 176f;
+    private const float BarHitPadding = 4f;
+
+    private const Forms.TextFormatFlags ButtonTextFlags =
+        Forms.TextFormatFlags.Left
+        | Forms.TextFormatFlags.VerticalCenter
+        | Forms.TextFormatFlags.SingleLine
+        | Forms.TextFormatFlags.NoPadding
+        | Forms.TextFormatFlags.NoPrefix;
+
+    private static readonly Drawing.Color Accent = Drawing.Color.FromArgb(47, 111, 235);
+    private static readonly Drawing.Color TextPrimary = Drawing.Color.FromArgb(238, 242, 248);
+    private static readonly Drawing.Color TextDisabled = Drawing.Color.FromArgb(92, 102, 116);
     private static readonly Drawing.Color[] Palette =
     {
         Drawing.Color.FromArgb(0xFF, 0x3B, 0x30),
@@ -31,15 +50,6 @@ public sealed class ScreenshotOverlayForm : Forms.Form
     private readonly List<ScreenshotAnnotation> _annotations = [];
     private readonly Stack<List<ScreenshotAnnotation>> _undoStack = new();
     private readonly Stack<List<ScreenshotAnnotation>> _redoStack = new();
-    private readonly Dictionary<ScreenshotTool, Forms.Button> _toolButtons = new();
-    private readonly Dictionary<Drawing.Color, Forms.Button> _colorButtons = new();
-    private readonly Dictionary<float, Forms.Button> _widthButtons = new();
-    private readonly Forms.ToolTip _toolTip = new();
-    private readonly Drawing.Font _uiFont = new("Microsoft YaHei UI", 9f);
-    private Forms.FlowLayoutPanel? _toolsBar;
-    private Forms.FlowLayoutPanel? _actionsBar;
-    private Forms.Button? _undoButton;
-    private Forms.Button? _redoButton;
     private Drawing.Rectangle _selection;
     private bool _hasSelection;
     private bool _draggingSelection;
@@ -51,6 +61,21 @@ public sealed class ScreenshotOverlayForm : Forms.Form
     private ScreenshotTool _tool = ScreenshotTool.None;
     private Drawing.Color _ink = Palette[0];
     private float _lineWidth = 4;
+
+    private BarLayout? _toolsLayout;
+    private BarLayout? _actionsLayout;
+    private bool _barsVisible;
+    private BarItem? _hotItem;
+    private Drawing.Point _lastMouse;
+
+    private Drawing.Font? _barFont;
+    private Drawing.Font? _confirmFont;
+    private float _barFontScale;
+
+    private InlineTextEditor? _editor;
+    private Drawing.Point _editorAnchor;
+    private bool _endingEditor;
+    private bool _closing;
 
     public ScreenshotOutcome? Outcome { get; private set; }
 
@@ -71,7 +96,6 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         ControlBox = false;
         KeyPreview = true;
         Cursor = Forms.Cursors.Cross;
-        Font = _uiFont;
         Text = "KoK 截图";
         SetStyle(
             Forms.ControlStyles.UserPaint
@@ -81,10 +105,10 @@ public sealed class ScreenshotOverlayForm : Forms.Form
             true);
         DoubleBuffered = true;
 
-        BuildBars();
         MouseDown += Overlay_MouseDown;
         MouseMove += Overlay_MouseMove;
         MouseUp += Overlay_MouseUp;
+        MouseLeave += Overlay_MouseLeave;
         KeyDown += Overlay_KeyDown;
         Shown += (_, _) =>
         {
@@ -93,168 +117,81 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         };
     }
 
-    private void BuildBars()
+    // ---------------------------------------------------------------- DPI / layout
+
+    private float UiScale
     {
-        _toolsBar = new Forms.FlowLayoutPanel
+        get
         {
-            AutoSize = true,
-            AutoSizeMode = Forms.AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
-            BackColor = BarBackground,
-            Padding = new Forms.Padding(5, 4, 5, 4),
-            Margin = Forms.Padding.Empty,
-            Visible = false,
-            TabStop = false
-        };
-
-        AddToolButton("矩形", ScreenshotTool.Rectangle);
-        AddToolButton("椭圆", ScreenshotTool.Ellipse);
-        AddToolButton("箭头", ScreenshotTool.Arrow);
-        AddToolButton("画笔", ScreenshotTool.Brush);
-        AddToolButton("马赛克", ScreenshotTool.Mosaic);
-        AddToolButton("文字", ScreenshotTool.Text);
-        AddSeparator(_toolsBar);
-
-        foreach (var color in Palette)
-        {
-            var button = new Forms.Button
-            {
-                Width = 22,
-                Height = 22,
-                BackColor = color,
-                FlatStyle = Forms.FlatStyle.Flat,
-                Margin = new Forms.Padding(2, 4, 2, 4),
-                TabStop = false,
-                UseVisualStyleBackColor = false
-            };
-            button.FlatAppearance.BorderSize = 0;
-            button.FlatAppearance.MouseOverBackColor = color;
-            button.Click += (_, _) =>
-            {
-                _ink = color;
-                UpdateToolFeedback();
-                Invalidate();
-            };
-            _colorButtons[color] = button;
-            _toolsBar.Controls.Add(button);
+            var dpi = IsHandleCreated && DeviceDpi > 0 ? DeviceDpi : 96;
+            return Math.Clamp(dpi / 96f, 0.75f, 4f);
         }
-
-        AddSeparator(_toolsBar);
-        foreach (var width in LineWidths)
-        {
-            var value = width;
-            var button = MakeBarButton($"{value:0}px", (_, _) =>
-            {
-                _lineWidth = value;
-                UpdateToolFeedback();
-                Invalidate();
-            });
-            button.Width = 42;
-            button.AutoSize = false;
-            _widthButtons[value] = button;
-            _toolsBar.Controls.Add(button);
-        }
-
-        AddSeparator(_toolsBar);
-        _undoButton = MakeBarButton("撤销", (_, _) => Undo());
-        _redoButton = MakeBarButton("重做", (_, _) => Redo());
-        _toolsBar.Controls.Add(_undoButton);
-        _toolsBar.Controls.Add(_redoButton);
-
-        _actionsBar = new Forms.FlowLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = Forms.AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
-            BackColor = BarBackground,
-            Padding = new Forms.Padding(5, 4, 5, 4),
-            Margin = Forms.Padding.Empty,
-            Visible = false,
-            TabStop = false
-        };
-        _actionsBar.Controls.Add(MakeBarButton("翻译整页", (_, _) => CompleteAction(ScreenshotAction.OcrTranslate)));
-        _actionsBar.Controls.Add(MakeBarButton("长截图", (_, _) => CompleteAction(ScreenshotAction.LongScreenshot)));
-        _actionsBar.Controls.Add(MakeBarButton("保存 PNG", (_, _) => CompleteAction(ScreenshotAction.Save)));
-        _actionsBar.Controls.Add(MakeBarButton("取消", (_, _) => CancelOverlay()));
-        var confirm = MakeBarButton("✓ 复制到剪贴板", (_, _) => CompleteAction(ScreenshotAction.Copy), ConfirmGreen);
-        confirm.Font = new Drawing.Font(_uiFont, Drawing.FontStyle.Bold);
-        _actionsBar.Controls.Add(confirm);
-
-        Controls.Add(_toolsBar);
-        Controls.Add(_actionsBar);
-        UpdateToolFeedback();
     }
 
-    private void AddToolButton(string text, ScreenshotTool tool)
+    private void EnsureBarFonts(float scale)
     {
-        var button = MakeBarButton(text, (_, _) =>
+        if (_barFont is not null && _confirmFont is not null && MathF.Abs(_barFontScale - scale) < 0.01f)
         {
-            _tool = tool;
-            Cursor = tool == ScreenshotTool.Text ? Forms.Cursors.IBeam : Forms.Cursors.Cross;
-            UpdateToolFeedback();
-        });
-        _toolButtons[tool] = button;
-        _toolsBar!.Controls.Add(button);
+            return;
+        }
+        _barFont?.Dispose();
+        _confirmFont?.Dispose();
+        _barFont = new Drawing.Font(UiFontFamily, UiFontSize * scale, Drawing.FontStyle.Regular, Drawing.GraphicsUnit.Pixel);
+        _confirmFont = new Drawing.Font(UiFontFamily, UiFontSize * scale, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+        _barFontScale = scale;
     }
 
-    private Forms.Button MakeBarButton(
-        string text,
-        EventHandler click,
-        Drawing.Color? background = null)
+    private static Drawing.SizeF MeasureUiText(string text, Drawing.Font font)
     {
-        var button = new Forms.Button
-        {
-            Text = text,
-            AutoSize = true,
-            AutoSizeMode = Forms.AutoSizeMode.GrowAndShrink,
-            Height = 28,
-            FlatStyle = Forms.FlatStyle.Flat,
-            BackColor = background ?? BarButton,
-            ForeColor = Drawing.Color.White,
-            Margin = new Forms.Padding(2, 1, 2, 1),
-            Padding = new Forms.Padding(3, 0, 3, 0),
-            Font = _uiFont,
-            TabStop = false,
-            UseVisualStyleBackColor = false
-        };
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = Drawing.Color.FromArgb(74, 82, 93);
-        button.Click += click;
-        return button;
+        var measured = Forms.TextRenderer.MeasureText(
+            text,
+            font,
+            new Drawing.Size(8192, 8192),
+            Forms.TextFormatFlags.NoPadding | Forms.TextFormatFlags.SingleLine | Forms.TextFormatFlags.NoPrefix);
+        return new Drawing.SizeF(measured.Width, measured.Height);
     }
 
-    private static void AddSeparator(Forms.FlowLayoutPanel bar)
+    protected override void OnDpiChanged(Forms.DpiChangedEventArgs e)
     {
-        bar.Controls.Add(new Forms.Panel
-        {
-            Width = 1,
-            Height = 22,
-            BackColor = Drawing.Color.FromArgb(74, 79, 86),
-            Margin = new Forms.Padding(5, 4, 5, 4)
-        });
+        base.OnDpiChanged(e);
+        if (IsDisposed || Disposing) return;
+        LayoutBars();
+        LayoutInlineEditor();
+        Invalidate();
     }
 
-    private void UpdateToolFeedback()
+    protected override void OnClientSizeChanged(EventArgs e)
     {
-        foreach (var pair in _toolButtons)
+        base.OnClientSizeChanged(e);
+        if (IsDisposed || Disposing) return;
+        if (_barsVisible || _editor is not null)
         {
-            pair.Value.BackColor = pair.Key == _tool ? BarActive : BarButton;
+            LayoutBars();
         }
-        foreach (var pair in _colorButtons)
-        {
-            pair.Value.FlatAppearance.BorderSize = pair.Key == _ink ? 2 : 0;
-            pair.Value.FlatAppearance.BorderColor = Drawing.Color.FromArgb(120, 180, 255);
-        }
-        foreach (var pair in _widthButtons)
-        {
-            pair.Value.BackColor = Math.Abs(pair.Key - _lineWidth) < 0.01 ? BarActive : BarButton;
-        }
-        if (_undoButton is not null) _undoButton.Enabled = _undoStack.Count > 0;
-        if (_redoButton is not null) _redoButton.Enabled = _redoStack.Count > 0;
+        LayoutInlineEditor();
+        Invalidate();
     }
 
     private void Overlay_KeyDown(object? sender, Forms.KeyEventArgs e)
     {
+        if (_editor is not null)
+        {
+            // While typing, only the text-editor verbs belong to us. Everything
+            // else (Ctrl+Z text undo, arrows, IME keys...) goes to the TextBox.
+            if (e.KeyCode == Forms.Keys.Escape)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                CancelInlineText();
+            }
+            else if (e.KeyCode == Forms.Keys.Enter && !e.Shift)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                CommitInlineText();
+            }
+            return;
+        }
         if (e.KeyCode == Forms.Keys.Escape)
         {
             e.Handled = true;
@@ -279,13 +216,39 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         }
     }
 
+    // ---------------------------------------------------------------- mouse
+
     private void Overlay_MouseDown(object? sender, Forms.MouseEventArgs e)
     {
         if (e.Button != Forms.MouseButtons.Left || _finished)
         {
             return;
         }
+        if (_editor is not null)
+        {
+            CommitInlineText();
+            if (_finished) return;
+        }
+        _lastMouse = e.Location;
         var location = ClampToClient(e.Location);
+        if (_barsVisible)
+        {
+            var hit = HitTestBar(e.Location);
+            if (hit is not null)
+            {
+                if (hit.Enabled)
+                {
+                    hit.Invoke?.Invoke();
+                }
+                return;
+            }
+            if (IsPointInBarChrome(e.Location))
+            {
+                // Swallow clicks on bar padding/shadow instead of starting a
+                // new selection underneath the floating toolbar.
+                return;
+            }
+        }
         if (!_hasSelection || !_selection.Contains(location))
         {
             BeginSelection(location);
@@ -312,6 +275,8 @@ public sealed class ScreenshotOverlayForm : Forms.Form
 
     private void Overlay_MouseMove(object? sender, Forms.MouseEventArgs e)
     {
+        _lastMouse = e.Location;
+        RefreshHover();
         if (_draggingSelection)
         {
             _dragCurrent = ClampToClient(e.Location);
@@ -388,57 +353,198 @@ public sealed class ScreenshotOverlayForm : Forms.Form
 
     private void ShowBars()
     {
-        if (_toolsBar is null || _actionsBar is null)
-        {
-            return;
-        }
-        _toolsBar.Visible = true;
-        _actionsBar.Visible = true;
-        _toolsBar.PerformLayout();
-        _actionsBar.PerformLayout();
-        var totalHeight = _toolsBar.PreferredSize.Height + 4 + _actionsBar.PreferredSize.Height;
-        var top = _selection.Bottom + 8;
-        if (top + totalHeight > ClientSize.Height)
-        {
-            top = _selection.Top - 8 - totalHeight;
-        }
-        top = Math.Clamp(top, 0, Math.Max(0, ClientSize.Height - totalHeight));
-        var width = Math.Max(_toolsBar.PreferredSize.Width, _actionsBar.PreferredSize.Width);
-        var left = Math.Clamp(_selection.Left, 0, Math.Max(0, ClientSize.Width - width));
-        _toolsBar.Location = new Drawing.Point(left, top);
-        _actionsBar.Location = new Drawing.Point(left, top + _toolsBar.PreferredSize.Height + 4);
+        _barsVisible = true;
+        LayoutBars();
+        Invalidate();
     }
 
     private void HideBars()
     {
-        if (_toolsBar is not null) _toolsBar.Visible = false;
-        if (_actionsBar is not null) _actionsBar.Visible = false;
+        _barsVisible = false;
+        _hotItem = null;
+        Invalidate();
+    }
+
+    private void UpdateToolFeedback()
+    {
+        if (_toolsLayout is not null)
+        {
+            foreach (var item in _toolsLayout.Items)
+            {
+                if (item.Kind == BarItemKind.Undo) item.Enabled = _undoStack.Count > 0;
+                else if (item.Kind == BarItemKind.Redo) item.Enabled = _redoStack.Count > 0;
+            }
+        }
+        if (_hotItem is { Enabled: false })
+        {
+            _hotItem = null;
+        }
+        Invalidate();
+    }
+
+    // ---------------------------------------------------------------- inline text editor
+
+    internal void ExerciseAnnotationUi()
+    {
+        var origin = PointToClient(Forms.Screen.PrimaryScreen!.Bounds.Location);
+        _selection = new Drawing.Rectangle(origin.X + 20, origin.Y + 20, 320, 160);
+        _hasSelection = true;
+        ShowBars();
+        Update();
+        AddTextAt(new Drawing.Point(_selection.Left + 16, _selection.Top + 16));
+        if (_editor is not { Visible: true })
+            throw new InvalidOperationException("Screenshot text editor did not open");
+        CancelInlineText();
     }
 
     private void AddTextAt(Drawing.Point location)
     {
-        using var dialog = new ScreenshotTextEntryForm();
-        if (dialog.ShowDialog(this) != Forms.DialogResult.OK)
+        if (_editor is not null)
         {
-            Focus();
+            CommitInlineText();
+            if (_finished || _editor is not null) return;
+        }
+        _editorAnchor = location;
+        var ink = _ink;
+        // Dark inks are unreadable on the dark editor surface; lighten those
+        // only for the editing preview. The committed annotation keeps _ink.
+        var previewColor = Luminance(ink) < 70f
+            ? Drawing.Color.FromArgb(244, 246, 250)
+            : ink;
+        var s = UiScale;
+        var editor = new InlineTextEditor(
+            AnnotationFontSize,
+            s,
+            Drawing.Color.FromArgb(255, 21, 25, 31),
+            previewColor,
+            Accent,
+            (int)MathF.Round(10f * s),
+            (int)MathF.Round(6f * s));
+        editor.CommitRequested += HandleEditorCommitRequested;
+        editor.ContentChanged += LayoutInlineEditor;
+        _editor = editor;
+        Controls.Add(editor);
+        editor.BringToFront();
+        LayoutInlineEditor();
+        editor.FocusText();
+    }
+
+    private void CommitInlineText()
+    {
+        var editor = _editor;
+        if (editor is null || _endingEditor) return;
+        if (_closing || _finished)
+        {
+            DisposeInlineEditor();
             return;
         }
-        var text = dialog.Value.Trim();
-        if (text.Length == 0)
+        _endingEditor = true;
+        var text = editor.TextContent.Trim();
+        DisposeInlineEditor();
+        _endingEditor = false;
+        if (text.Length > 0)
         {
-            Focus();
-            return;
+            AddAnnotation(new ScreenshotAnnotation
+            {
+                Kind = ScreenshotTool.Text,
+                Start = new Drawing.PointF(_editorAnchor.X, _editorAnchor.Y),
+                Text = text,
+                Ink = _ink,
+                FontSize = AnnotationFontSize
+            });
         }
-        AddAnnotation(new ScreenshotAnnotation
-        {
-            Kind = ScreenshotTool.Text,
-            Start = new Drawing.PointF(location.X, location.Y),
-            Text = text,
-            Ink = _ink,
-            FontSize = 18
-        });
         Focus();
     }
+
+    private void CancelInlineText()
+    {
+        if (_editor is null) return;
+        _endingEditor = true;
+        DisposeInlineEditor();
+        _endingEditor = false;
+        if (!_finished && !_closing)
+        {
+            Focus();
+        }
+    }
+
+    private void HandleEditorCommitRequested()
+    {
+        if (_editor is null || _endingEditor || _closing || _finished || IsDisposed) return;
+        CommitInlineText();
+    }
+
+    private void LayoutInlineEditor()
+    {
+        var editor = _editor;
+        if (editor is null || IsDisposed || Disposing) return;
+        var s = UiScale;
+        var margin = MathF.Round(8f * s);
+        var content = editor.MeasureTextContent();
+        var minWidth = MathF.Round(TextEditorMinWidth * s);
+        var clientWidthLimit = MathF.Max(minWidth, ClientSize.Width - margin * 2f);
+        var selectionWidth = MathF.Max(minWidth, _selection.Width);
+        var maxWidth = MathF.Max(minWidth, MathF.Min(clientWidthLimit, selectionWidth));
+        var width = Math.Clamp(content.Width + editor.PaddingX * 2f + MathF.Round(16f * s), minWidth, maxWidth);
+        var maxHeight = MathF.Max(MathF.Round(ButtonHeight * s), ClientSize.Height - margin * 2f);
+        var height = Math.Min(content.Height + editor.PaddingY * 2f, maxHeight);
+
+        var left = ClampAxis(
+            _editorAnchor.X,
+            _selection.Left,
+            _selection.Right - width,
+            margin,
+            ClientSize.Width - margin - width);
+        var top = ClampAxis(
+            _editorAnchor.Y,
+            _selection.Top,
+            _selection.Bottom - height,
+            margin,
+            ClientSize.Height - margin - height);
+        editor.SetBounds(
+            (int)MathF.Round(left),
+            (int)MathF.Round(top),
+            (int)MathF.Round(width),
+            (int)MathF.Round(height));
+    }
+
+    private static float ClampAxis(float preferred, float selectionMin, float selectionMax, float clientMin, float clientMax)
+    {
+        if (clientMax < clientMin) clientMax = clientMin;
+        float min;
+        float max;
+        if (selectionMax < selectionMin)
+        {
+            // The editor is larger than the selection (or grew past it);
+            // keep it fully inside the screen instead.
+            min = clientMin;
+            max = clientMax;
+        }
+        else
+        {
+            min = MathF.Max(selectionMin, clientMin);
+            max = MathF.Min(selectionMax, clientMax);
+            if (max < min)
+            {
+                min = clientMin;
+                max = clientMax;
+            }
+        }
+        return Math.Clamp(preferred, MathF.Min(min, max), MathF.Max(min, max));
+    }
+
+    private void DisposeInlineEditor()
+    {
+        var editor = _editor;
+        if (editor is null) return;
+        _editor = null;
+        editor.CommitRequested -= HandleEditorCommitRequested;
+        editor.ContentChanged -= LayoutInlineEditor;
+        Controls.Remove(editor);
+        editor.Dispose();
+    }
+
+    // ---------------------------------------------------------------- annotations
 
     private ScreenshotAnnotation? BuildDraft()
     {
@@ -519,7 +625,6 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         _annotations.Add(annotation);
         _redoStack.Clear();
         UpdateToolFeedback();
-        Invalidate();
     }
 
     private void Undo()
@@ -532,7 +637,6 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         _annotations.Clear();
         _annotations.AddRange(_undoStack.Pop());
         UpdateToolFeedback();
-        Invalidate();
     }
 
     private void Redo()
@@ -545,8 +649,9 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         _annotations.Clear();
         _annotations.AddRange(_redoStack.Pop());
         UpdateToolFeedback();
-        Invalidate();
     }
+
+    // ---------------------------------------------------------------- painting
 
     protected override void OnPaintBackground(Forms.PaintEventArgs e)
     {
@@ -556,8 +661,8 @@ public sealed class ScreenshotOverlayForm : Forms.Form
     protected override void OnPaint(Forms.PaintEventArgs e)
     {
         var graphics = e.Graphics;
-        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        graphics.InterpolationMode = Drawing2D.InterpolationMode.NearestNeighbor;
+        graphics.PixelOffsetMode = Drawing2D.PixelOffsetMode.Half;
         graphics.DrawImageUnscaled(_screenshot, 0, 0);
 
         var liveRectangle = _hasSelection
@@ -565,7 +670,7 @@ public sealed class ScreenshotOverlayForm : Forms.Form
             : _draggingSelection ? Normalize(_dragStart, _dragCurrent) : Drawing.Rectangle.Empty;
         if (liveRectangle.Width > 0 && liveRectangle.Height > 0)
         {
-            using var region = new System.Drawing.Region(ClientRectangle);
+            using var region = new Drawing.Region(ClientRectangle);
             region.Exclude(liveRectangle);
             using var dim = new Drawing.SolidBrush(Drawing.Color.FromArgb(118, 0, 0, 0));
             graphics.FillRegion(dim, region);
@@ -597,29 +702,93 @@ public sealed class ScreenshotOverlayForm : Forms.Form
                 ? "松开鼠标完成选区"
                 : "拖动鼠标框选截图区域 · Esc 取消");
         }
+
+        if (_barsVisible)
+        {
+            DrawBars(graphics);
+        }
     }
 
     private void DrawHint(Drawing.Graphics graphics, string text)
     {
-        using var font = new Drawing.Font("Microsoft YaHei UI", 15f, Drawing.FontStyle.Regular);
-        var size = graphics.MeasureString(text, font);
-        var left = (ClientSize.Width - size.Width) / 2;
-        var top = Math.Max(24, ClientSize.Height / 6);
-        using var background = new Drawing.SolidBrush(Drawing.Color.FromArgb(200, 25, 28, 32));
-        graphics.FillRectangle(background, left - 14, top - 8, size.Width + 28, size.Height + 16);
-        graphics.DrawString(text, font, Drawing.Brushes.White, left, top);
+        var s = UiScale;
+        using var font = new Drawing.Font(UiFontFamily, 20f * s, Drawing.FontStyle.Regular, Drawing.GraphicsUnit.Pixel);
+        var measured = MeasureUiText(text, font);
+        var padX = 20f * s;
+        var padY = 12f * s;
+        var width = measured.Width + padX * 2f;
+        var height = measured.Height + padY * 2f;
+        var left = MathF.Max(12f * s, (ClientSize.Width - width) / 2f);
+        var top = MathF.Max(24f * s, ClientSize.Height / 6f);
+        var rect = new Drawing.RectangleF(left, top, width, height);
+        var saved = graphics.Save();
+        try
+        {
+            graphics.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode = Drawing2D.PixelOffsetMode.Default;
+            using var path = RoundedRect(rect, MathF.Min(height / 2f, 22f * s));
+            using var background = new Drawing.SolidBrush(Drawing.Color.FromArgb(216, 24, 28, 34));
+            using var border = new Drawing.Pen(Drawing.Color.FromArgb(44, 255, 255, 255), MathF.Max(1f, s));
+            graphics.FillPath(background, path);
+            graphics.DrawPath(border, path);
+        }
+        finally
+        {
+            graphics.Restore(saved);
+        }
+        Forms.TextRenderer.DrawText(
+            graphics,
+            text,
+            font,
+            Drawing.Rectangle.Round(rect),
+            Drawing.Color.FromArgb(244, 247, 251),
+            Forms.TextFormatFlags.HorizontalCenter
+            | Forms.TextFormatFlags.VerticalCenter
+            | Forms.TextFormatFlags.SingleLine
+            | Forms.TextFormatFlags.NoPadding
+            | Forms.TextFormatFlags.NoPrefix);
     }
 
     private void DrawSizeLabel(Drawing.Graphics graphics, Drawing.Rectangle selection)
     {
         var text = $"{selection.Width} × {selection.Height}";
-        using var font = new Drawing.Font("Microsoft YaHei UI", 10f, Drawing.FontStyle.Regular);
-        var size = graphics.MeasureString(text, font);
-        var left = Math.Clamp(selection.Left + 6, 0, Math.Max(0, ClientSize.Width - (int)size.Width - 8));
-        var top = selection.Top + 6;
-        using var background = new Drawing.SolidBrush(Drawing.Color.FromArgb(190, 25, 28, 32));
-        graphics.FillRectangle(background, left - 4, top - 2, size.Width + 8, size.Height + 4);
-        graphics.DrawString(text, font, Drawing.Brushes.White, left, top);
+        var s = UiScale;
+        using var font = new Drawing.Font(UiFontFamily, 13f * s, Drawing.FontStyle.Regular, Drawing.GraphicsUnit.Pixel);
+        var measured = MeasureUiText(text, font);
+        var padX = 8f * s;
+        var padY = 4f * s;
+        var width = measured.Width + padX * 2f;
+        var height = measured.Height + padY * 2f;
+        var edge = 6f * s;
+        var top = Math.Clamp(selection.Top + edge, edge, MathF.Max(edge, ClientSize.Height - height - edge));
+        var left = Math.Clamp(selection.Left + edge, edge, MathF.Max(edge, ClientSize.Width - width - edge));
+        var rect = new Drawing.RectangleF(left, top, width, height);
+        var saved = graphics.Save();
+        try
+        {
+            graphics.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode = Drawing2D.PixelOffsetMode.Default;
+            using var path = RoundedRect(rect, 7f * s);
+            using var background = new Drawing.SolidBrush(Drawing.Color.FromArgb(208, 24, 28, 34));
+            using var border = new Drawing.Pen(Drawing.Color.FromArgb(42, 255, 255, 255), MathF.Max(1f, s));
+            graphics.FillPath(background, path);
+            graphics.DrawPath(border, path);
+        }
+        finally
+        {
+            graphics.Restore(saved);
+        }
+        Forms.TextRenderer.DrawText(
+            graphics,
+            text,
+            font,
+            Drawing.Rectangle.Round(rect),
+            Drawing.Color.FromArgb(240, 244, 250),
+            Forms.TextFormatFlags.HorizontalCenter
+            | Forms.TextFormatFlags.VerticalCenter
+            | Forms.TextFormatFlags.SingleLine
+            | Forms.TextFormatFlags.NoPadding
+            | Forms.TextFormatFlags.NoPrefix);
     }
 
     private void CancelOverlay()
@@ -639,6 +808,11 @@ public sealed class ScreenshotOverlayForm : Forms.Form
         if (_finished || !_hasSelection)
         {
             return;
+        }
+        if (_editor is not null)
+        {
+            CommitInlineText();
+            if (_finished) return;
         }
         try
         {
@@ -713,67 +887,199 @@ public sealed class ScreenshotOverlayForm : Forms.Form
             Math.Max(start.Y, end.Y));
     }
 
+    // ---------------------------------------------------------------- lifetime
+
+    protected override void OnFormClosing(Forms.FormClosingEventArgs e)
+    {
+        _closing = true;
+        base.OnFormClosing(e);
+    }
+
     protected override void OnFormClosed(Forms.FormClosedEventArgs e)
     {
-        base.OnFormClosed(e);
         MouseDown -= Overlay_MouseDown;
         MouseMove -= Overlay_MouseMove;
         MouseUp -= Overlay_MouseUp;
+        MouseLeave -= Overlay_MouseLeave;
         KeyDown -= Overlay_KeyDown;
-        _toolTip.Dispose();
-        _uiFont.Dispose();
+        DisposeInlineEditor();
+        _barFont?.Dispose();
+        _barFont = null;
+        _confirmFont?.Dispose();
+        _confirmFont = null;
         _screenshot.Dispose();
+        base.OnFormClosed(e);
     }
-}
 
-/// <summary>Small one-line prompt used by the Text annotation tool.</summary>
-public sealed class ScreenshotTextEntryForm : Forms.Form
-{
-    private readonly Forms.TextBox _textBox;
+    // ---------------------------------------------------------------- nested types
 
-    public string Value => _textBox.Text;
-
-    public ScreenshotTextEntryForm()
+    private enum BarItemKind
     {
-        Text = "添加文字";
-        FormBorderStyle = Forms.FormBorderStyle.FixedDialog;
-        StartPosition = Forms.FormStartPosition.CenterScreen;
-        MinimizeBox = false;
-        MaximizeBox = false;
-        ShowInTaskbar = false;
-        TopMost = true;
-        ClientSize = new Drawing.Size(380, 84);
-        Font = new Drawing.Font("Microsoft YaHei UI", 9f);
-        _textBox = new Forms.TextBox
+        Tool,
+        Color,
+        Width,
+        Undo,
+        Redo,
+        Action,
+        Confirm
+    }
+
+    private sealed class BarItem
+    {
+        public BarItemKind Kind;
+        public Drawing.RectangleF Bounds;
+        public ScreenshotTool Tool;
+        public Drawing.Color Swatch;
+        public float WidthValue;
+        public string Label = string.Empty;
+        public Action? Invoke;
+        public bool Enabled = true;
+    }
+
+    private sealed class BarLayout
+    {
+        public float Width;
+        public float Height;
+        public Drawing.PointF Origin;
+        public readonly List<BarItem> Items = new();
+        public readonly List<Drawing.RectangleF> Groups = new();
+    }
+
+    /// <summary>
+    /// Floating multi-line text box used by the Text tool. It sits on top of
+    /// the frozen screenshot exactly where the text will be committed, keeps
+    /// IME/paste/selection support of a real TextBox and commits on leave,
+    /// Enter or a click outside; Esc cancels only the edit.
+    /// </summary>
+    private sealed class InlineTextEditor : Forms.Control
+    {
+        private readonly Forms.TextBox _textBox;
+        private readonly Drawing.Font _font;
+        private readonly Drawing.Color _background;
+        private readonly Drawing.Color _border;
+        private readonly float _scale;
+        private readonly float _radius;
+
+        public event Action? CommitRequested;
+        public event Action? ContentChanged;
+
+        public int PaddingX { get; }
+        public int PaddingY { get; }
+        public string TextContent => _textBox.Text;
+
+        public InlineTextEditor(
+            float fontSizePx,
+            float scale,
+            Drawing.Color background,
+            Drawing.Color foreground,
+            Drawing.Color border,
+            int paddingX,
+            int paddingY)
         {
-            Location = new Drawing.Point(12, 12),
-            Width = 356,
-            Font = new Drawing.Font("Microsoft YaHei UI", 11f)
-        };
-        var ok = new Forms.Button
+            _background = background;
+            _border = border;
+            _scale = scale;
+            PaddingX = paddingX;
+            PaddingY = paddingY;
+            _radius = MathF.Round(10f * scale);
+            _font = new Drawing.Font(UiFontFamily, fontSizePx, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+            SetStyle(
+                Forms.ControlStyles.UserPaint
+                | Forms.ControlStyles.AllPaintingInWmPaint
+                | Forms.ControlStyles.OptimizedDoubleBuffer
+                | Forms.ControlStyles.ResizeRedraw,
+                true);
+            SetStyle(Forms.ControlStyles.Selectable, false);
+            BackColor = background;
+            TabStop = false;
+            _textBox = new Forms.TextBox
+            {
+                BorderStyle = Forms.BorderStyle.None,
+                Multiline = true,
+                WordWrap = false,
+                AcceptsReturn = true,
+                AcceptsTab = false,
+                ScrollBars = Forms.ScrollBars.None,
+                BackColor = background,
+                ForeColor = foreground,
+                Font = _font,
+                Text = string.Empty,
+                ShortcutsEnabled = true,
+                TabStop = true
+            };
+            _textBox.TextChanged += (_, _) => ContentChanged?.Invoke();
+            _textBox.Leave += (_, _) => CommitRequested?.Invoke();
+            Controls.Add(_textBox);
+        }
+
+        public void FocusText()
         {
-            Text = "确定",
-            DialogResult = Forms.DialogResult.OK,
-            Location = new Drawing.Point(208, 48),
-            Width = 76
-        };
-        var cancel = new Forms.Button
-        {
-            Text = "取消",
-            DialogResult = Forms.DialogResult.Cancel,
-            Location = new Drawing.Point(292, 48),
-            Width = 76
-        };
-        AcceptButton = ok;
-        CancelButton = cancel;
-        Controls.Add(_textBox);
-        Controls.Add(ok);
-        Controls.Add(cancel);
-        Load += (_, _) =>
-        {
-            Activate();
+            _textBox.Select();
             _textBox.Focus();
             _textBox.SelectAll();
-        };
+        }
+
+        public Drawing.SizeF MeasureTextContent()
+        {
+            var text = _textBox.Text.Replace("\r", string.Empty);
+            var lines = text.Split('\n');
+            var width = 0f;
+            foreach (var line in lines)
+            {
+                if (line.Length == 0) continue;
+                width = MathF.Max(width, MeasureUiText(line, _font).Width);
+            }
+            var lineHeight = _font.GetHeight() + 2f;
+            return new Drawing.SizeF(width, Math.Max(1, lines.Length) * lineHeight + 2f);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            UpdateShape();
+            LayoutChildren();
+        }
+
+        private void UpdateShape()
+        {
+            if (Width <= 0 || Height <= 0) return;
+            var radius = MathF.Min(_radius, MathF.Min(Width, Height) / 2f);
+            using var path = RoundedRect(new Drawing.RectangleF(0f, 0f, Width, Height), radius);
+            Region = new Drawing.Region(path);
+        }
+
+        private void LayoutChildren()
+        {
+            if (_textBox is null) return;
+            var width = Math.Max(16, Width - PaddingX * 2);
+            var height = Math.Max(16, Height - PaddingY * 2);
+            _textBox.SetBounds(PaddingX, PaddingY, width, height);
+        }
+
+        protected override void OnPaint(Forms.PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
+            var radius = MathF.Min(_radius, MathF.Min(Width, Height) / 2f);
+            using var path = RoundedRect(new Drawing.RectangleF(0f, 0f, Width, Height), radius);
+            using var fill = new Drawing.SolidBrush(_background);
+            g.FillPath(fill, path);
+            var inset = 1f * _scale;
+            var innerRadius = MathF.Max(0f, radius - inset);
+            using var inner = RoundedRect(
+                new Drawing.RectangleF(inset, inset, MathF.Max(1f, Width - inset * 2f), MathF.Max(1f, Height - inset * 2f)),
+                innerRadius);
+            using var pen = new Drawing.Pen(_border, MathF.Max(1f, 1.5f * _scale));
+            g.DrawPath(pen, inner);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                _font.Dispose();
+            }
+        }
     }
 }

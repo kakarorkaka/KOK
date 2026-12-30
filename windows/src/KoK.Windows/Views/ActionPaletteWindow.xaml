@@ -1,7 +1,8 @@
 <Window x:Class="KoK.Windows.Views.ActionPaletteWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="KoK Actions" Width="680" Height="660" MinWidth="560" MinHeight="520"
+        Style="{StaticResource {x:Type Window}}"
+        Title="KoK · 动作" Width="680" Height="660" MinWidth="560" MinHeight="520"
         WindowStartupLocation="CenterScreen" Background="{StaticResource KoKWindowBrush}" PreviewKeyDown="HandleKeys">
     <Grid Margin="20,14,20,16">
         <Grid.RowDefinitions>
@@ -24,10 +25,15 @@
                 <TextBox x:Name="Query" AutomationProperties.Name="搜索动作或写临时要求"/>
             </DockPanel>
         </StackPanel>
-        <ListBox Grid.Row="3" x:Name="Choices" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
+        <ListBox Grid.Row="3" x:Name="Choices" BorderThickness="0" Background="{StaticResource KoKSurfaceBrush}" HorizontalContentAlignment="Stretch"
                  AutomationProperties.Name="选择动作即执行" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem" BasedOn="{StaticResource KoKChoice}">
+                    <Setter Property="Padding" Value="0"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate><DataTemplate>
-                <Button Style="{StaticResource KoKGhostButton}" HorizontalContentAlignment="Stretch" Click="SelectAction" ToolTip="{Binding Instruction}">
+                <Button Style="{StaticResource KoKGhostButton}" Padding="12,7" HorizontalContentAlignment="Stretch" Click="SelectAction" ToolTip="{Binding Instruction}">
                     <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Shortcut}" Style="{StaticResource KoKCaption}"/>
                         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>

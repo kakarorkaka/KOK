@@ -9,12 +9,12 @@ python3 scripts/build-landing.py --check
 python3 -m http.server 8000 --directory website --bind 127.0.0.1
 ```
 
-打开 <http://127.0.0.1:8000/>。检查小屏和桌面、深浅外观、键盘焦点顺序、方向键切换邮件示例、问答展开及视频播放和暂停。演示链接跳到页内原生播放器，不自动播放。线上 CSP 禁止脚本；首页仅用 HTML 与 CSS，不依赖第三方字体或分析服务。
+打开 <http://127.0.0.1:8000/>。检查小屏和桌面、深浅外观、键盘焦点顺序、方向键切换四种动作、动作包下载、问答展开及视频播放和暂停。原生播放器不自动播放。线上 CSP 禁止脚本；首页仅用 HTML 与 CSS，不依赖第三方字体或分析服务。
 
 ## 页面内容
 
 - 首页、仓库首页与入门指南共用[已发布版本信息](../docs/appcast.xml)。不要把开发版版本号当成稳定下载，详见[发布手册](../docs/release.md)。
-- 首页邮件为固定情境示意，不请求 AI 服务或麦克风。`assets/work-01.css` 控制三个模式，`assets/ridge.webp` 是原创山景，`assets/kok-share.jpg` 用于社交预览。旧截图仍由仓库说明引用。更新素材时同步检查替代文字和移动端布局。
+- 首屏项目消息为固定情境示意，不请求 AI 服务或麦克风。`assets/actions-60.css` 控制四个模式，`assets/dawn-60*.webp` 是原创山景，`assets/actions-share-60.jpg` 用于社交预览。`assets/editor-60-*.webp` 使用应用的合成示例数据渲染。`assets/kok-starter-v1.json` 是 6 个可导入动作，保留停用、无快捷键的默认值。
 - 视频 `assets/demo.mp4` 为 1280 × 800、12 秒、静音。示例不使用真实用户文档或账号内容。
 - 首页与[专题页](landing/README.md)的下载按钮和专题页页脚直接链接正式版 DMG，不经过 GitHub 或中转页。发布后运行 `python3 scripts/release_info.py --write` 同步所有页面，再运行上述三项检查。
 

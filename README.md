@@ -2,7 +2,7 @@
 
 Mac 上的划词翻译与语音输入工具。选中文字，按 **⌘2** 查看译文。有疑问，直接在卡片上追问。
 
-[下载 KoK 5.38 · DMG 7.7 MB](https://api.openvoice.top/updates/downloads/KoK-5.38.dmg) · [GitHub 备用下载](https://github.com/kakarorkaka/KOK/releases/tag/v5.38) · [English](README.en.md)
+[下载 KoK 6.0 · DMG 8.6 MB](https://api.openvoice.top/updates/downloads/KoK-6.0.dmg) · [GitHub 备用下载](https://github.com/kakarorkaka/KOK/releases/tag/v6.0) · [English](README.en.md)
 
 <img src="website/assets/translation.png" width="480" alt="KoK 翻译面板中的原文和译文">
 

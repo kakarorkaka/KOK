@@ -1,5 +1,7 @@
 """Check local references in KoK's public entry points, without network access."""
 from html.parser import HTMLParser
+import json
+from uuid import UUID
 from pathlib import Path
 import re
 import struct
@@ -26,6 +28,7 @@ class Page(HTMLParser):
         self.images = []
         self.videos = []
         self.downloads = []
+        self.action_packs = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -35,7 +38,9 @@ class Page(HTMLParser):
             self.images.append(attrs)
         if tag == 'video':
             self.videos.append(attrs)
-        if tag == 'a' and ('download' in attrs or {'btn', 'download'} & set(attrs.get('class', '').split())):
+        if tag == 'a' and attrs.get('download') == 'KoK-Starter.json' and attrs.get('href') == 'assets/kok-starter-v1.json':
+            self.action_packs.append(attrs['href'])
+        elif tag == 'a' and ('download' in attrs or {'btn', 'download'} & set(attrs.get('class', '').split())):
             self.downloads.append(attrs.get('href'))
         for key in ('src', 'href', 'poster'):
             if attrs.get(key):
@@ -60,6 +65,20 @@ def check(name, files, download_url):
         if page.downloads != [download_url] * expected:
             yield f'{name}: expected {expected} direct downloads of {download_url}'
     if name == 'website/index.html':
+        if len(page.action_packs) != 1:
+            yield f'{name}: expected one starter pack download'
+        else:
+            try:
+                archive = json.loads((source.parent / page.action_packs[0]).read_text(encoding='utf-8'))
+                items = archive['actions']
+                if (archive['version'] != 1 or len(items) != 6 or len({UUID(a['id']) for a in items}) != 6
+                        or len({a['name'] for a in items}) != 6 or any(
+                            not 0 < len(a['name'].strip()) <= 32 or not 0 < len(a['instruction'].strip()) <= 4000
+                            or 'shortcut' in a or a['isEnabled'] is not False or a['isPinned'] is not False
+                            or a['allowsReplacement'] is not False for a in items)):
+                    yield f'{name}: invalid or unsafe starter pack'
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                yield f'{name}: unreadable action pack'
         for image in page.images:
             if image.get('class') != 'shot':
                 continue

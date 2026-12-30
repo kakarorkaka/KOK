@@ -35,13 +35,16 @@ nav { gap:clamp(18px,2.5vw,36px); font-size:14px; font-weight:500 }
 h1 { font-size:clamp(54px,5.4vw,78px); line-height:1.18; letter-spacing:-.056em; font-weight:650; margin:23px 0 20px; white-space:nowrap }
 h1 span { color:var(--accent) }
 .lead { font-size:clamp(16px,1.32vw,19px); line-height:1.85; color:#384c63; text-wrap:pretty; max-width:25em }
-.cta { margin:32px 0 16px; gap:26px }
+.cta { margin:32px 0 16px; gap:12px; flex-wrap:wrap }
 .cta a,.pack,.link { width:fit-content; font-weight:550; gap:9px }
 .download,.pack { height:53px; padding:0 25px; border-radius:30px; color:var(--paper); background:var(--ink); box-shadow:0 5px 12px #0e29431f; transition:transform .18s, box-shadow .18s }
 .download:hover,.pack:hover { transform:translateY(-2px); color:var(--paper); box-shadow:0 9px 22px #0e294332 }
-.text-link,.link { font-size:15px }
-.text-link svg,.link svg,.panel-note svg { transition:transform .18s }
-.text-link:hover svg,.panel-note a:hover svg { transform:translateX(3px) }
+.cta .download { white-space:nowrap; padding-inline:clamp(14px,1.5vw,24px) }
+.download.windows { color:var(--ink); background:var(--window); border:1px solid #8094ac80 }
+.download.windows:hover { color:var(--accent); border-color:currentColor }
+.link { font-size:15px }
+.link svg,.panel-note svg { transition:transform .18s }
+.panel-note a:hover svg { transform:translateX(3px) }
 .link:hover svg { transform:translate(2px,-2px) }
 .release { font-size:13px; line-height:1.85; color:#506276 }
 .release a:hover { text-decoration:underline }
@@ -129,6 +132,7 @@ footer .wrap { padding-block:35px 48px; gap:18px }footer nav { gap:12px 23px; fl
   .lead,.release { color:#d1ddeb }.external { border-color:#ffffff4d }.editor img { box-shadow:0 18px 40px -12px #070f1c8c }
 }
 @media(max-width:1140px){
+  .cta .download { font-size:15px; gap:6px; padding-inline:12px }
   .wrap { width:90% }.hero { gap:3%; grid-template-columns:.92fr 1.08fr }.wide { display:none }.lead { max-width:22em }
   .palette { width:94%; padding-inline:18px }.source { width:94% }.choices label { font-size:13px; gap:4px }.message,.answers { font-size:16px }
   .answers { min-height:153px }.recipes { grid-template-columns:repeat(2,minmax(0,1fr)) }
@@ -148,7 +152,7 @@ footer .wrap { padding-block:35px 48px; gap:18px }footer nav { gap:12px 23px; fl
 @media(max-width:700px){
   .wrap { width:calc(100% - 40px) }header { height:68px }.brand { font-size:21px; gap:5px }.brand img { width:34px; height:34px }nav { gap:17px; font-size:13px }header nav a:first-child { display:none }.external { padding:4px 10px }
   .hero { padding:40px 0 34px; gap:36px }.eyebrow { font-size:13px; gap:9px }h1 { font-size:clamp(43px,12.4vw,61px); line-height:1.16; margin:18px auto }
-  .lead { max-width:22em; font-size:15px; line-height:1.8; text-wrap:balance }.cta { margin:24px 0 13px; gap:17px }.download { font-size:14px; height:47px; padding-inline:17px }.text-link { font-size:13px; gap:5px!important }.release { font-size:12px }
+  .lead { max-width:22em; font-size:15px; line-height:1.8; text-wrap:balance }.cta { margin:24px 0 13px; gap:10px }.cta .download { font-size:14px; height:47px; padding-inline:12px; gap:6px }.release { font-size:12px }
   .source,.palette { width:100%; border-radius:16px }.source { padding-bottom:32px }.palette { margin-top:-21px; padding:14px 13px 12px }.traffic { height:34px; padding-inline:14px; gap:5px }.traffic i { width:9px; height:9px }.traffic span { font-size:12px }
   .message { padding:12px 16px 11px; font-size:15px; line-height:1.7 }.sender { margin-bottom:9px; font-size:13px; gap:7px }.sender b { width:27px; height:27px; font-size:12px }.cursor { width:17px; height:22px; transform:translate(-4px,15px) }
   .choices { margin-top:12px; gap:1px; padding:3px }.choices label { font-size:13px; min-height:40px }.choices svg { display:none }.panel-title { font-size:14px }.panel-title img { width:21px; height:21px }
@@ -160,8 +164,9 @@ footer .wrap { padding-block:35px 48px; gap:18px }footer nav { gap:12px 23px; fl
   .faq { gap:32px }footer .wrap { display:block }footer nav { margin-top:20px }
 }
 @media(max-width:370px){
-  .wrap { width:calc(100% - 30px) }.cta { gap:12px }.cta a { font-size:12px }.download { padding-inline:13px }.choices label { font-size:12px }header nav { gap:10px }.hero { padding-top:22px }.panel-note { font-size:10px }
+  .wrap { width:calc(100% - 30px) }.cta { gap:8px }.cta .download { font-size:13px; padding-inline:10px; gap:4px }.choices label { font-size:12px }header nav { gap:10px }.hero { padding-top:22px }.panel-note { font-size:10px }
 }
+@media(max-width:345px){.cta .download svg { display:none }}
 @media(max-width:1140px){.wide { display:block }.lead { max-width:none; font-size:16px }}
 @media(max-width:700px){
   .summit:before { background-image:url(dawn-60-small.webp);background-size:100% 86%;mask-image:linear-gradient(transparent 14%,black 30%) }

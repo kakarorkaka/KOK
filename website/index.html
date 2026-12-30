@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KoK Actions — 把常做的 AI 任务变成 Mac 快捷键</title>
-  <meta name="description" content="选中文字，一键润色、回复、翻译或提取重点。用自己的话创建 AI 动作，留在正在使用的 Mac 应用里。开源，内置每日免费额度。">
+  <title>KoK Actions — 把常做的 AI 任务变成快捷键 | Mac 与 Windows</title>
+  <meta name="description" content="选中文字，一键润色、回复、翻译或提取重点。用自己的话创建 AI 动作。提供 Mac 正式版和 Windows 预览版，开源，内置每日免费额度。">
   <meta name="color-scheme" content="light dark">
   <meta property="og:title" content="KoK Actions — AI where you work.">
   <meta property="og:description" content="把常做的事，变成快捷键。选中文字，在原处使用你定义的 AI 动作。">
@@ -17,7 +17,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://openvoice.top/">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/actions-60.css">
+  <link rel="stylesheet" href="assets/actions-60.css?v=win1">
 </head>
 <body id="top">
   <a class="skip" href="#download">跳到下载</a>
@@ -49,9 +49,9 @@
         <p class="lead">选中文字，让 AI 帮你回复、润色、提取重点。<br class="wide">写下自己的要求，下次一键完成。</p>
         <div class="cta">
           <a class="download" href="https://api.openvoice.top/updates/downloads/KoK-6.0.dmg" download><svg aria-hidden="true"><use href="#download-icon"/></svg>下载 Mac 版</a>
-          <a class="text-link" href="#create">创建第一个动作 <svg aria-hidden="true"><use href="#next"/></svg></a>
+          <a class="download windows" href="https://github.com/kakarorkaka/KOK/releases/download/v6.0.0-windows-preview.1/KoK-Windows-x64.zip" download aria-describedby="win-info"><svg aria-hidden="true"><use href="#download-icon"/></svg>下载 Windows 预览版</a>
         </div>
-        <p class="release">KoK 6.0 · DMG 8.6 MB · macOS 15.7 及以上<br>开源 · 每日免费额度 · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v6.0">GitHub 备用下载</a></p>
+        <p class="release">KoK 6.0 · DMG 8.6 MB · macOS 15.7 及以上 · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v6.0">Mac 备用下载</a><br><span id="win-info">Windows 10 / 11 x64 · 6.0 Preview 1 · ZIP 79.5 MB</span></p>
       </div>
       <fieldset id="scene">
         <legend class="sr">同一段消息，四种动作。点击下方选项切换固定示例。</legend>
@@ -80,7 +80,7 @@
             <div class="answer points"><ul><li>已确认：首页方向。</li><li>待优化：手机端下载按钮的位置。</li><li>待确认：周五前能否交付新稿。</li></ul></div>
             <div class="answer custom"><small>我的要求：改成一条设计任务，附验收标准。</small><p>优化手机端下载入口。<br>验收：在手机上打开首页，不滚动就能找到下载按钮。</p></div>
           </div>
-          <div class="panel-note"><span>固定示例 · 不会发送任何消息</span><a href="#create">在 Mac 上设置 <svg aria-hidden="true"><use href="#next"/></svg></a></div>
+          <div class="panel-note"><span>固定示例 · 不会发送任何消息</span><a href="#create">创建第一个动作 <svg aria-hidden="true"><use href="#next"/></svg></a></div>
         </div>
       </fieldset>
     </main>
@@ -93,7 +93,7 @@
       <ol class="steps">
         <li><h3>用自己的话写要求</h3><p>进入「设置 → 动作」。从 14 个模板挑一个，或新建动作，比如「帮我回复」。</p></li>
         <li><h3>试一句，再保存</h3><p>用示例文字试运行。想要更简洁？加一句「只写两句话，不替我承诺日期」。</p></li>
-        <li><h3>留在正在用的应用里</h3><p>选中文字，右键点菜单栏里的 KoK，打开「动作菜单」。每天都用的动作，可以单独绑一个快捷键。</p></li>
+        <li><h3>留在正在用的应用里</h3><p>选中文字，右键点 Mac 菜单栏或 Windows 系统托盘里的 KoK，打开「动作菜单」。每天都用的动作，可以单独绑一个快捷键。</p></li>
       </ol>
       <a class="link" href="https://github.com/kakarorkaka/KOK/blob/main/docs/actions.md">阅读动作指南 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </div>
@@ -142,9 +142,10 @@
       <details id="privacy"><summary>哪些内容会离开我的 Mac？</summary><p>打开动作菜单时在本机获取选中文字。点选动作或运行临时要求时，原文和要求会发给当前提问服务。按下独立动作快捷键会直接发送已核实的选中文字和要求；想每次确认，请用菜单。</p><p>内置云端语音识别会把音频发给腾讯云。自定义动作不自动附加聊天历史或截图。动作配置保存在本机，导出是明文，请先检查敏感内容。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">阅读隐私说明</a></p></details>
       <details><summary>会自动替我发消息或覆盖原文吗？</summary><p>不会自动发送消息。动作默认预览结果。开启「允许替换原文」后，仍要由你点「替换原处」，且原选区必须可编辑、能核实，结果必须完整。无法确认时，可以手动复制。</p></details>
       <details><summary>快捷键被占用了怎么办？</summary><p>给动作换一个组合，或不绑定，直接从菜单运行。你也可以在「设置 → 通用」修改内置功能的快捷键。Fn 保留给听写，⌘W 和 ⌘Q 保留给关闭和退出。</p></details>
-      <details><summary>怎么安装？支持 Intel Mac 吗？</summary><p>支持 Apple 芯片和 Intel，系统要求见<a href="#download">下载区</a>。打开 DMG，将 KoK 拖到「应用程序」并启动，在菜单栏找到波形图标。处理其他应用的选区时，按提示开启辅助功能权限。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a></p></details>
+      <details><summary>怎么安装 Windows 预览版？</summary><p>支持 64 位 Windows 10（2004 或更高版本）和 Windows 11。在<a href="#download">下载区</a>选择 Windows 预览版，完整解压 ZIP，运行 KoK.exe，无需另装 .NET。右键系统托盘里的 KoK，选择「设置 → 动作 → 打开示例」。</p><p>预览版未签名。如遇系统安全提示，请先在 <a href="https://github.com/kakarorkaka/KOK/releases?q=windows">GitHub 发布页</a>核对版本和 SHA-256。<a href="https://github.com/kakarorkaka/KOK/blob/main/windows/README.md">Windows 使用说明</a></p></details>
+      <details><summary>怎么安装 Mac 版？支持 Intel Mac 吗？</summary><p>支持 Apple 芯片和 Intel，系统要求见<a href="#download">下载区</a>。打开 DMG，将 KoK 拖到「应用程序」并启动，在菜单栏找到波形图标。处理其他应用的选区时，按提示开启辅助功能权限。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a></p></details>
     </div>
   </section>
-  <footer><div class="wrap"><a class="brand" href="#top"><img src="assets/icon.png" width="32" height="32" alt="">KoK</a><nav aria-label="页脚"><a href="#download">下载 Mac 版 ↑</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/actions.md">动作指南</a><a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a><a href="https://github.com/kakarorkaka/KOK/issues">反馈问题</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">隐私说明</a><a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a></nav></div></footer>
+  <footer><div class="wrap"><a class="brand" href="#top"><img src="assets/icon.png" width="32" height="32" alt="">KoK</a><nav aria-label="页脚"><a href="#download">下载 Mac / Windows 版 ↑</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/actions.md">动作指南</a><a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a><a href="https://github.com/kakarorkaka/KOK/issues">反馈问题</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">隐私说明</a><a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a></nav></div></footer>
 </body>
 </html>

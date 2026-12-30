@@ -28,6 +28,7 @@ class Page(HTMLParser):
         self.images = []
         self.videos = []
         self.downloads = []
+        self.windows_downloads = []
         self.action_packs = []
 
     def handle_starttag(self, tag, attrs):
@@ -40,6 +41,8 @@ class Page(HTMLParser):
             self.videos.append(attrs)
         if tag == 'a' and attrs.get('download') == 'KoK-Starter.json' and attrs.get('href') == 'assets/kok-starter-v1.json':
             self.action_packs.append(attrs['href'])
+        elif tag == 'a' and 'windows' in attrs.get('class', '').split() and 'download' in attrs:
+            self.windows_downloads.append(attrs.get('href', ''))
         elif tag == 'a' and ('download' in attrs or {'btn', 'download'} & set(attrs.get('class', '').split())):
             self.downloads.append(attrs.get('href'))
         for key in ('src', 'href', 'poster'):
@@ -65,6 +68,10 @@ def check(name, files, download_url):
         if page.downloads != [download_url] * expected:
             yield f'{name}: expected {expected} direct downloads of {download_url}'
     if name == 'website/index.html':
+        if len(page.windows_downloads) != 1 or not re.fullmatch(
+                r'https://github\.com/kakarorkaka/KOK/releases/download/v\d+\.\d+\.\d+-windows-preview\.\d+/KoK-Windows-x64\.zip',
+                page.windows_downloads[0]):
+            yield f'{name}: expected one Windows x64 preview ZIP from GitHub Releases'
         if len(page.action_packs) != 1:
             yield f'{name}: expected one starter pack download'
         else:

@@ -16,7 +16,7 @@ python3 -m http.server 8000 --directory website --bind 127.0.0.1
 - 首页、仓库首页与入门指南共用[已发布版本信息](../docs/appcast.xml)。不要把开发版版本号当成稳定下载，详见[发布手册](../docs/release.md)。
 - 首屏项目消息为固定情境示意，不请求 AI 服务或麦克风。`assets/actions-60.css` 控制四个模式，`assets/dawn-60*.webp` 是原创山景，`assets/actions-share-60.jpg` 用于社交预览。`assets/editor-60-*.webp` 使用应用的合成示例数据渲染。`assets/kok-starter-v1.json` 是 6 个可导入动作，保留停用、无快捷键的默认值。
 - 视频 `assets/demo.mp4` 为 1280 × 800、12 秒、静音。示例不使用真实用户文档或账号内容。
-- 首页与[专题页](landing/README.md)的下载按钮和专题页页脚直接链接正式版 DMG，不经过 GitHub 或中转页。发布后运行 `python3 scripts/release_info.py --write` 同步所有页面，再运行上述三项检查。
+- 首页的 Mac 按钮与[专题页](landing/README.md)下载入口直链正式版 DMG。Mac 发布后运行 `python3 scripts/release_info.py --write` 同步。首页 Windows 预览版按钮独立直链已发布的 GitHub Release x64 ZIP，更新时手动核对标签、大小和系统要求，再运行上述三项检查。
 
 ## 重新生成演示
 

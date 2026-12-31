@@ -1,16 +1,14 @@
 import SwiftUI
 
-/// 在用途旁直接切换服务；模型列表与密钥等配置仅在管理服务时展开。
+/// 首屏只展示两项基础能力；展开后再查看服务选择、配置与实际使用它们的动作。
 struct ModelUsageCard: View {
     var body: some View {
         SettingsCard {
-            TranslationServiceRow()
-            SettingsRowDivider()
-            ChatServiceRow()
-            SettingsRowDivider()
-            VoiceRecognitionSelectionRow()
-            SettingsRowDivider()
-            VoiceCleanupServiceRow()
+            VStack(spacing: 0) {
+                TextCapabilitySection()
+                SettingsRowDivider()
+                VoiceCapabilitySection()
+            }
         }
     }
 }
@@ -379,10 +377,140 @@ struct VoiceChatCard: View {
     }
 }
 
-// MARK: - 服务
+// MARK: - 基础能力
 
-struct ModelConfigPage: View {
+private enum KoKCapabilityCopy {
+    static let textDefault = "DeepSeek 4.1 Flash"
+    static let voiceDefault = "Hy-ASR"
+    static let relayNote = "动作默认使用这里的服务。内置模型由 KoK 调度，实际版本可能调整。"
+}
+
+private struct TextCapabilitySection: View {
+    @ObservedObject private var manager = EngineManager.shared
+    @ObservedObject private var actionStore = ActionStore.shared
+    @ObservedObject private var keys = HotKeyManager.shared
+    @ObservedObject private var dictation = VoiceShortcutManager.shared
+    @ObservedObject private var voiceActionStore = VoiceActionStore.shared
+    @AppStorage("voice_typing_polish") private var polish = true
+    @State private var expanded = false
+
+    private var summary: (value: String, detail: String) {
+        let chatEngine = manager.selectedChatEngine
+        let translationEngine = manager.selectedEngine
+        let cleanupEngine = polish ? manager.voiceCleanupEngine : nil
+        let activeEngines = [chatEngine, translationEngine, cleanupEngine].compactMap { $0 }
+        let thirdPartyEngines = activeEngines.filter { !isBuiltIn($0) }
+
+        guard !activeEngines.isEmpty else {
+            return ("未选择", "展开选择文字服务")
+        }
+        guard let primaryEngine = thirdPartyEngines.first else {
+            return (KoKCapabilityCopy.textDefault, "KoK 内置 · 翻译、提问和文字整理")
+        }
+
+        let cleanupText = polish
+            ? (manager.voiceCleanupEngineId == nil ? "跟随提问" : displayName(for: manager.voiceCleanupEngine))
+            : "关闭"
+        let detail = "当前选择：提问 \(displayName(for: chatEngine)) · 翻译 \(displayName(for: translationEngine)) · 语音整理 \(cleanupText)"
+        return (displayName(for: primaryEngine), detail)
+    }
+
+    private var usages: [CapabilityActionUsage] {
+        let currentService = VoiceActionBinding.serviceID(manager.selectedChatEngine)
+        let textActions = actionStore.actions
+            .filter { !$0.isLocal && $0.isEnabled }
+            .map { action in
+                CapabilityActionUsage(
+                    id: "text-\(action.id.uuidString)",
+                    name: action.name,
+                    kind: "文字动作",
+                    shortcut: action.shortcut?.displayString,
+                    needsReview: false
+                )
+            }
+        let voiceActions = voiceActionStore.items
+            .filter { $0.enabled && $0.plan.requiresModel }
+            .map { item in
+                CapabilityActionUsage(
+                    id: "voice-\(item.id.uuidString)",
+                    name: item.name,
+                    kind: "语音动作 · 含文字生成",
+                    shortcut: item.shortcut?.displayString,
+                    needsReview: item.service != currentService
+                )
+            }
+        var builtins = [HotKeyAction.translate, .chat].compactMap { action -> CapabilityActionUsage? in
+            guard !keys.disabledActions.contains(action) else { return nil }
+            return CapabilityActionUsage(id: action.rawValue, name: action == .translate ? "划词翻译" : "选中提问",
+                kind: action == .translate ? "翻译服务" : "提问服务",
+                shortcut: keys.shortcut(for: action)?.displayString, needsReview: false)
+        }
+        if polish && dictation.shortcut.isEnabled {
+            builtins.append(CapabilityActionUsage(id: "voice-cleanup", name: "语音输入", kind: "自动整理",
+                shortcut: dictation.shortcut.displayString, needsReview: false))
+        }
+        return builtins + textActions + voiceActions
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ServiceSettingsNavigationRow(
+                "文字理解与生成 · \(summary.value)",
+                subtitle: summary.detail,
+                accessibilityValue: "\(summary.value)，\(summary.detail)",
+                accessibilityHint: expanded ? "收起文字服务、配置与动作" : "展开查看文字服务、配置与使用这些服务的动作",
+                action: { expanded.toggle() }
+            ) {
+                CapabilityChevron(expanded: expanded)
+            }
+
+            if expanded {
+                SettingsRowDivider()
+                CapabilityGroupLabel("当前使用的服务")
+                ChatServiceRow()
+                SettingsRowDivider()
+                TranslationServiceRow()
+                SettingsRowDivider()
+                VoiceCleanupServiceRow()
+                SettingsRowDivider()
+                CapabilityGroupLabel("使用文字服务的动作")
+                CapabilityActionList(usages: usages, emptyText: "没有启用中的文字动作")
+            }
+        }
+        .kokAnimation(KOKMotion.layout, value: expanded)
+    }
+
+    private func isBuiltIn(_ engine: EngineConfig) -> Bool {
+        manager.provider(containingModel: engine.id)?.isBuiltIn == true
+    }
+
+    private func displayName(for engine: EngineConfig?) -> String {
+        guard let engine else { return "未选择" }
+        if isBuiltIn(engine) { return KoKCapabilityCopy.textDefault }
+        return ModelSummary.serviceName(for: engine, in: manager)
+    }
+}
+
+private struct VoiceCapabilitySection: View {
+    @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
+    @ObservedObject private var voiceActionStore = VoiceActionStore.shared
     @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
+    @State private var expanded = false
+
+    private var backend: VoiceRecognitionBackend {
+        VoiceRecognitionBackend(rawValue: recognitionBackend) ?? .builtinHyASR
+    }
+
+    private var summary: (value: String, detail: String) {
+        switch backend {
+        case .builtinHyASR:
+            return (KoKCapabilityCopy.voiceDefault, "KoK 内置 · 录音直传腾讯云")
+        case .tencentHyASR:
+            return ("腾讯云语音识别（你的账号）", "当前实际选择 · 录音直传腾讯云")
+        case .system:
+            return ("系统识别", "录音由 macOS 语音服务处理")
+        }
+    }
 
     private var voiceShortcutStatus: String {
         voiceShortcuts.shortcut.isEnabled
@@ -390,39 +518,177 @@ struct ModelConfigPage: View {
             : "已停用"
     }
 
+    private var usages: [CapabilityActionUsage] {
+        voiceActionStore.items
+            .filter(\.enabled)
+            .map { item in
+                CapabilityActionUsage(
+                    id: "voice-\(item.id.uuidString)",
+                    name: item.name,
+                    kind: item.plan.requiresModel ? "语音动作 · 含文字生成" : "语音动作 · 仅语音识别",
+                    shortcut: item.shortcut?.displayString,
+                    needsReview: item.backend != backend.rawValue || item.shortcut == nil
+                )
+            }
+    }
+
     var body: some View {
-        SettingsPage(SettingsTab.models.title) {
-            SettingsSectionHeader("当前服务")
-            ModelUsageCard()
+        VStack(spacing: 0) {
+            ServiceSettingsNavigationRow(
+                "语音识别 · \(summary.value)",
+                subtitle: summary.detail,
+                accessibilityValue: "\(summary.value)，\(summary.detail)",
+                accessibilityHint: expanded ? "收起语音服务、配置与动作" : "展开查看语音服务、配置与使用语音识别的动作",
+                action: { expanded.toggle() }
+            ) {
+                CapabilityChevron(expanded: expanded)
+            }
 
-            LLMProvidersCard()
-
-            VoiceModelCard()
-
-            SettingsSectionHeader("语音输入")
-            SettingsCard {
+            if expanded {
+                SettingsRowDivider()
+                VoiceRecognitionSelectionRow()
+                if backend != .builtinHyASR {
+                    SettingsRowDivider()
+                    if backend == .tencentHyASR {
+                        CapabilityGroupLabel("腾讯云账号")
+                    }
+                    VoiceRecognitionConfiguration()
+                }
+                SettingsRowDivider()
+                CapabilityGroupLabel("内置语音输入")
                 ServiceSettingsNavigationRow(
-                    "快捷键与文字整理",
+                    "语音输入与快捷键",
                     subtitle: voiceShortcutStatus,
                     accessibilityValue: voiceShortcutStatus,
-                    accessibilityHint: "打开快捷键与文字整理设置",
+                    accessibilityHint: "打开语音输入设置",
                     action: { SettingsRouter.shared.task = .voiceInput }
                 ) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(KOKAccent.strong)
                 }
+                SettingsRowDivider()
+                CapabilityGroupLabel("使用语音识别的语音动作")
+                CapabilityActionList(usages: usages, emptyText: "没有启用中的语音动作")
             }
+        }
+        .kokAnimation(KOKMotion.layout, value: expanded)
+    }
+}
 
-            SettingsSectionHeader("语音提问")
-            VoiceChatCard()
+private struct CapabilityChevron: View {
+    let expanded: Bool
 
-            DisclosureGroup("自定义提示词") {
-                PromptSettingsContent()
-            }
-            .font(KOKType.control)
+    var body: some View {
+        Image(systemName: "chevron.down")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(KOKColor.inkMuted)
+            .rotationEffect(.degrees(expanded ? 180 : 0))
+    }
+}
+
+private struct CapabilityGroupLabel: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .font(KOKType.caption.weight(.semibold))
+            .foregroundStyle(KOKColor.inkMuted)
             .padding(.horizontal, KOKSettings.rowPaddingH)
-            .padding(.top, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct CapabilityActionUsage: Identifiable {
+    let id: String
+    let name: String
+    let kind: String
+    let shortcut: String?
+    let needsReview: Bool
+}
+
+private struct CapabilityActionList: View {
+    let usages: [CapabilityActionUsage]
+    let emptyText: String
+
+    var body: some View {
+        if usages.isEmpty {
+            SettingsRawRow(verticalPadding: 12) {
+                Text(emptyText)
+                    .font(KOKType.caption)
+                    .foregroundStyle(KOKColor.inkMuted)
+            }
+        } else {
+            ForEach(Array(usages.enumerated()), id: \.element.id) { index, usage in
+                if index > 0 { SettingsRowDivider() }
+                SettingsRow(usage.name, subtitle: usage.kind) {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if usage.needsReview {
+                            Text("需重新核对")
+                                .font(KOKType.caption)
+                                .foregroundStyle(KOKColor.warning)
+                        }
+                        Text(usage.shortcut ?? "未设快捷键")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 服务
+
+struct ModelConfigPage: View {
+    @State private var advancedExpanded = false
+
+    var body: some View {
+        SettingsPage(SettingsTab.models.title) {
+            SettingsSectionHeader("KoK AI")
+            ModelUsageCard()
+            SettingsNote(KoKCapabilityCopy.relayNote)
+
+            SettingsSectionHeader("本机能力")
+            SettingsCard {
+                SettingsRow("屏幕文字识别", subtitle: "从截图中提取文字") { Text("macOS").foregroundStyle(.secondary) }
+                SettingsRowDivider()
+                SettingsRow("朗读选中文字") { Text("系统语音").foregroundStyle(.secondary) }
+            }
+            SettingsSectionHeader("更多")
+            SettingsCard {
+                ServiceSettingsNavigationRow(
+                    "服务商、账号与高级选项",
+                    subtitle: "接口地址、模型与 API Key，以及语音提问和自定义提示词",
+                    accessibilityValue: advancedExpanded ? "已展开" : "已收起",
+                    accessibilityHint: "显示或收起服务商、账号与高级选项",
+                    action: { advancedExpanded.toggle() }
+                ) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KOKColor.inkMuted)
+                        .rotationEffect(.degrees(advancedExpanded ? 180 : 0))
+                }
+            }
+            .kokAnimation(KOKMotion.layout, value: advancedExpanded)
+
+            if advancedExpanded {
+                LLMProvidersCard()
+                SettingsSectionHeader("语音提问")
+                VoiceChatCard()
+                DisclosureGroup("自定义提示词") {
+                    PromptSettingsContent()
+                }
+                .font(KOKType.control)
+                .padding(.horizontal, KOKSettings.rowPaddingH)
+                .padding(.top, 18)
+            }
         }
         .keepsVoiceInputShortcutRunning()
     }

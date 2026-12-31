@@ -16,37 +16,81 @@ struct ActionSettingsPage: View {
 
     @State private var editorContext: ActionEditorContext?
     @State private var pendingEditorContext: ActionEditorContext?
-    @State private var templates: [KoKAction] = ActionStore.templates
+    @ObservedObject private var voices = VoiceActionStore.shared
+    @ObservedObject private var builtin = HotKeyManager.shared
+    @ObservedObject private var dictation = VoiceShortcutManager.shared
+    @AppStorage("voice_typing_fn_mode") private var fnMode = VoiceTypingController.FnMode.toggle.rawValue
+    @State private var voiceEditor: VoiceActionBinding?
+    @State private var voiceCopy: VoiceActionBinding?
+    @State private var removingVoice: VoiceActionBinding?
+    @State private var trial: KoKAction?
+    @State private var expanded = false
     @State private var notice: String?
     @State private var alert: ActionPageAlert?
     @State private var search = ""
 
     var body: some View {
-        SettingsPage("动作") {
-            if let issue = store.loadIssue {
-                ActionCallout(
-                    issue,
-                    title: "动作数据提示",
-                    systemImage: "exclamationmark.triangle.fill",
-                    tint: KOKColor.danger
-                )
-                .padding(.horizontal, KOKSettings.rowPaddingH)
-                .padding(.top, 16)
-            }
-
+        SettingsPage("我的动作") {
+            HStack {
+                Text("动作").font(KOKType.control).foregroundStyle(KOKColor.inkSecondary)
+                Spacer()
+                TextField("搜索我的动作", text: $search).textFieldStyle(.roundedBorder).frame(width: 175)
+                Menu {
+                    Button("导入文字动作…") { importActions() }
+                    Button("导出文字动作…") { exportActions() }.disabled(store.actions.isEmpty)
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("导入与导出")
+            }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 12).padding(.bottom, 6)
+            if let issue = store.loadIssue ?? voices.issue { ActionInlineIssue(issue) }
             if let notice {
-                ActionCallout(
-                    notice,
-                    systemImage: "checkmark.circle.fill",
-                    tint: KOKColor.success
-                )
-                .padding(.horizontal, KOKSettings.rowPaddingH)
-                .padding(.top, 16)
+                HStack {
+                    Text(notice).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                    Spacer()
+                    Button { self.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("关闭提示")
+                }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.vertical, 5)
             }
-
-            menuSection
             actionsSection
-            transferSection
+            HStack {
+                Button { router.task = .discover } label: { Label("去「发现」添加或创建动作", systemImage: "plus") }
+                    .buttonStyle(KOKLinkButtonStyle())
+                Spacer()
+                Button("动作菜单设置") { expanded.toggle() }.buttonStyle(KOKLinkButtonStyle())
+            }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 16)
+            if expanded {
+                SettingsRow("动作菜单", subtitle: "选中文字后按快捷键，或右键点菜单栏的 KoK。") {
+                    ActionShortcutPicker(shortcut: paletteShortcutBinding)
+                }
+                if let issue = hotKeys.paletteIssue { ActionInlineIssue(issue) }
+            }
+        }
+        .onAppear {
+            if let message = router.actionNotice {
+                notice = message
+                router.actionNotice = nil
+            }
+        }
+        .sheet(item: $voiceEditor) { item in VoiceActionCreator(editing: item) { notice = "已保存语音动作。" } }
+        .sheet(item: $voiceCopy) { item in
+            VoiceActionCreator(initial: item.plan, suggestedName: String(item.name.prefix(44)) + " 副本") { search = ""; notice = "已保存副本。" }
+        }
+        .sheet(item: $trial) { ActionTrialView(action: $0) }
+        .sheet(item: $selectedBuiltin) { action in
+            VStack(alignment: .leading, spacing: 16) {
+                Text(builtinTitle(action)).font(KOKType.title)
+                Text(action.hint ?? "").foregroundStyle(.secondary)
+                ShortcutActionRow(action: action, alternative: nil, titleOverride: "快捷键")
+                HStack {
+                    if action == .chat { Button("提问服务") { selectedBuiltin = nil; router.tab = .models } }
+                    if action == .screenshot { Button("屏幕录制权限") { selectedBuiltin = nil; router.tab = .permissions } }
+                    Spacer()
+                    Button("完成") { selectedBuiltin = nil }.keyboardShortcut(.defaultAction)
+                }
+            }.padding(24).frame(width: 450)
+        }
+        .confirmationDialog("删除语音动作？", isPresented: Binding(get: { removingVoice != nil }, set: { if !$0 { removingVoice = nil } }), titleVisibility: .visible, presenting: removingVoice) { item in
+            Button("删除「\(item.name)」", role: .destructive) {
+                do { try voices.remove(item.id) } catch { showFailure(title: "无法删除", error: error) }
+            }
         }
         .sheet(item: $editorContext, onDismiss: { presentPendingEditorIfNeeded() }) { context in
             ActionEditorSheet(context: context) { saved in
@@ -89,47 +133,6 @@ struct ActionSettingsPage: View {
 
     // MARK: - 动作菜单
 
-    private var menuSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("从一句要求开始")
-
-            SettingsCard {
-                SettingsRawRow(verticalPadding: 14) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "wand.and.stars").font(.system(size: 20))
-                            .foregroundStyle(KOKAccent.strong).frame(width: 42, height: 42)
-                            .background(KOKAccent.base.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("去空行 → 去重 → 加序号").font(KOKType.label.weight(.semibold))
-                            Text("先试一次，满意就存为自己的动作。示例在本机处理。")
-                                .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
-                        }
-                        Spacer(minLength: 6)
-                        Button("试一试") { ActionPanelController.shared.showManual(recipe: true) }
-                            .buttonStyle(KOKPrimaryButtonStyle(height: 30))
-                    }
-                }
-
-                SettingsRowDivider()
-
-                SettingsRow("动作菜单", subtitle: "选中文字，按快捷键或右键点菜单栏的 KoK。可以选动作，也可以直接说出要求。") {
-                    ActionShortcutPicker(shortcut: paletteShortcutBinding)
-                }
-            }
-
-            if let issue = hotKeys.paletteIssue {
-                ActionCallout(
-                    issue,
-                    title: "菜单快捷键尚未生效",
-                    systemImage: "exclamationmark.triangle.fill",
-                    tint: KOKColor.warning
-                )
-                .padding(.horizontal, KOKSettings.rowPaddingH)
-                .padding(.top, 8)
-            }
-        }
-    }
-
     private var paletteShortcutBinding: Binding<ActionShortcut?> {
         Binding(
             get: { store.paletteShortcut },
@@ -157,74 +160,102 @@ struct ActionSettingsPage: View {
 
     private var actionsSection: some View {
         let actions = orderedActions.filter { PersonalSearch.matches(query: search, fields: [$0.name, $0.recipe]) }
-        return VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(
-                "我的动作",
-                hint: actions.isEmpty ? nil : "\(actions.count) 个"
-            )
-
-            SettingsCard {
-                SettingsRawRow(verticalPadding: 10) {
-                    HStack(spacing: 6) {
-                        Button {
-                            newAction()
-                        } label: {
-                            Label("新建动作", systemImage: "plus")
-                                .font(KOKType.label.weight(.semibold))
-                        }
-                        .buttonStyle(KOKSubtleButtonStyle())
-
-                        Menu {
-                            Button("整理待办 · 本机") {
-                                openTemplate(.local([.removeEmptyLines, .uniqueLines, .numbered], name: "整理待办"))
-                            }
-                            Button("清理行首尾空白 · 本机") {
-                                openTemplate(.local([.trimLines, .removeEmptyLines], name: "清理行首尾空白"))
-                            }
-                            Divider()
-                            ForEach(templates) { template in
-                                Button(template.name) {
-                                    openTemplate(template)
-                                }
-                            }
-                        } label: {
-                            Label("从模板添加", systemImage: "square.stack")
-                                .font(KOKType.label.weight(.semibold))
-                                .foregroundStyle(KOKAccent.strong)
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .disabled(templates.isEmpty)
-                        .help("从模板开始，先检查再保存")
-                        .accessibilityLabel("从模板添加")
-
-                        Spacer(minLength: 0)
-                        if !store.actions.isEmpty {
-                            TextField("搜索我的动作", text: $search).textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 155).accessibilityLabel("搜索我的动作")
-                        }
-                    }
+        let voiceItems = voices.items.reversed().filter { PersonalSearch.matches(query: search, fields: [$0.name, $0.plan.summary]) }
+        let builtins = [HotKeyAction.translate, .screenshot, .chat, .speak].filter {
+            PersonalSearch.matches(query: search, fields: [$0.title, $0.hint ?? "", builtinTitle($0)])
+        }
+        let showInput = PersonalSearch.matches(query: search, fields: ["语音输入", "听写"])
+        return SettingsCard {
+            VStack(spacing: 0) {
+                if showInput {
+                    hubRow("语音输入", fnMode == VoiceTypingController.FnMode.hold.rawValue ? "按住说话，松开输入文字" : "按一次开始说话，再按一次输入文字", "waveform",
+                        enabled: Binding(get: { dictation.shortcut.isEnabled }, set: toggleDictation),
+                        open: { router.task = .voiceInput }) {
+                        VoiceShortcutRecorder()
+                    } more: { Button("语音输入设置") { router.task = .voiceInput } }
                 }
-
-                SettingsRowDivider()
-
-                if actions.isEmpty {
-                    SettingsRawRow(verticalPadding: 16) {
-                        Text(store.actions.isEmpty ? "还没有动作。新建一个，或从模板添加。" : "没有匹配的动作，换个词试试。")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkMuted)
-                    }
-                } else {
-                    ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
-                        if index > 0 {
-                            SettingsRowDivider()
-                        }
-                        actionRow(action)
-                    }
+                ForEach(builtins) { action in builtinRow(action) }
+                ForEach(voiceItems) { item in voiceRow(item) }
+                ForEach(actions) { action in actionRow(action) }
+                if !showInput && builtins.isEmpty && voiceItems.isEmpty && actions.isEmpty {
+                    SettingsNote("没有匹配的动作，换个词试试。")
                 }
             }
+        }
+    }
 
-            SettingsNote("点 … 可制作副本或单独导出。停用后不在菜单中显示，也不响应快捷键。")
+    private func toggleDictation(_ enabled: Bool) {
+        switch dictation.setEnabled(enabled) {
+        case .applied: notice = nil
+        case .rejected(let message): notice = message
+        case .conflict(let other): notice = "快捷键已用于「\(other.title)」，请重新录制。"
+        }
+    }
+
+    private func builtinTitle(_ action: HotKeyAction) -> String {
+        switch action {
+        case .translate: return "划词翻译"
+        case .chat: return "选中提问"
+        case .screenshot: return "截图"
+        case .speak: return "朗读选中文字"
+        }
+    }
+    private func builtinRow(_ action: HotKeyAction) -> some View {
+        let icon: [HotKeyAction: String] = [.translate: "character.book.closed", .screenshot: "viewfinder", .chat: "text.bubble", .speak: "speaker.wave.2"]
+        let conflict = builtin.conflictedActions.contains(action)
+        let hint = conflict ? "快捷键不可用，请点击右侧重新录制" : action.hint ?? "选中文字，按快捷键查看译文"
+        let open: () -> Void = {
+            if action == .translate { router.task = .translation }
+            else { selectedBuiltin = action }
+        }
+        return hubRow(builtinTitle(action), hint, icon[action] ?? "bolt", enabled: Binding(
+            get: { !builtin.disabledActions.contains(action) }, set: { builtin.setEnabled($0, for: action) }
+        ), open: open) { ShortcutRecorder(action: action) } more: {
+            Button("动作设置", action: open)
+            if conflict {
+                Button("改用可用的快捷键") { builtin.applySuggestedAlternative(for: action) }
+            }
+        }
+    }
+
+    @State private var selectedBuiltin: HotKeyAction?
+
+    private func hubRow<KeyView: View, Options: View>(_ title: String, _ subtitle: String, _ icon: String,
+        enabled: Binding<Bool>, open: @escaping () -> Void,
+        @ViewBuilder key: () -> KeyView, @ViewBuilder more: () -> Options) -> some View {
+        VStack(spacing: 0) {
+            SettingsRowDivider()
+            HStack(spacing: 14) {
+                Button(action: open) { ActionLabel(title: title, subtitle: subtitle, icon: icon) }
+                    .buttonStyle(.plain).opacity(enabled.wrappedValue ? 1 : 0.65)
+                key()
+                Toggle("启用「\(title)」", isOn: enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                Menu { more() } label: { Image(systemName: "ellipsis").frame(width: 24, height: 26) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多操作：\(title)")
+            }.padding(.horizontal, KOKSettings.rowPaddingH).frame(minHeight: 65)
+        }
+    }
+
+    private func voiceRow(_ item: VoiceActionBinding) -> some View {
+        let binding = Binding(get: { item.enabled }, set: { enabled in
+            if enabled && item.shortcut == nil { voiceEditor = item; return }
+            do {
+                var changed = item
+                changed.enabled = enabled
+                if enabled {
+                    try hotKeys.check(item.shortcut, excluding: item.id)
+                    try changed.verify(backend: VoiceRecognitionSettings.backend, config: EngineManager.shared.selectedChatEngine)
+                }
+                try voices.save(changed)
+            } catch { showFailure(title: "无法更新语音动作", error: error) }
+        })
+        return hubRow(item.name, hotKeys.issues[item.id] ?? item.plan.summary, item.plan.isTodo ? "checklist" : "mic", enabled: binding,
+            open: { voiceEditor = item }) {
+            Button(item.shortcut?.displayString ?? "设置快捷键") { voiceEditor = item }.buttonStyle(KOKSubtleButtonStyle())
+        } more: {
+            Button("编辑与试用") { voiceEditor = item }
+            Button("制作副本") { voiceCopy = item }
+            Button("删除…", role: .destructive) { removingVoice = item }
         }
     }
 
@@ -234,52 +265,31 @@ struct ActionSettingsPage: View {
                 if lhs.element.isPinned != rhs.element.isPinned {
                     return lhs.element.isPinned
                 }
-                return lhs.offset < rhs.offset
+                return lhs.offset > rhs.offset
             }
             .map(\.element)
     }
 
     private func actionRow(_ action: KoKAction) -> some View {
         let name = actionDisplayName(action)
-        return VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(name, subtitle: actionSubtitle(action)) {
-                HStack(spacing: 2) {
-                    if let shortcut = action.shortcut {
-                        KOKShortcutKeys(shortcut: shortcut.displayString)
-                            .accessibilityLabel("快捷键 \(shortcut.displayString)")
-                    }
-
-                    Toggle("", isOn: enabledBinding(for: action))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .help(action.isEnabled ? "停用「\(name)」" : "启用「\(name)」")
-                        .accessibilityLabel("启用「\(name)」")
-
-                    Button("编辑") {
-                        editAction(action)
-                    }
-                    .buttonStyle(KOKLinkButtonStyle())
-                    .help("编辑「\(name)」")
-                    .accessibilityLabel("编辑「\(name)」")
-
-                    Menu {
-                        Button(action.isPinned ? "取消置顶" : "置顶") { togglePinned(action) }
-                        Button("制作副本") { duplicateAction(action) }
-                        Button("导出这个动作…") { exportActions(only: action) }
-                        Divider()
-                        Button("删除…", role: .destructive) { alert = .confirmDelete(id: action.id, name: name) }
-                    } label: {
-                        Image(systemName: "ellipsis.circle").frame(width: 26, height: 24)
-                    }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("更多操作").accessibilityLabel("更多操作：\(name)")
-                }
-            }
-
-            if let issue = hotKeys.issues[action.id] {
-                ActionInlineIssue(issue)
-            }
+        return hubRow(name, hotKeys.issues[action.id] ?? actionSubtitle(action), action.symbol,
+                      enabled: enabledBinding(for: action), open: { trial = action }) {
+            ActionShortcutPicker(shortcut: Binding(get: { action.shortcut }, set: { key in
+                do {
+                    guard var current = currentAction(id: action.id) else { showMissingAction(); return }
+                    try hotKeys.check(key, excluding: action.id)
+                    current.shortcut = key
+                    try store.save(current)
+                } catch { showFailure(title: "无法设置快捷键", error: error) }
+            }))
+        } more: {
+            Button("试运行") { trial = action }
+            Button("编辑") { editAction(action) }
+            Button(action.isPinned ? "取消置顶" : "置顶") { togglePinned(action) }
+            Button("制作副本") { duplicateAction(action) }
+            Button("导出这个动作…") { exportActions(only: action) }
+            Divider()
+            Button("删除…", role: .destructive) { alert = .confirmDelete(id: action.id, name: name) }
         }
     }
 
@@ -399,31 +409,6 @@ struct ActionSettingsPage: View {
         )
     }
 
-    private func newAction() {
-        presentEditor(
-            ActionEditorContext(
-                action: KoKAction(name: "", instruction: ""),
-                isNew: true,
-                title: "新建动作",
-                subtitle: nil
-            )
-        )
-    }
-
-    private func openTemplate(_ template: KoKAction) {
-        var draft = template
-        draft.id = UUID()
-        draft.name = availableActionName(template.name)
-        presentEditor(
-            ActionEditorContext(
-                action: draft,
-                isNew: true,
-                title: "从模板添加",
-                subtitle: "已预填模板「\(template.name)」的内容；请检查名称、要求、快捷键和结果设置后再保存。"
-            )
-        )
-    }
-
     private func openIncomingDraft(_ incoming: KoKAction) {
         var draft = incoming
         // 通知里是尚未保存的草稿；始终作为新动作打开，避免意外覆盖已有动作。
@@ -461,38 +446,6 @@ struct ActionSettingsPage: View {
     }
 
     // MARK: - 导入与导出
-
-    private var transferSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("导入与导出", hint: "JSON")
-
-            SettingsCard {
-                SettingsRow(
-                    "导入动作",
-                    subtitle: "从 JSON 文件导入。导入后的动作会设为停用，并移除快捷键；确认内容后再逐项启用。"
-                ) {
-                    Button("导入…") {
-                        importActions()
-                    }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .help("选择 JSON 文件。导入后的动作一律停用，快捷键会被移除。")
-                }
-
-                SettingsRowDivider()
-
-                SettingsRow(
-                    "导出动作",
-                    subtitle: "包含动作名称与要求，分享前请检查敏感内容。不含快捷键、使用记录和处理过的原文。"
-                ) {
-                    Button("导出…") {
-                        exportActions()
-                    }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .help("将动作配置导出为 JSON 文件")
-                }
-            }
-        }
-    }
 
     private func importActions() {
         let panel = NSOpenPanel()
@@ -859,62 +812,6 @@ private struct LocalRecipeEditor: View {
     }
 }
 
-private struct ActionCallout: View {
-    private let text: String
-    private let title: String?
-    private let systemImage: String
-    private let tint: Color
-
-    init(
-        _ text: String,
-        title: String? = nil,
-        systemImage: String = "info.circle.fill",
-        tint: Color = KOKAccent.strong
-    ) {
-        self.text = text
-        self.title = title
-        self.systemImage = systemImage
-        self.tint = tint
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 16)
-                .padding(.top, 1)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                if let title {
-                    Text(title)
-                        .font(KOKType.caption.weight(.semibold))
-                        .foregroundStyle(KOKColor.ink)
-                }
-
-                Text(text)
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            tint.opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(tint.opacity(0.26), lineWidth: 1)
-        )
-    }
-}
-
 private struct ActionInlineIssue: View {
     let text: String
 
@@ -984,7 +881,7 @@ private func normalizedActionName(_ name: String) -> String {
 }
 
 /// 为复制、模板和外部草稿挑一个不重名且不超过本机存储上限的名称。
-private func availableActionName(_ requested: String) -> String {
+func availableActionName(_ requested: String) -> String {
     let trimmed = requested.trimmingCharacters(in: .whitespacesAndNewlines)
     let base = String(trimmed.prefix(actionNameLimit))
     guard !base.isEmpty else { return "" }

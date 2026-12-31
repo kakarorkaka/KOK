@@ -15,7 +15,8 @@ struct GeneralSettingsPage: View {
                 }
             }
             .padding(.top, KOKSettings.firstGroupInset)
-            ShortcutSettingsSection()
+            DisclosureGroup("所有内置快捷键") { ShortcutSettingsSection() }
+                .padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 18)
             SettingsSectionHeader("启动")
             SettingsCard { LaunchAtLoginRow() }
         }
@@ -30,6 +31,7 @@ struct GeneralSettingsPage: View {
 struct TranslationSettingsPage: View {
     var body: some View {
         SettingsPage(SettingsTask.translation.title) {
+            BackToActions()
             SettingsCard {
                 TranslationShortcutSection()
                 SettingsRowDivider()
@@ -70,6 +72,7 @@ struct VoiceInputSettingsPage: View {
 
     var body: some View {
         SettingsPage(SettingsTask.voiceInput.title) {
+            BackToActions()
             VoiceBehaviorCard()
                 .padding(.top, KOKSettings.firstGroupInset)
 
@@ -171,5 +174,13 @@ struct AboutSettingsSection: View {
                 }
             }
         }
+    }
+}
+
+private struct BackToActions: View {
+    var body: some View {
+        Button { SettingsRouter.shared.task = .actions } label: {
+            Label("我的动作", systemImage: "chevron.left")
+        }.buttonStyle(KOKLinkButtonStyle()).padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 10)
     }
 }

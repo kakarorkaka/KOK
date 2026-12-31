@@ -288,8 +288,8 @@ final class ActionStore: ObservableObject {
         }
     }
 
-    func importData(_ data: Data) throws -> Int {
-        try ensureWritable()
+    /// 发现页只解码并校验分享文件，用户确认前不落库、不执行、不接管快捷键。
+    func previewImport(_ data: Data) throws -> [KoKAction] {
         guard data.count <= Self.maxImportBytes else {
             throw StoreError.importTooLarge
         }
@@ -314,9 +314,7 @@ final class ActionStore: ObservableObject {
         guard incoming.actions.count <= Self.maxActions else {
             throw StoreError.importTooMany
         }
-        guard actions.count + incoming.actions.count <= Self.maxActions else {
-            throw StoreError.tooManyActions
-        }
+
 
         var incomingIDs = Set<UUID>()
         for item in incoming.actions {
@@ -336,7 +334,7 @@ final class ActionStore: ObservableObject {
             try Self.validate(candidate)
         }
 
-        guard !incoming.actions.isEmpty else { return 0 }
+        guard !incoming.actions.isEmpty else { return [] }
 
         var takenNames = Set(actions.map { Self.nameKey($0.name) })
         let additions = incoming.actions.map { item -> KoKAction in
@@ -352,6 +350,14 @@ final class ActionStore: ObservableObject {
             copy.localSteps = item.localSteps
             return copy
         }
+        return additions
+    }
+
+    func importData(_ data: Data) throws -> Int {
+        try ensureWritable()
+        let additions = try previewImport(data)
+        guard !additions.isEmpty else { return 0 }
+        guard actions.count + additions.count <= Self.maxActions else { throw StoreError.tooManyActions }
         try persist(
             actions: actions + additions,
             palette: paletteShortcut,
@@ -438,7 +444,8 @@ final class ActionStore: ObservableObject {
 
     private func loadFromDefaults() {
         guard let stored = defaults.object(forKey: Self.storageKey) else {
-            actions = Array(Self.templates.prefix(5))
+            // 首次启动只显示系统动作，文字模板从「发现」按需添加。
+            actions = []
             paletteShortcut = nil
             usageByAction = [:]
             loadIssue = nil

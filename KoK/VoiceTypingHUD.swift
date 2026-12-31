@@ -103,6 +103,7 @@ final class VoiceTypingHUDModel: ObservableObject {
     @Published var message = ""
     @Published var targetAppName = ""
     @Published var finishHint = ""
+    @Published var translating = false
 }
 
 // MARK: - HUD
@@ -212,6 +213,7 @@ struct VoiceTypingHUDView: View {
 
     private var statusTitle: String {
         if interrupted { return "识别中断" }
+        if model.phase == .polishing && model.translating { return "正在翻译为英文" }
         return model.phase == .listening ? "正在听写" : model.phase.title
     }
 

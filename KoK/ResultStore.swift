@@ -97,7 +97,7 @@ final class ResultStore: ObservableObject {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support")
-        self.init(directory: base.appendingPathComponent("KoK", isDirectory: true), migrateLegacy: true)
+        self.init(directory: base.appendingPathComponent(KoKStorage.folder, isDirectory: true), migrateLegacy: true)
     }
     
     /// 指定目录。单元测试用它指向临时目录，不会碰到用户真实的结果历史；

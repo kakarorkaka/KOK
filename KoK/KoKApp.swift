@@ -56,7 +56,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     private var settingsWindow: NSWindow?
     private var settingsCloseObserver: NSObjectProtocol?
     private var onboardingWindow: NSWindow?
-    private var isActionPreview: Bool { Bundle.main.bundleIdentifier == "Translator-App.KoK.ActionPreview" }
+    private var isActionPreview: Bool { ["Translator-App.KoK.ActionPreview", KoKStorage.creatorPreviewID].contains(Bundle.main.bundleIdentifier ?? "") }
     #if DEBUG
     private var debugRenderObserver: NSObjectProtocol?
     #endif
@@ -140,6 +140,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         let actionKeys = ActionHotKeys.shared
         HotKeyManager.shared.actionShortcutOwner = { actionKeys.owner(of: $0) }
         HotKeyManager.shared.actionPauseChanged = { actionKeys.setPaused($0) }
+        actionKeys.voiceDown = { VoiceTypingController.shared.actionDown($0) }
+        actionKeys.voiceUp = { VoiceTypingController.shared.actionUp($0) }
+        actionKeys.voiceCancel = { VoiceTypingController.shared.cancelAction($0) }
         actionKeys.start { id in ActionPanelController.shared.invoke(id: id) }
         ActionPanelController.shared.openSettings = { [weak self] draft in
             if let draft { SettingsRouter.shared.actionDraft = draft }

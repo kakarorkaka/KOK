@@ -41,9 +41,13 @@ final class SettingsStructureTests: XCTestCase {
 
     // MARK: - 快捷任务入口
 
-    func testActionsKeepTranslationAndVoiceInputReachable() {
-        XCTAssertEqual(SettingsTask.allCases, [.actions, .translation, .voiceInput])
-        XCTAssertEqual(SettingsTask.actions.title, "动作")
+    func testActionsKeepTranslationAndVoiceInputReachable() async {
+        XCTAssertEqual(SettingsTask.navigation, [.actions, .discover])
+        XCTAssertEqual(SettingsTask.voiceInput.parent, .actions)
+        XCTAssertEqual(SettingsTask.translation.parent, .actions)
+        XCTAssertEqual(SettingsRouter().task, .actions)
+        XCTAssertEqual(SettingsTask.discover.title, "发现")
+        XCTAssertEqual(SettingsTask.actions.title, "我的动作")
         XCTAssertEqual(SettingsTask.translation.title, "翻译")
         XCTAssertEqual(SettingsTask.voiceInput.title, "语音输入")
     }

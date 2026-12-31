@@ -17,7 +17,8 @@ enum Diagnostics {
     
     private static let directory = FileManager.default
         .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/KoK", isDirectory: true)
+        .appendingPathComponent("Library/Logs", isDirectory: true)
+        .appendingPathComponent(KoKStorage.folder, isDirectory: true)
     
     private static var logURL: URL { directory.appendingPathComponent("diagnostics.log") }
     

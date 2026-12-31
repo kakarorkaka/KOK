@@ -80,7 +80,7 @@ final class HotKeyRegistrationTests: XCTestCase {
         keys += [
             "shortcut_keycode",
             "shortcut_modifiers",
-            "shortcut_defaults_version",
+            "shortcut_defaults_version", HotKeyManager.disabledKey,
             "shortcut_voiceTyping_keycode",
             "shortcut_voiceTyping_modifiers",
         ]
@@ -118,6 +118,23 @@ final class HotKeyRegistrationTests: XCTestCase {
     }
 
     // MARK: - 改完一个键，其它动作立即可用
+
+    func testDisablingBuiltinSurvivesRestartAndRecording() throws {
+        try withIsolatedHotKeyDefaults {
+            let system = FakeSystem()
+            let manager = makeManager(system)
+            let previous = try XCTUnwrap(manager.shortcut(for: .translate))
+            manager.setEnabled(false, for: .translate)
+            manager.pause()
+            manager.resume()
+            XCTAssertEqual(system.made.filter { !$0.isPaused }.count, HotKeyAction.allCases.count - 1)
+            let restarted = makeManager(FakeSystem())
+            XCTAssertTrue(restarted.disabledActions.contains(.translate))
+            restarted.setEnabled(true, for: .translate)
+            XCTAssertFalse(restarted.disabledActions.contains(.translate))
+            XCTAssertTrue(restarted.shortcut(for: .translate)?.isSame(as: previous) == true)
+        }
+    }
 
     func testRecordingOneShortcutRestoresTheOthers() {
         let system = FakeSystem()
@@ -444,6 +461,10 @@ final class HotKeyRegistrationTests: XCTestCase {
             XCTAssertTrue(manager.conflictedActions.contains(.chat))
             XCTAssertTrue(manager.conflictedActions.contains(.screenshot))
             XCTAssertTrue(manager.conflictedActions.contains(.speak))
+            manager.setEnabled(false, for: .translate)
+            manager.setEnabled(true, for: .translate)
+            XCTAssertTrue(manager.disabledActions.contains(.translate))
+            XCTAssertTrue(manager.conflictedActions.contains(.translate))
             XCTAssertTrue(system.made.isEmpty, "旧持久化非法值不得注册进系统")
             XCTAssertTrue(manager.unavailableShortcutMessage(for: .translate)?.contains("修饰键") == true)
             XCTAssertTrue(manager.unavailableShortcutMessage(for: .chat)?.contains("Esc") == true)

@@ -36,14 +36,18 @@ enum SettingsTab: String, Hashable, CaseIterable {
     }
 }
 
-/// 高频操作单独成入口，保留旧版翻译与听写路径。
+/// 翻译与听写保留深链接，侧栏统一归到我的动作。
 /// 不并入 `SettingsTab`：五个页签与外部旧路由保持不变。
 enum SettingsTask: String, Hashable, CaseIterable {
-    case actions, translation, voiceInput
+    case actions, discover, translation, voiceInput
+
+    static let navigation: [Self] = [.actions, .discover]
+    var parent: Self { self == .discover ? .discover : .actions }
 
     var title: String {
         switch self {
-        case .actions: return "动作"
+        case .actions: return "我的动作"
+        case .discover: return "发现"
         case .translation: return "翻译"
         case .voiceInput: return "语音输入"
         }
@@ -51,7 +55,8 @@ enum SettingsTask: String, Hashable, CaseIterable {
 
     var iconName: String {
         switch self {
-        case .actions: return "bolt.horizontal.circle"
+        case .actions: return "square.stack"
+        case .discover: return "safari"
         case .translation: return "character.book.closed"
         case .voiceInput: return "mic"
         }
@@ -70,8 +75,9 @@ final class SettingsRouter: ObservableObject {
         }
     }
     /// 任务入口；nil 时展示 `tab` 对应的页。
-    @Published var task: SettingsTask?
+    @Published var task: SettingsTask? = .actions
     @Published var actionDraft: KoKAction?
+    var actionNotice: String?
 }
 
 struct SettingsView: View {
@@ -103,6 +109,8 @@ struct SettingsView: View {
                         PersonalDataPage()
                     case .task(.actions):
                         ActionSettingsPage()
+                    case .task(.discover):
+                        ActionDiscoveryPage()
                     case .task(.translation):
                         TranslationSettingsPage()
                     case .task(.voiceInput):
@@ -141,7 +149,7 @@ private struct SettingsSidebar: View {
     }
 
     private var entries: [SettingsSidebarEntry] {
-        SettingsTask.allCases.map(SettingsSidebarEntry.task)
+        SettingsTask.navigation.map(SettingsSidebarEntry.task)
             + SettingsTab.allCases.map(SettingsSidebarEntry.tab)
     }
 
@@ -154,11 +162,10 @@ private struct SettingsSidebar: View {
                 .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
 
             VStack(alignment: .leading, spacing: 4) {
-                sidebarGroupTitle("快捷设置")
-                ForEach(SettingsTask.allCases, id: \.self) { item in
+                ForEach(SettingsTask.navigation, id: \.self) { item in
                     SettingsSidebarItem(
                         entry: .task(item),
-                        isSelected: task == item,
+                        isSelected: task?.parent == item,
                         onSelect: { select(.task(item)) },
                         onMove: { moveFocus(from: .task(item), by: $0) },
                         focusedEntry: $focusedEntry
@@ -169,7 +176,7 @@ private struct SettingsSidebar: View {
             .padding(.top, 22)
 
             VStack(alignment: .leading, spacing: 4) {
-                sidebarGroupTitle("全部设置")
+                Divider().padding(.horizontal, 11).padding(.bottom, 12)
                 ForEach(SettingsTab.allCases, id: \.self) { tab in
                     SettingsSidebarItem(
                         entry: .tab(tab),
@@ -199,16 +206,6 @@ private struct SettingsSidebar: View {
                 .fill(KOKColor.chromeHairline)
                 .frame(width: 1)
         }
-    }
-
-    private func sidebarGroupTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.3)
-            .foregroundStyle(KOKColor.chromeTextMuted)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
     }
 
     private func select(_ entry: SettingsSidebarEntry) {

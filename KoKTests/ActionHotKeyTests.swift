@@ -833,4 +833,108 @@ final class ActionHotKeyTests: XCTestCase {
         try liveHandle(for: secondKey, in: system).pressDown()
         XCTAssertEqual(fired.compactMap { $0 }, [first.id, second.id])
     }
+
+    func testVoicePlanReloadHoldReleaseAndCancellation() async throws {
+        let textStore = try makeEmptyStore()
+        let system = FakeSystem()
+        let config = EngineConfig(id: UUID(), name: "测试服务", type: .openAICompatible,
+                                  apiURL: "https://example.invalid", apiKey: "synthetic-secret", modelName: "demo", isEnabled: true)
+        let runtime = VoiceActionRuntime(stream: { messages, _ in
+            AsyncThrowingStream { continuation in
+                if messages[1].content.contains("想说中文") {
+                    continuation.yield(#"{"version":1,"trigger":"hold","source":"microphone","steps":["speech.zh@1","translate.en@1"],"tone":"business","delivery":"insert"}"#)
+                } else {
+                    continuation.yield("See you tomorrow.")
+                }
+                continuation.finish()
+            }
+        })
+        let plan = try await runtime.build("想说中文，松手输入商务英文", config: config)
+        var item = VoiceActionBinding(id: UUID(), name: "商务英文", plan: plan, shortcut: shortcut(.j),
+                                      enabled: true, backend: VoiceRecognitionBackend.system.rawValue,
+                                      service: VoiceActionBinding.serviceID(config))
+        try VoiceActionStore(defaults: defaults).save(item)
+        let data = try XCTUnwrap(defaults.data(forKey: VoiceActionStore.key))
+        let archive = String(decoding: data, as: UTF8.self)
+        for forbidden in ["synthetic-secret", "想说中文", "example.invalid"] { XCTAssertFalse(archive.contains(forbidden)) }
+        let store = VoiceActionStore(defaults: defaults)
+        XCTAssertEqual(store.items, [item])
+        try item.verify(backend: .system, config: config)
+        XCTAssertThrowsError(try item.verify(backend: .builtinHyASR, config: config))
+        XCTAssertThrowsError(try item.verify(backend: .system, config: nil))
+        var other = config
+        other.apiURL += "/changed"
+        XCTAssertThrowsError(try item.verify(backend: .system, config: other))
+        let keys = ActionHotKeys(store: textStore, system: system, voiceStore: store, existing: { [] })
+        var downs: [VoiceActionBinding] = []
+        var ups: [UUID] = []
+        var cancels: [UUID?] = []
+        keys.voiceDown = { downs.append($0) }
+        keys.voiceUp = { ups.append($0) }
+        keys.voiceCancel = { cancels.append($0) }
+        keys.start { _ in XCTFail("不应触发选区读取") }
+        XCTAssertThrowsError(try keys.check(item.shortcut, excluding: nil))
+        XCTAssertEqual(keys.owner(of: try XCTUnwrap(item.shortcut?.shortcut)), item.name)
+        let handle = try liveHandle(for: XCTUnwrap(item.shortcut), in: system)
+        let staleUp = handle.keyUpHandler
+        handle.keyUpHandler?()
+        handle.pressDown()
+        handle.pressDown()
+        handle.keyUpHandler?()
+        handle.keyUpHandler?()
+        XCTAssertEqual(downs, [item])
+        XCTAssertEqual(ups, [item.id])
+        let text = try await runtime.process("明天见", plan: try XCTUnwrap(downs.first?.plan), config: config)
+        XCTAssertEqual(text, "See you tomorrow.")
+        XCTAssertEqual(plan.delivery, .insert)
+        handle.pressDown()
+        item.shortcut = shortcut(.k)
+        try store.save(item)
+        await settle()
+        XCTAssertEqual(cancels, [item.id])
+        let newHandle = try liveHandle(for: XCTUnwrap(item.shortcut), in: system)
+        newHandle.pressDown()
+        staleUp?()
+        XCTAssertEqual(ups.count, 1)
+        keys.setPaused(true)
+        XCTAssertEqual(cancels, [item.id, nil])
+        keys.setPaused(false)
+        newHandle.keyUpHandler?()
+        XCTAssertEqual(ups.count, 1)
+        newHandle.pressDown()
+        item.enabled = false
+        try store.save(item)
+        await settle()
+        XCTAssertTrue(liveHandles(in: system).isEmpty)
+        XCTAssertEqual(cancels, [item.id, nil, item.id])
+        try store.remove(item.id)
+        XCTAssertTrue(VoiceActionStore(defaults: defaults).items.isEmpty)
+    }
+
+    func testVoiceHoldCancelledIfRegistrationBecomesInvalid() async throws {
+        let text = try makeEmptyStore()
+        let system = FakeSystem()
+        let store = VoiceActionStore(defaults: defaults)
+        let item = VoiceActionBinding(id: UUID(), name: "听写", plan: .init(steps: [.speech]),
+            shortcut: shortcut(.k), enabled: true, backend: "system", service: nil)
+        try store.save(item)
+        var conflicts: [(HotKeyManager.Shortcut, String)] = []
+        let keys = ActionHotKeys(store: text, system: system, voiceStore: store, existing: { conflicts })
+        var downs = 0
+        var cancels: [UUID?] = []
+        keys.voiceDown = { _ in downs += 1 }
+        keys.voiceCancel = { cancels.append($0) }
+        keys.start { _ in XCTFail("unexpected text action") }
+        let handle = try liveHandle(for: XCTUnwrap(item.shortcut), in: system)
+        handle.pressDown()
+        conflicts = [(try XCTUnwrap(item.shortcut?.shortcut), "其他动作")]
+        keys.refresh()
+        XCTAssertEqual(cancels, [item.id])
+        XCTAssertTrue(handle.isPaused)
+        XCTAssertNil(handle.keyUpHandler)
+        conflicts = []
+        keys.refresh()
+        try liveHandle(for: XCTUnwrap(item.shortcut), in: system).pressDown()
+        XCTAssertEqual(downs, 2)
+    }
 }

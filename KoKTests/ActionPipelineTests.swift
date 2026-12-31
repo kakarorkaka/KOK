@@ -43,6 +43,7 @@ final class ActionPipelineTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = ActionStore(defaults: defaults)
+        try store.save(XCTUnwrap(ActionStore.templates.first { $0.name == "帮我回复" }))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ActionFixtureProtocol.self]
         let transport = URLSession(configuration: configuration)
@@ -72,7 +73,7 @@ final class ActionPipelineTests: XCTestCase {
         XCTAssertTrue(model.isTemporary)
         model.continueWithResult()
         XCTAssertNotNil(model.chosen)
-        XCTAssertEqual(store.actions.count, 5)
+        XCTAssertEqual(store.actions.map(\.name), ["帮我回复"])
     }
 }
 #endif

@@ -28,7 +28,14 @@ final class ActionStoreTests: XCTestCase {
     }
 
     private func makeStore() -> ActionStore {
-        ActionStore(defaults: defaults)
+        let store = ActionStore(defaults: defaults)
+        // 用旧版已有五个模板的存档覆盖兼容性、重名、导入容量等回归用例。
+        if defaults.object(forKey: ActionStore.storageKey) == nil {
+            for template in ActionStore.templates.prefix(5) {
+                XCTAssertNoThrow(try store.save(template))
+            }
+        }
+        return store
     }
 
     func testCreateRunSaveAndShareLocalRecipe() async throws {
@@ -119,16 +126,32 @@ final class ActionStoreTests: XCTestCase {
 
     // MARK: - 默认模板与基本持久化
 
-    func testFreshInstallProvidesFiveNamedTemplatesWithoutShortcuts() async throws {
-        let store = makeStore()
+    func testDiscoveryPreviewDoesNotInstallOrRunSharedActions() async throws {
+        let store = ActionStore(defaults: defaults)
+        let action = ActionIdea.textDraft("去空行、去重、加序号")
+        XCTAssertTrue(action.isLocal)
+        XCTAssertTrue(ActionIdea.usesVoice("把我说的话整理成待办清单"))
+        XCTAssertFalse(ActionIdea.usesVoice("选中文字，生成摘要"))
+        XCTAssertTrue(ActionIdea.textDraft("帮我改写成英文").instruction.contains("英文"))
+        let run = ActionRun()
+        XCTAssertTrue(run.run(action: action, text: "甲\n\n甲\n乙", config: nil))
+        XCTAssertEqual(run.output, "1. 甲\n2. 乙")
+        try store.save(action)
+        let before = storedData
+        let data = try store.exportData(only: action.id)
+        let preview = try XCTUnwrap(store.previewImport(data).first)
+        XCTAssertNotEqual(preview.id, action.id)
+        XCTAssertFalse(preview.isEnabled)
+        XCTAssertNil(preview.shortcut)
+        XCTAssertEqual(preview.localSteps, action.localSteps)
+        XCTAssertThrowsError(try store.previewImport(Data("not JSON".utf8)))
+        XCTAssertEqual(storedData, before)
+        XCTAssertEqual(store.actions, [action])
+    }
 
-        XCTAssertEqual(
-            store.actions.map(\.name),
-            ["润色表达", "简短一点", "帮我回复", "解释一下", "提取重点"]
-        )
-        XCTAssertTrue(store.actions.allSatisfy {
-            $0.isEnabled && !$0.isPinned && $0.shortcut == nil && !$0.allowsReplacement
-        })
+    func testFreshInstallLeavesTemplatesInDiscovery() async throws {
+        let store = ActionStore(defaults: defaults)
+        XCTAssertTrue(store.actions.isEmpty)
         XCTAssertNil(store.paletteShortcut)
         XCTAssertNil(store.loadIssue)
         XCTAssertNil(defaults.object(forKey: ActionStore.storageKey), "只读取不应写坏首装资料")
@@ -177,7 +200,7 @@ final class ActionStoreTests: XCTestCase {
     }
 
     func testValidationCoversNameInstructionAndShortcut() async throws {
-        let store = makeStore()
+        let store = ActionStore(defaults: defaults)
 
         assertChineseError(try store.save(KoKAction(name: "  \n", instruction: "内容")))
         assertChineseError(try store.save(
@@ -192,7 +215,7 @@ final class ActionStoreTests: XCTestCase {
         assertChineseError(try store.save(
             KoKAction(name: "坏快捷键", instruction: "内容", shortcut: invalidShortcut)
         ))
-        XCTAssertEqual(store.actions.count, 5)
+        XCTAssertTrue(store.actions.isEmpty)
         XCTAssertNil(storedData)
 
         let boundary = KoKAction(
@@ -201,7 +224,7 @@ final class ActionStoreTests: XCTestCase {
         )
         XCTAssertNoThrow(try ActionStore.validate(boundary))
         try store.save(boundary)
-        XCTAssertEqual(store.actions.count, 6)
+        XCTAssertEqual(store.actions, [boundary])
         XCTAssertEqual(store.actions.last?.id, boundary.id)
     }
 

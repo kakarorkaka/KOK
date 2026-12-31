@@ -38,13 +38,18 @@ struct ActionProblem: LocalizedError {
 
 @MainActor
 final class ActionHotKeys: ObservableObject {
-    static let shared = ActionHotKeys(store: .shared, system: LiveHotKeySystem()) {
+    static let shared = ActionHotKeys(store: .shared, system: LiveHotKeySystem(), voiceStore: .shared) {
         var result = HotKeyManager.shared.shortcuts.map { ($0.value, $0.key.title) }
         if let voice = VoiceShortcutManager.shared.hotKeyShortcut { result.append((voice, "语音输入")) }
         return result
     }
     @Published private(set) var issues: [UUID: String] = [:]
     @Published private(set) var paletteIssue: String?
+    private let voiceStore: VoiceActionStore?
+    private var held: VoiceActionBinding?
+    var voiceDown: ((VoiceActionBinding) -> Void)?
+    var voiceUp: ((UUID) -> Void)?
+    var voiceCancel: ((UUID?) -> Void)?
     private let system: HotKeySystem
     private let store: ActionStore
     private var registrations: [UUID?: (ActionShortcut, HotKeyHandle)] = [:]
@@ -53,9 +58,10 @@ final class ActionHotKeys: ObservableObject {
     private var handler: ((UUID?) -> Void)?
     private let existing: () -> [(HotKeyManager.Shortcut, String)]
 
-    init(store: ActionStore, system: HotKeySystem,
+    init(store: ActionStore, system: HotKeySystem, voiceStore: VoiceActionStore? = nil,
          existing: @escaping () -> [(HotKeyManager.Shortcut, String)]) {
         self.store = store
+        self.voiceStore = voiceStore
         self.system = system
         self.existing = existing
     }
@@ -67,18 +73,31 @@ final class ActionHotKeys: ObservableObject {
             // @Published 在赋值前通知；合并同一轮编辑后再读完整快照。
             Task { @MainActor [weak self] in self?.refresh() }
         }.store(in: &subscriptions)
+        voiceStore?.$items.dropFirst().sink { [weak self] items in
+            guard let self else { return }
+            if let held = self.held, !items.contains(held) { self.held = nil }
+            // 在修改生效前取消旧定义，含已经松手、仍在等待翻译的会话。
+            for previous in self.voiceStore?.items ?? [] where !items.contains(previous) {
+                self.voiceCancel?(previous.id)
+            }
+            Task { @MainActor [weak self] in self?.refresh() }
+        }.store(in: &subscriptions)
         refresh()
     }
 
     func setPaused(_ value: Bool) {
         guard paused != value else { return }
         paused = value
-        if !value { refresh() }
+        if value {
+            held = nil
+            voiceCancel?(nil)
+        } else { refresh() }
         for (_, handle) in registrations.values where handle.isPaused != value { handle.isPaused = value }
     }
 
     func owner(of shortcut: HotKeyManager.Shortcut) -> String? {
         if store.paletteShortcut?.shortcut?.isSame(as: shortcut) == true { return "动作菜单" }
+        if let owner = voiceStore?.items.first(where: { $0.enabled && $0.shortcut?.shortcut?.isSame(as: shortcut) == true }) { return owner.name }
         return store.actions.first { $0.isEnabled && $0.shortcut?.shortcut?.isSame(as: shortcut) == true }?.name
     }
 
@@ -91,6 +110,9 @@ final class ActionHotKeys: ObservableObject {
         }
         if id != nil && store.paletteShortcut == shortcut { throw ActionProblem("这个组合已用于动作菜单") }
         if let other = store.actions.first(where: { $0.id != id && $0.isEnabled && $0.shortcut == shortcut }) {
+            throw ActionProblem("这个组合已用于「\(other.name)」")
+        }
+        if let other = voiceStore?.items.first(where: { $0.id != id && $0.enabled && $0.shortcut == shortcut }) {
             throw ActionProblem("这个组合已用于「\(other.name)」")
         }
         if registrations[id]?.0 != shortcut || registrations[id]?.1.isPaused == true {
@@ -106,8 +128,10 @@ final class ActionHotKeys: ObservableObject {
         var desired: [UUID?: ActionShortcut] = [:]
         desired[nil] = store.paletteShortcut
         for action in store.actions where action.isEnabled { desired[action.id] = action.shortcut }
+        for voice in voiceStore?.items ?? [] where voice.enabled { desired[voice.id] = voice.shortcut }
         for (id, binding) in registrations where desired[id] != binding.0 {
             binding.1.keyDownHandler = nil
+            binding.1.keyUpHandler = nil
             binding.1.isPaused = true
             registrations[id] = nil
         }
@@ -122,13 +146,33 @@ final class ActionHotKeys: ObservableObject {
                     guard let self, let handle, !self.paused, !handle.isPaused,
                           self.registrations[id]?.1 === handle else { return }
                     if let id {
+                        if let action = self.voiceStore?.items.first(where: { $0.id == id && $0.enabled && $0.shortcut == key }) {
+                            guard self.held == nil else { return }
+                            self.held = action
+                            self.voiceDown?(action)
+                            return
+                        }
                         guard self.store.actions.contains(where: { $0.isEnabled && $0.id == id && $0.shortcut == key }) else { return }
                     } else if self.store.paletteShortcut != key { return }
                     self.handler?(id)
                 }
+                handle.keyUpHandler = { [weak self, weak handle] in
+                    guard let self, let handle, let id, !self.paused, !handle.isPaused,
+                          self.registrations[id]?.1 === handle, self.held?.id == id else { return }
+                    self.held = nil
+                    self.voiceUp?(id)
+                }
                 registrations[id] = (key, handle)
             } catch {
-                if let (_, old) = registrations.removeValue(forKey: id) { old.keyDownHandler = nil; old.isPaused = true }
+                if let (_, old) = registrations.removeValue(forKey: id) {
+                    old.keyDownHandler = nil
+                    old.keyUpHandler = nil
+                    old.isPaused = true
+                    if let id, voiceStore?.items.contains(where: { $0.id == id }) == true {
+                        if held?.id == id { held = nil }
+                        voiceCancel?(id)
+                    }
+                }
                 if let id { errors[id] = error.localizedDescription } else { menuError = error.localizedDescription }
             }
         }

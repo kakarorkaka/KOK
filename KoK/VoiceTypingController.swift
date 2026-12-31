@@ -114,7 +114,31 @@ final class VoiceTypingController {
 
     // MARK: - 热键
 
-    private func beginSession() {
+    private var activeAction: VoiceActionBinding?
+    private var triggerName: String {
+        activeAction?.shortcut?.displayString ?? VoiceShortcutManager.shared.shortcut.displayString
+    }
+
+    func actionDown(_ action: VoiceActionBinding) {
+        if model.phase == .done || model.phase == .failed { resetToIdle() }
+        if activeAction?.id == action.id, model.phase == .transcribing || model.phase == .polishing {
+            cancel()
+            return
+        }
+        beginSession(action: action)
+    }
+
+    func actionUp(_ id: UUID) {
+        guard activeAction?.id == id else { return }
+        endSession()
+    }
+
+    func cancelAction(_ id: UUID?) {
+        guard let activeAction, id == nil || activeAction.id == id else { return }
+        cancel()
+    }
+
+    private func beginSession(action: VoiceActionBinding? = nil) {
         let keyDown = ProcessInfo.processInfo.systemUptime
         guard model.phase == .idle, finalizeTask == nil, !isPressed else { return }
 
@@ -129,6 +153,15 @@ final class VoiceTypingController {
 
         guard let target = NSWorkspace.shared.frontmostApplication else { return }
 
+        if let action {
+            do { try action.verify(backend: VoiceRecognitionSettings.backend, config: engineManager.selectedChatEngine) }
+            catch {
+                StatusToast.shared.show(message: error.localizedDescription, systemImage: "exclamationmark.triangle", tint: KOKColor.warning)
+                return
+            }
+        }
+        activeAction = action
+        model.translating = action?.plan.translates == true
         pressedAt = keyDown
         hudRequestLatency = nil
         recorderReadyLatency = nil
@@ -137,7 +170,8 @@ final class VoiceTypingController {
         // 焦点读取可能被来源应用阻塞，与准备录音并行，不能拖慢首字。
         let pid = target.processIdentifier
         initialInputCounts = Self.inputCounts()
-        caretTask = Task.detached(priority: .userInitiated) { DictationFocus.read(pid: pid) }
+        let readsCaret = action == nil || action?.plan.delivery == .insert
+        caretTask = readsCaret ? Task.detached(priority: .userInitiated) { DictationFocus.read(pid: pid) } : nil
         model.targetAppName = target.localizedName ?? "当前 App"
         model.message = ""
         // 权限已经拿到时不要先进入「等待授权」——否则 HUD 会在每次 Fn 开始时
@@ -145,10 +179,20 @@ final class VoiceTypingController {
         model.phase = Self.initialPhase(needsPermission: VoiceInputService.needsPermission)
         isPressed = true
         recordingStartedAt = nil
-        let isToggle = fnMode == .toggle
-        let triggerLabel = VoiceShortcutManager.shared.shortcut.displayString
+        let isToggle = action == nil && fnMode == .toggle
+        let triggerLabel = triggerName
         let escapeHint = Permissions.accessibilityTrusted ? " · Esc 取消" : ""
         model.finishHint = (isToggle ? "再按 \(triggerLabel) 结束" : "松开后插入光标") + escapeHint
+        if let action {
+            let delivery: String
+            switch action.plan.delivery {
+            case .preview: delivery = "预览"
+            case .insert: delivery = "插入"
+            case .copy: delivery = "复制"
+            }
+            let output = action.plan.translates ? "英文" : action.plan.isTodo ? "待办" : "中文"
+            model.finishHint = "松开后\(delivery)\(output)" + escapeHint
+        }
         Diagnostics.log("voice-typing: down target=\(target.localizedName ?? "unknown")")
         resetTask?.cancel()
         resetTask = nil
@@ -156,7 +200,7 @@ final class VoiceTypingController {
         preparingHUDTask = nil
         // 已授权时先不弹「准备中」：开始录音后再显示 listening HUD。
         // 只有真的需要系统授权弹窗时才马上显示「等待授权」。
-        if model.phase == .requestingPermission || fnMode == .hold {
+        if model.phase == .requestingPermission || !isToggle {
             showHUD()
         }
         escapeMonitor.start { [weak self] in
@@ -191,8 +235,9 @@ final class VoiceTypingController {
             // 按住模式保留真实的「准备中」：提前开口会丢掉开头几字。
 
             do {
+                try action?.verify(backend: VoiceRecognitionSettings.backend, config: self.engineManager.selectedChatEngine)
                 try await self.voice.start(
-                    localeIdentifier: self.engineManager.voiceLocale,
+                    localeIdentifier: action == nil ? self.engineManager.voiceLocale : VoiceLocale.chinese.rawValue,
                     contextualStrings: hints
                 )
                 // 取消时会同步停止识别器。旧启动任务恢复后不能取消下一轮。
@@ -236,6 +281,7 @@ final class VoiceTypingController {
             resetTask?.cancel()
             resetToIdle()
         }
+        guard activeAction == nil else { return }
         // 转写 / 整理期间再按一次快捷键 = 收回这次听写，不插入、不写历史。
         if model.phase == .transcribing || model.phase == .polishing {
             cancel()
@@ -259,7 +305,7 @@ final class VoiceTypingController {
     }
 
     func voiceShortcutUp() {
-        guard fnMode == .hold else { return }
+        guard activeAction == nil, fnMode == .hold else { return }
         endSession()
     }
 
@@ -273,6 +319,7 @@ final class VoiceTypingController {
 
     /// Fn 监听被关闭（用户关了开关）时，收掉正在进行的 Fn 会话。
     func functionKeyMonitorStopped() {
+        guard activeAction == nil else { return }
         // 停用监听不是按键松开，不能把正在说的半句话写进目标应用。
         cancel()
     }
@@ -290,7 +337,7 @@ final class VoiceTypingController {
         let releaseAt = Date()
         let recordingStart = recordingStartedAt
         model.phase = .transcribing
-        model.finishHint = "再按 \(VoiceShortcutManager.shared.shortcut.displayString) 取消"
+        model.finishHint = "再按 \(triggerName) 取消"
         finishFeedbackLatency = ProcessInfo.processInfo.systemUptime - finishAt
 
         finalizeTask?.cancel()
@@ -341,7 +388,7 @@ final class VoiceTypingController {
                         usage: nil, rawChars: retained.count, finalChars: nil, modelName: nil,
                         disabledThinking: nil, usedAI: false, aiApplied: false, outcome: .failed
                     )
-                    self.fallback(retained, message: "识别收尾超时，已将听到的文字保留在 KoK 输入框，请核对")
+                    self.fallback(retained, message: self.activeAction == nil ? "识别收尾超时，已将听到的文字保留在 KoK 输入框，请核对" : "识别收尾超时，以下是部分转写，未插入。")
                 }
                 return
             }
@@ -355,7 +402,7 @@ final class VoiceTypingController {
                     usage: nil, rawChars: cleaned.count, finalChars: nil, modelName: nil,
                     disabledThinking: nil, usedAI: false, aiApplied: false, outcome: .failed
                 )
-                self.fallback(cleaned, message: "识别中断，已将部分文字保留在 KoK 输入框，请核对")
+                self.fallback(cleaned, message: self.activeAction == nil ? "识别中断，已将部分文字保留在 KoK 输入框，请核对" : "识别中断，以下是部分转写，未插入。")
                 return
             }
             guard !cleaned.isEmpty else {
@@ -390,7 +437,49 @@ final class VoiceTypingController {
             /// 整理没有产出可用稿时的原因；此时 finalText 一定还是原始转写。
             var polishFallback: VoiceRecoveryPolicy.PolishFallback?
 
-            if self.shouldPolish, let config = self.engineManager.voiceCleanupEngine {
+            if let binding = self.activeAction {
+                let config = self.engineManager.selectedChatEngine
+                let started = Date()
+                if binding.plan.requiresModel {
+                    self.model.phase = .polishing
+                    usedAI = true
+                    modelName = config?.modelName
+                }
+                do {
+                    guard VoiceActionStore.shared.items.contains(binding) else { self.cancel(); return }
+                    try binding.verify(backend: VoiceRecognitionSettings.backend, config: config)
+                    finalText = try await VoiceActionRuntime().process(cleaned, plan: binding.plan, config: config)
+                    guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
+                    if binding.plan.requiresModel {
+                        llmLatency = Date().timeIntervalSince(started)
+                        aiApplied = true
+                    }
+                    guard VoiceActionStore.shared.items.contains(binding) else { self.cancel(); return }
+                    try binding.verify(backend: VoiceRecognitionSettings.backend, config: self.engineManager.selectedChatEngine)
+                    if binding.plan.delivery == .preview {
+                        self.escapeMonitor.stop()
+                        self.resetAfterPreview()
+                        VoiceActionResultPanel.shared.present(finalText, title: binding.name)
+                        return
+                    }
+                    if binding.plan.delivery == .copy {
+                        guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
+                        self.escapeMonitor.stop()
+                        guard KOKClipboard.copy(finalText) else {
+                            self.fallback(finalText, message: "复制失败，请在 KoK 中手动复制。")
+                            return
+                        }
+                        self.resetAfterPreview()
+                        StatusToast.shared.show(message: "已复制到剪贴板", systemImage: "doc.on.doc", tint: KOKColor.success)
+                        return
+                    }
+                } catch {
+                    guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
+                    let undelivered = binding.plan.delivery == .copy ? "未复制" : "未插入"
+                    self.fallback(cleaned, message: error.localizedDescription + " 以下为原始转写，\(undelivered)。")
+                    return
+                }
+            } else if self.shouldPolish, let config = self.engineManager.voiceCleanupEngine {
                 usedAI = true
                 modelName = config.modelName
                 let disableThinking = self.cleanupDisableThinking
@@ -442,6 +531,20 @@ final class VoiceTypingController {
             let origin = await caret?.value
             guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
             self.caretTask = nil
+            if let binding = self.activeAction {
+                guard VoiceActionStore.shared.items.contains(binding) else { self.cancel(); return }
+                do { try binding.verify(backend: VoiceRecognitionSettings.backend, config: self.engineManager.selectedChatEngine) }
+                catch {
+                    let action: String
+                    switch binding.plan.delivery {
+                    case .insert: action = "未插入"
+                    case .preview: action = "未显示"
+                    case .copy: action = "未复制"
+                    }
+                    self.fallback(finalText, message: "服务发生变化，结果\(action)，请重新核对动作。")
+                    return
+                }
+            }
             VoiceHistoryStore.shared.add(
                 text: finalText,
                 targetApp: target?.localizedName ?? ""
@@ -484,11 +587,11 @@ final class VoiceTypingController {
                 needsAccessibility = false
             case .needsAccessibility:
                 outcome = .fallbackAccessibility
-                fallbackMessage = "需要辅助功能权限才能插入文字，文字已放进输入框"
+                fallbackMessage = self.activeAction == nil ? "需要辅助功能权限才能插入文字，文字已放进输入框" : "缺少辅助功能权限，结果未插入。"
                 needsAccessibility = true
             case .secureInput:
                 outcome = .fallbackSecureInput
-                fallbackMessage = "当前 App 开启了安全输入，无法模拟粘贴；文字已放进输入框"
+                fallbackMessage = self.activeAction == nil ? "当前 App 开启了安全输入，无法模拟粘贴；文字已放进输入框" : "当前应用已开启安全输入，结果未插入。"
                 needsAccessibility = false
             }
 
@@ -605,9 +708,16 @@ final class VoiceTypingController {
         guard Permissions.accessibilityTrusted else { return .needsAccessibility }
         guard !IsSecureEventInputEnabled() else { return .secureInput }
         guard let origin, origin.pid == target?.processIdentifier else { return .noTarget }
+        if activeAction != nil, origin.editor == nil || origin.range == nil { return .noTarget }
         let counts = initialInputCounts
+        let binding = activeAction
         var environment = WriteBack.Environment.targetAlreadyFocused
         environment.hasInsertionPoint = { pid in
+            if let binding {
+                guard VoiceActionStore.shared.items.contains(binding),
+                      (try? binding.verify(backend: VoiceRecognitionSettings.backend, config: EngineManager.shared.selectedChatEngine)) != nil
+                else { return false }
+            }
             let now = DictationFocus.read(pid: pid)
             let allowed = origin.permits(now, inputUnchanged: counts == Self.inputCounts())
             Diagnostics.log("voice-typing: focus range=\(origin.range != nil) editor=\(origin.editor != nil) blocked=\(origin.blocked || now.blocked) allowed=\(allowed)")
@@ -635,11 +745,17 @@ final class VoiceTypingController {
 
     // MARK: - 失败与收尾
 
+    private func resetAfterPreview() {
+        hud.hide()
+        model.phase = .done
+        scheduleReset(after: 0.2)
+    }
+
     private func fail(_ message: String) {
         cancelPreparingHUDTask()
         model.phase = .failed
         model.message = message
-        model.finishHint = "按 \(VoiceShortcutManager.shared.shortcut.displayString) 重试"
+        model.finishHint = "按 \(triggerName) 重试"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         if !hud.isVisible { hud.show() }
@@ -652,7 +768,7 @@ final class VoiceTypingController {
         model.message = VoiceInputService.requiresSpeechPermission
             ? "没有麦克风或语音识别权限"
             : "没有麦克风权限"
-        model.finishHint = "授权后按 \(VoiceShortcutManager.shared.shortcut.displayString) 重试"
+        model.finishHint = "授权后按 \(triggerName) 重试"
         stopMaxDurationTimer()
         escapeMonitor.stop()
         hud.hide(after: 1.5)
@@ -675,6 +791,7 @@ final class VoiceTypingController {
         guard model.phase == .requestingPermission || model.phase == .preparing else { return }
         cancelPreparingHUDTask()
         voice.cancel()
+        activeAction = nil
         model.phase = .idle
         model.targetAppName = ""
         model.finishHint = ""
@@ -713,6 +830,7 @@ final class VoiceTypingController {
         caretTask?.cancel()
         caretTask = nil
         recordingStartedAt = nil
+        activeAction = nil
         model.phase = .idle
         model.message = ""
         model.targetAppName = ""
@@ -730,6 +848,11 @@ final class VoiceTypingController {
         model.finishHint = "请在 KoK 中核对文字"
         escapeMonitor.stop()
         hud.hide(after: 1.0)
+        if activeAction != nil {
+            VoiceActionResultPanel.shared.present(text, title: message, needsAccessibility: needsAccessibility)
+            scheduleReset(after: 1.5)
+            return
+        }
         ChatPanelController.shared.presentDictationFallback(
             text: text,
             message: message,
@@ -751,6 +874,7 @@ final class VoiceTypingController {
         guard finalizeTask == nil else { return }
         cancelPreparingHUDTask()
         stopMaxDurationTimer()
+        activeAction = nil
         model.phase = .idle
         model.message = ""
         model.targetAppName = ""
@@ -790,6 +914,11 @@ final class VoiceTypingController {
             try? await Task.sleep(nanoseconds: UInt64(VoiceInputService.maxRecordingSeconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             guard let self, self.model.phase == .listening else { return }
+            if self.activeAction != nil {
+                self.cancel()
+                StatusToast.shared.show(message: "录音已达时限，语音动作已取消", systemImage: "mic.slash", tint: KOKColor.warning)
+                return
+            }
             self.isPressed = false
             self.finish()
         }

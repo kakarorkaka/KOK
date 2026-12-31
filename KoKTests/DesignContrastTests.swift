@@ -12,6 +12,7 @@
 //
 
 import XCTest
+import HotKey
 import SwiftUI
 import AppKit
 
@@ -464,13 +465,29 @@ final class DesignContrastTests: XCTestCase {
         }
     }
 
+    func testVoiceCreatorWithSyntheticPlan() async throws {
+        let item = VoiceActionBinding(id: UUID(), name: "语音转商务英文",
+            plan: VoiceActionPlan(tone: .business, delivery: .insert),
+            shortcut: .init(key: .j, modifiers: [.command, .option]), enabled: true, backend: "system", service: "example")
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VoiceActionCreator(editing: item, exampleService: "示例服务")
+                .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme)
+            let rep = try XCTUnwrap(renderHosted(view, size: .init(width: 570, height: 610)))
+            if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
+                try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("creator-\(scheme).png"))
+            }
+        }
+    }
+
     func testActionSurfacesWithSyntheticText() async throws {
         let suite = "KoKActions.Layout.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = ActionStore(defaults: defaults)
         let input = "你们这个价格还是有点贵，我们再考虑一下。"
-        let action = try XCTUnwrap(store.actions.first { $0.name == "帮我回复" })
+        let action = try XCTUnwrap(ActionStore.templates.first { $0.name == "帮我回复" })
+        try store.save(action)
         let config = EngineConfig(id: UUID(), name: "示例服务", type: .openAICompatible, apiURL: "", apiKey: "", modelName: "demo", isEnabled: true)
         let run = ActionRun { _, _ in
             AsyncThrowingStream { continuation in
@@ -526,6 +543,7 @@ final class DesignContrastTests: XCTestCase {
             (SettingsTab.advanced.title, AnyView(AdvancedSettingsTab())),
             (SettingsTask.translation.title, AnyView(TranslationSettingsPage())),
             (SettingsTask.actions.title, AnyView(ActionSettingsPage())),
+            (SettingsTask.discover.title, AnyView(ActionDiscoveryPage())),
             (SettingsTask.voiceInput.title, AnyView(VoiceInputSettingsPage())),
         ]
         for (name, view) in tabs {
@@ -534,7 +552,7 @@ final class DesignContrastTests: XCTestCase {
                 let rep = try XCTUnwrap(renderHosted(view.environment(\.colorScheme, scheme), size: size), "\(name) 页渲染失败")
                 XCTAssertEqual(rep.size, size)
                 if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"],
-                   ["通用", "权限", "翻译", "语音输入"].contains(name) {
+                   ["通用", "权限", "翻译", "语音输入", "我的动作", "发现", "服务"].contains(name) {
                     let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("settings-\(name)-\(scheme).png"))
                 }

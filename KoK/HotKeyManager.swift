@@ -135,6 +135,32 @@ class HotKeyManager: ObservableObject {
     /// 表现就是「按了完全没反应」——注册动作本身不会报错，所以必须单独探测。
     @Published private(set) var conflictedActions: Set<HotKeyAction> = []
     
+    @Published private(set) var disabledActions: Set<HotKeyAction> = []
+    static let disabledKey = "kok.disabledBuiltinShortcuts"
+    private var suspended = false
+
+    func setEnabled(_ enabled: Bool, for action: HotKeyAction) {
+        guard enabled == disabledActions.contains(action) else { return }
+        if enabled {
+            guard let key = shortcuts[action], Self.rejectionMessage(for: key) == nil else {
+                conflictedActions.insert(action)
+                return
+            }
+            disabledActions.remove(action)
+            register(action, key: key.key, modifiers: key.modifiers)
+            if suspended { hotKeys.values.forEach { $0.isPaused = true } }
+        } else {
+            disabledActions.insert(action)
+            if let handle = hotKeys.removeValue(forKey: action) {
+                handle.keyDownHandler = nil
+                handle.keyUpHandler = nil
+                handle.isPaused = true
+            }
+            conflictedActions.remove(action)
+        }
+        UserDefaults.standard.set(disabledActions.map(\.rawValue), forKey: Self.disabledKey)
+    }
+
     private let system: HotKeySystem
     private var hotKeys: [HotKeyAction: HotKeyHandle] = [:]
     
@@ -241,6 +267,8 @@ class HotKeyManager: ObservableObject {
     
     init(system: HotKeySystem = LiveHotKeySystem()) {
         self.system = system
+        disabledActions = Set((UserDefaults.standard.stringArray(forKey: Self.disabledKey) ?? [])
+            .compactMap(HotKeyAction.init(rawValue:)))
         HotKeyAction.allCases.forEach { loadShortcut(for: $0) }
         // 语音输入现在只走 Fn；清掉旧版自己保存的 ⌥V 配置，避免残留死数据。
         UserDefaults.standard.removeObject(forKey: "shortcut_voiceTyping_keycode")
@@ -284,6 +312,13 @@ class HotKeyManager: ObservableObject {
             old.keyDownHandler = nil
             old.keyUpHandler = nil
             old.isPaused = true
+        }
+
+        if disabledActions.contains(action) {
+            shortcuts[action] = shortcut
+            save(action, key: key, modifiers: modifiers)
+            conflictedActions.remove(action)
+            return
         }
 
         // 先探一次：注册动作本身不会告诉我们「这个组合已经被别人占了」。
@@ -462,11 +497,13 @@ class HotKeyManager: ObservableObject {
 
     /// 录制快捷键时暂停所有监听，避免误触发
     func pause() {
+        suspended = true
         actionPauseChanged?(true)
         hotKeys.values.forEach { $0.isPaused = true }
     }
     
     func resume() {
+        suspended = false
         hotKeys.values.forEach { $0.isPaused = false }
         actionPauseChanged?(false)
     }

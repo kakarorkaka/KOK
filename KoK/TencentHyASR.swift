@@ -96,7 +96,7 @@ enum TencentHyASRError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingConfiguration:
-            return "还没有配置腾讯云语音识别：请在「设置 ▸ 服务 ▸ 语音识别」填写 AppID、SecretID 和 SecretKey"
+            return "还没有配置腾讯云语音识别：请在「设置 ▸ 语音 ▸ 识别服务」填写 AppID、SecretID 和 SecretKey"
         case .invalidConfiguration:
             return "腾讯云语音识别配置不完整，请检查 AppID、SecretID 和 SecretKey"
         case .connectionFailed(let detail):
@@ -120,7 +120,7 @@ enum TencentHyASRError: LocalizedError {
     static func handshakeMessage(code: Int, message: String) -> String {
         // 腾讯云换引擎名期间会短暂拒绝某个 engine_model_type，这句话对用户没有意义。
         if message.lowercased().contains("engine_model_type") {
-            return "腾讯云拒绝了这次连接：云端语音识别只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 服务 ▸ 语音识别」切到「系统（本机）」"
+            return "腾讯云拒绝了这次连接：云端语音识别只对境内网络开放。请关掉 VPN / 代理（或把 asr.cloud.tencent.com 设为直连）后重试；也可以在「设置 ▸ 语音 ▸ 识别服务」切到「系统（本机）」"
         }
         switch code {
         case 4001:

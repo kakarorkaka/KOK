@@ -619,11 +619,16 @@ struct KOKBrandMark: View {
                     RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
                         .stroke(Color.white.opacity(0.18), lineWidth: max(0.5, size * 0.025))
                 )
-            Image("KOKMark")
-                .renderingMode(.original)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size * 0.66, height: size * 0.64)
+            if let logo = NSImage(named: "KOKMark") {
+                Image(nsImage: logo)
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.66, height: size * 0.64)
+            } else {
+                Image(systemName: "waveform").font(.system(size: size * 0.55, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
         }
         .frame(width: size, height: size)
         .shadow(color: KOKColor.brandShadow, radius: size * 0.16, y: size * 0.05)

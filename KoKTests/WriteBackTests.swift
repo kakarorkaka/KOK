@@ -362,6 +362,8 @@ final class WriteBackTests: XCTestCase {
         XCTAssertEqual(WriteBackTarget.preview(source: "  新选区\n").selectedText, "新选区")
         XCTAssertNil(WriteBackTarget.preview(source: "").selectedText)
         XCTAssertNil(WriteBackTarget.preview(source: "   ").selectedText)
+        XCTAssertNil(WriteBackTarget.preview(source: " \u{FFFC}\n\u{FFFC}").selectedText)
+        XCTAssertEqual(WriteBackTarget.preview(source: "插图\u{FFFC}").selectedText, "插图\u{FFFC}")
         XCTAssertNil(WriteBackTarget.preview(source: String(repeating: "a", count: SelectionProvider.maxTextLength + 1)).selectedText)
     }
     #endif

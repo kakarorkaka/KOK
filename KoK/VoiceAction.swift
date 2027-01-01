@@ -301,7 +301,7 @@ struct VoiceActionRuntime {
     }
 
     private func complete(_ messages: [ChatMessage], config: EngineConfig?, limit: Int) async throws -> String {
-        guard let config, config.isEnabled, config.type.supportsChat else { throw ActionProblem("请先在「服务」选择可用的提问服务。") }
+        guard let config, config.isEnabled, config.type.supportsChat else { throw ActionProblem("请先在「AI 服务」选择可用的提问服务。") }
         try Task.checkCancellation()
         let result = await VoiceRecoveryPolicy.runWithDeadline(seconds: timeout) { () -> Result<String, Error> in
             do {

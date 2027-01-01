@@ -95,10 +95,19 @@ struct ChatView: View {
             } else {
                 VStack(spacing: 0) {
                     toolbar
-                    if visibleMessages.isEmpty {
+                    if let context = expandedContext {
+                        QuestionContextView(
+                            context: context,
+                            preview: { viewModel.preview($0) },
+                            removeImage: { viewModel.removeContextImage() },
+                            removeText: { viewModel.removeContextText() },
+                            removeAll: { viewModel.removeContext() }
+                        )
+                        .transition(.opacity)
+                    } else if visibleMessages.isEmpty {
                         emptyState
                             .id(viewModel.activeAction)
-                            .transition(reduceMotion ? .opacity : .opacity)
+                            .transition(.opacity)
                     } else {
                         transcript
                             .transition(.opacity)
@@ -112,9 +121,11 @@ struct ChatView: View {
                         voiceErrorBanner(voiceError)
                             .transition(bannerTransition)
                     }
-                    if !isReading, viewModel.context != nil {
-                        contextBar
-                            .transition(bannerTransition)
+                    if !isReading {
+                        if viewModel.checkingSelection || viewModel.selectionHint != nil {
+                            selectionStatus
+                        }
+                        if viewModel.context != nil && expandedContext == nil { contextBar.transition(bannerTransition) }
                     }
                     // 使用同一个原生编辑器接收首键与输入法组字，切换时不重建或重放按键。
                     inputBar
@@ -513,6 +524,12 @@ struct ChatView: View {
         viewModel.displayedMessages
     }
 
+    private var expandedContext: SelectionProvider.Capture? {
+        guard !isReading, let capture = viewModel.context, !capture.isEmpty,
+              visibleMessages.isEmpty, !viewModel.needsEngineSetup else { return nil }
+        return capture
+    }
+
     private var emptyState: some View {
         // captureHint 只在翻译模式代表「这次没读到选区」；它替换空态里的通用说明，
         // 避免与操作说明重复。未授权时 VM 仍给 errorBanner 的「去授权」，这里不隐藏。
@@ -536,11 +553,12 @@ struct ChatView: View {
     }
 
     private var translateShortcutText: String {
-        hotKeys.shortcut(for: .translate)?.displayString ?? "⌘2"
+        guard !hotKeys.conflictedActions.contains(.translate), !hotKeys.disabledActions.contains(.translate) else { return "" }
+        return hotKeys.shortcut(for: .translate)?.displayString ?? ""
     }
 
     private var chatShortcutText: String {
-        hotKeys.shortcut(for: .chat)?.displayString ?? "⌘3"
+        hotKeys.questionKeyLabel ?? ""
     }
 
     // MARK: - 错误条
@@ -611,11 +629,33 @@ struct ChatView: View {
     }
 
     private var inputPlaceholder: String {
-        viewModel.messages.isEmpty ? "输入问题…" : "继续提问…"
+        if let context = viewModel.context {
+            if context.image != nil && context.text != nil { return "想怎么处理？" }
+            if context.image != nil { return "想了解图里的什么？" }
+            if context.text != nil { return "想怎么处理这段文字？" }
+        }
+        return viewModel.messages.isEmpty ? "输入问题…" : "继续提问…"
     }
 
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 2) {
+            Button {
+                viewModel.onSelectArea?()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "viewfinder").font(.system(size: 13, weight: .medium))
+                    Text(viewModel.questionAreaTitle).font(KOKType.label)
+                }
+                .foregroundStyle(KOKColor.inkSecondary)
+                .padding(.horizontal, 6)
+                .frame(height: 30)
+            }
+            .buttonStyle(IconButtonStyle())
+            .fixedSize()
+            .disabled(!viewModel.canChooseQuestionArea)
+            .help("拖动框选，松开后带回当前提问。保留文字与草稿，不会自动发送。")
+            .accessibilityLabel(viewModel.questionAreaTitle)
+            Rectangle().fill(KOKColor.hairline).frame(width: 1, height: 18).padding(.bottom, 6)
             TextField(
                 inputPlaceholder,
                 text: $viewModel.input, axis: .vertical)
@@ -642,8 +682,8 @@ struct ChatView: View {
                 }
 
             Button {
-                // 从面板里点麦克风时不能再抓选中内容——焦点已经在 KoK 自己身上了
-                viewModel.beginVoice(captureSelection: false)
+                // 从面板里点麦克风时沿用眼前的选区。
+                viewModel.beginVoice(captureSelection: false, trigger: .microphoneButton)
             } label: {
                 Image(systemName: "mic")
                     .font(.system(size: 15, weight: .medium))
@@ -651,7 +691,8 @@ struct ChatView: View {
             }
             .buttonStyle(IconButtonStyle())
             .foregroundStyle(KOKColor.inkSecondary)
-            .help("语音提问，不读取选中文字")
+            .disabled(viewModel.checkingSelection)
+            .help("语音提问，使用面板中的材料")
             .accessibilityLabel("语音提问")
 
             Button {
@@ -694,20 +735,39 @@ struct ChatView: View {
 
     // MARK: - 上下文 / 聆听
 
+    private var selectionStatus: some View {
+        HStack(spacing: 7) {
+            if viewModel.checkingSelection {
+                ProgressView().controlSize(.small)
+                Text("正在读取选区…")
+            } else {
+                Image(systemName: viewModel.context?.image == nil ? "viewfinder" : "eye")
+                    .accessibilityHidden(true)
+                Text(viewModel.selectionHint ?? "").lineLimit(2)
+                Spacer(minLength: 0)
+            }
+        }
+        .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+        .padding(.horizontal, 16).padding(.vertical, 5)
+    }
+
     private var contextBar: some View {
         Group {
             if let context = viewModel.context {
                 // 每个上下文一块 chip，各自带一个小 ✕：可以只移除图片、或只移除选中文本。
-                // 语音松手后不会立刻发送，这块会显示在输入框上方——发出前看得到带上了什么。
+                // 点按提问或待确认的语音会在输入框上方展示本次选区。
                 HStack(spacing: 6) {
                     if let image = context.image {
                         HStack(spacing: 2) {
                             Button { viewModel.preview(image) } label: {
                                 HStack(spacing: 6) {
-                                    AttachmentThumbnail(image: image, maxSide: 34)
-                                    Text("\(context.text == nil ? (context.label ?? "图片") : "图片") \(image.dimensionText) · \(image.sizeText)")
-                                        .font(KOKType.caption)
-                                        .foregroundStyle(KOKColor.ink)
+                                    AttachmentThumbnail(image: image, maxSide: 44)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Label("已带入\(context.text == nil ? (context.label ?? "图片") : "图片")", systemImage: "checkmark.circle.fill")
+                                            .foregroundStyle(KOKColor.ink).lineLimit(1)
+                                        Text("\(image.dimensionText) · \(image.sizeText)").lineLimit(1)
+                                            .foregroundStyle(KOKColor.inkSecondary)
+                                    }.font(KOKType.caption)
                                 }
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 4)
@@ -739,7 +799,7 @@ struct ChatView: View {
                         HStack(spacing: 2) {
                             contextChip(
                                 icon: "doc.text",
-                                text: context.label ?? "选中文本 \(text.count) 字\(context.truncated ? "（已截断）" : "")"
+                                text: (context.image == nil ? context.label : nil) ?? "选中文本 \(text.count) 字\(context.truncated ? "（已截断）" : "")"
                             )
                             Button { viewModel.removeContextText() } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -808,20 +868,28 @@ struct ChatView: View {
 
     @ViewBuilder
     private func voiceErrorBanner(_ text: String) -> some View {
-        // 权限被拒是死路：原先这里没有任何按钮，
-        // 用户拒绝过一次之后每次按住说话都只得到一句没有下一步的提示
-        noticeBar(
-            icon: "mic.slash.fill",
-            text: text,
-            tint: KOKColor.warning,
-            actionTitle: viewModel.voiceErrorIsPermission ? "去授权" : nil,
-            action: viewModel.voiceErrorIsPermission ? { viewModel.requestVoicePermission() } : nil
-        )
+        if VoiceQuotaRecovery.isExhausted(text) {
+            VStack(alignment: .leading, spacing: 4) {
+                noticeBar(icon: "mic.slash.fill", text: "内置语音额度已用完，可切换识别方式后重试。",
+                          tint: KOKColor.warning, actionTitle: "查看额度",
+                          action: { viewModel.requestOpenEngineSettings() })
+                Button("使用系统识别") {
+                    VoiceQuotaRecovery.useSystem()
+                    viewModel.voiceError = nil
+                }.buttonStyle(KOKLinkButtonStyle())
+            }
+        } else {
+            noticeBar(
+                icon: "mic.slash.fill", text: text, tint: KOKColor.warning,
+                actionTitle: viewModel.voiceErrorIsPermission ? "去授权" : nil,
+                action: viewModel.voiceErrorIsPermission ? { viewModel.requestVoicePermission() } : nil
+            )
+        }
     }
 
     private func focusInput() {
         DispatchQueue.main.async {
-            guard !isReading || viewModel.captureHint == nil else { return }
+            guard !viewModel.checkingSelection, !isReading || viewModel.captureHint == nil else { return }
             inputFocused = true
         }
     }
@@ -1076,13 +1144,14 @@ struct MessageRow: View {
     }
 }
 
-// MARK: - 轻量 Markdown（代码块 + 行内格式）
+// MARK: - 轻量 Markdown（标题、列表、代码块与行内格式）
 
 struct MarkdownText: View {
     let raw: String
 
-    private enum Block {
+    enum Block: Equatable {
         case text(String)
+        case heading(String)
         case code(language: String?, content: String)
     }
 
@@ -1098,6 +1167,13 @@ struct MarkdownText: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
+                case .heading(let text):
+                    Text(attributed(text))
+                        .font(KOKType.title)
+                        .foregroundStyle(KOKColor.ink)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                 case .code(let language, let content):
                     CodeBlock(language: language, content: content)
                 }
@@ -1111,51 +1187,48 @@ struct MarkdownText: View {
     }
 
     /// 按 ``` 围栏切块。流式输出时围栏可能还没闭合，此时按代码块处理。
-    private var blocks: [Block] {
+    var blocks: [Block] {
         var result: [Block] = []
         var buffer = ""
-        var code = ""
         var language: String?
         var inCode = false
 
+        func flush() {
+            if inCode {
+                result.append(.code(language: language, content: buffer))
+            } else {
+                let text = buffer.trimmingCharacters(in: .newlines)
+                if !text.isEmpty { result.append(.text(text)) }
+            }
+            buffer = ""
+        }
+
         for line in raw.components(separatedBy: "\n") {
             if line.hasPrefix("```") {
-                if inCode {
-                    result.append(.code(language: language, content: code))
-                    code = ""
-                    language = nil
-                    inCode = false
-                } else {
-                    if !buffer.isEmpty {
-                        let trimmed = buffer.trimmingCharacters(in: .newlines)
-                        if !trimmed.isEmpty {
-                            result.append(.text(trimmed))
-                        }
-                        buffer = ""
-                    }
-                    let lang = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                    language = lang.isEmpty ? nil : lang
-                    inCode = true
-                }
+                flush()
+                let lang = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                language = lang.isEmpty ? nil : lang
+                inCode.toggle()
                 continue
             }
-
-            if inCode {
-                code += line + "\n"
-            } else {
-                buffer += line + "\n"
+            if !inCode {
+                let depth = line.prefix(while: { $0 == "#" }).count
+                if (1...6).contains(depth), line.dropFirst(depth).first == " " {
+                    let heading = line.dropFirst(depth).trimmingCharacters(in: .whitespaces)
+                    if !heading.isEmpty {
+                        flush()
+                        result.append(.heading(heading))
+                        continue
+                    }
+                }
+                if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                    buffer += "• " + line.dropFirst(2) + "\n"
+                    continue
+                }
             }
+            buffer += line + "\n"
         }
-
-        if inCode {
-            result.append(.code(language: language, content: code))
-        } else if !buffer.isEmpty {
-            let trimmed = buffer.trimmingCharacters(in: .newlines)
-            if !trimmed.isEmpty {
-                result.append(.text(trimmed))
-            }
-        }
-
+        flush()
         return result
     }
 }
@@ -1225,6 +1298,7 @@ struct CodeBlock: View {
 struct AttachmentThumbnail: View {
     let image: ImageAttachment
     var maxSide: CGFloat = 160
+    var showsBorder = true
     var onTap: (() -> Void)?
 
     @State private var nsImage: NSImage?
@@ -1239,7 +1313,7 @@ struct AttachmentThumbnail: View {
                 base
             }
         }
-        .onAppear { if nsImage == nil { nsImage = image.previewImage } }
+        .onChange(of: image, initial: true) { _, item in nsImage = item.previewImage }
     }
 
     private var base: some View {
@@ -1258,11 +1332,12 @@ struct AttachmentThumbnail: View {
                     )
             }
         }
+        .aspectRatio(CGFloat(max(1, image.width)) / CGFloat(max(1, image.height)), contentMode: .fit)
         .frame(maxWidth: maxSide, maxHeight: maxSide)
         .clipShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous)
-                .stroke(KOKColor.borderStrong, lineWidth: 1)
+                .stroke(showsBorder ? KOKColor.hairline : Color.clear, lineWidth: 1)
         )
         .contentShape(RoundedRectangle(cornerRadius: KOKRadius.chip, style: .continuous))
     }
@@ -1343,7 +1418,7 @@ struct ImagePreviewOverlay: View {
             .shadow(color: KOKColor.windowShadow, radius: 18, y: 8)
             .padding(18)
         }
-        .onAppear { nsImage = image.previewImage }
+        .onChange(of: image, initial: true) { _, item in nsImage = item.previewImage }
     }
 
     private func copyImage() {

@@ -101,6 +101,7 @@ public partial class App : Application
 
             var windows = new Window[]
             {
+                new Views.WelcomeWindow(host),
                 new Views.TranslationWindow(),
                 new Views.ActionPaletteWindow(host, "示例", null),
                 new Views.ActionManagerWindow(host.Actions, _ => null, () => { }, () => { }),
@@ -114,6 +115,42 @@ public partial class App : Application
             {
                 window.Show();
                 window.UpdateLayout();
+                if (window is Views.AskWindow ask)
+                {
+                    var bitmap = new System.Windows.Media.Imaging.WriteableBitmap(
+                        1800, 900, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null);
+                    var ctx = QuestionContext.FromImage(bitmap, "测试图片");
+                    ask.Stage(ctx, "这张图里有什么", true);
+                    ask.UpdateLayout();
+                    if (ctx.ImageJpeg == null || ctx.Preview?.PixelWidth != 1536 ||
+                        !ask.PhotoPanel.IsVisible || ask.InputBox.Text != "这张图里有什么")
+                        throw new InvalidOperationException("Image review did not preserve the voice draft.");
+                    if (!Equals(ask.CaptureButton.Content, "框选换图") ||
+                        ask.CaptureButton.ToolTip is not string tip || !tip.Contains("保留原图"))
+                        throw new InvalidOperationException("An attached image must offer replacement.");
+                    ask.RemovePhotoButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    if (!Equals(ask.CaptureButton.Content, "框选补图") || ask.Photo.Source != null ||
+                        ask.InputBox.Text != "这张图里有什么")
+                        throw new InvalidOperationException("Removing the image did not reset the picker.");
+                    ask.Stage(ctx, null, false);
+                    var changed = host.Capture.PrepareForReview(ctx with
+                    {
+                        CopiedAt = 0,
+                        ObservedAt = 0
+                    });
+                    ask.Stage(changed, null, false);
+                    if (ask.Photo.Source != null || ask.InputBox.Text != "这张图里有什么" ||
+                        !Equals(ask.CaptureButton.Content, "框选补图") || ask.CaptureHint.Visibility != Visibility.Visible)
+                        throw new InvalidOperationException("A stale image survived a failed clipboard read.");
+                    ask.Stage(ctx, null, false);
+                    ask.Stage(null, "再补充一句", true);
+                    if (!ask.InputBox.Text.EndsWith("再补充一句") || !ask.InputBox.Text.StartsWith("这张图里有什么"))
+                        throw new InvalidOperationException("Voice input replaced the previous draft.");
+                    ask.NewConversationButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    if (ask.Photo.Source != null || ask.InputBox.Text.Length != 0 ||
+                        !Equals(ask.CaptureButton.Content, "框选补图"))
+                        throw new InvalidOperationException("New conversation retained a previous attachment.");
+                }
                 if (window is Views.SettingsWindow settings)
                 {
                     // The selected tab is the only page WPF realizes. Exercise every page,
@@ -128,7 +165,12 @@ public partial class App : Application
                         if (tab.Content is not FrameworkElement { IsVisible: true, ActualWidth: > 0 })
                             throw new InvalidOperationException($"Settings page {index} did not render");
                     }
-                    settings.Sections.SelectedIndex = 0;
+                    settings.Sections.SelectedItem = settings.HotkeySection;
+                    settings.AdvancedSection.IsExpanded = true;
+                    settings.UpdateLayout();
+                    if (!settings.ScreenshotHotkeyBox.IsVisible || settings.ScreenshotHotkeyBox.Text.Length != 0)
+                        throw new InvalidOperationException("Advanced capture shortcut must be optional for a new install.");
+                    settings.Sections.SelectedItem = settings.ServicesSection;
                     settings.UpdateLayout();
                     var selector = settings.TranslationEngineBox;
                     selector.IsDropDownOpen = true;
@@ -138,6 +180,21 @@ public partial class App : Application
                     selector.IsDropDownOpen = false;
                 }
                 window.Close();
+            }
+
+            foreach (var cancel in new[] { true, false })
+            {
+                var sequence = NativeMethods.GetClipboardSequenceNumber();
+                using var pixels = new Drawing.Bitmap(140, 90, Imaging.PixelFormat.Format32bppPArgb);
+                using var picker = new ScreenshotOverlayForm(pixels, new Drawing.Rectangle(0, 0, 140, 90), attachOnly: true);
+                picker.Show();
+                picker.ExerciseDraftSelection(cancel);
+                using var picked = picker.Outcome?.Image;
+                if (cancel ? picker.Outcome != null : picker.Outcome?.Action != ScreenshotAction.Ask ||
+                    picked?.Width != 66 || picked.Height != 38)
+                    throw new InvalidOperationException("Draft picker failed to return the selected region.");
+                if (NativeMethods.GetClipboardSequenceNumber() != sequence)
+                    throw new InvalidOperationException("Draft picker touched the clipboard.");
             }
 
             // Exercise the frozen-screen overlay and real GDI screen capture.

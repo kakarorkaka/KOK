@@ -3,20 +3,22 @@ import XCTest
 
 @MainActor
 final class ActionToolTests: XCTestCase {
-    func testCatalogContainsTwoDistinctExamplesPerCategory() async throws {
+    func testCatalogLeadsWithGuidedAIAndKeepsOriginalTools() async throws {
         let ideas = ActionIdea.catalog
-        XCTAssertEqual(ideas.count, 6)
-        XCTAssertEqual(Set(ideas.map(\.name)).count, 6)
-        XCTAssertEqual(Set(ideas.map(\.id)).count, 6)
+        XCTAssertEqual(ideas.count, 9)
+        XCTAssertEqual(ideas.prefix(3).map(\.name), ["帮我回复", "帮我想清楚", "提示词优化"])
+        XCTAssertEqual(Set(ideas.map(\.name)).count, ideas.count)
+        XCTAssertEqual(Set(ideas.map(\.id)).count, ideas.count)
         for category in ActionIdea.Category.allCases {
-            XCTAssertEqual(ideas.filter { $0.category == category }.count, 2)
+            XCTAssertEqual(ideas.filter { $0.category == category }.count, category == .featured ? 3 : 2)
         }
-        for keyword in ["图片", "链接", "网址", "文本"] {
+        XCTAssertEqual(ideas.filter { $0.matches("图片") }.count, 5)
+        for keyword in ["链接", "网址", "文本"] {
             XCTAssertEqual(ideas.filter { $0.matches(keyword) }.count, 2)
         }
         XCTAssertEqual(ideas.filter { $0.matches("OCR") }.map(\.name), ["提取图中文字"])
         XCTAssertEqual(ideas.filter { $0.matches("二维码") }.count, 2)
-        XCTAssertEqual(ideas.filter { $0.source == "AI" }.map(\.name), ["提取重点"])
+        XCTAssertEqual(ideas.filter { $0.source == "AI" }.map(\.name), GuidedAction.featured.map(\.title) + ["提取重点"])
         for idea in ideas {
             guard case .action(let action) = idea.content else { return XCTFail("目录应只包含图片、链接和文本") }
             try ActionStore.validate(action)

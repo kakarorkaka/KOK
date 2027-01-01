@@ -129,7 +129,7 @@ enum ScreenshotPageTranslationError: LocalizedError {
         case .invalidImage:
             return "截图图片无法读取"
         case .noEngine:
-            return "没有可用的翻译服务，请先在「设置 ▸ 服务」里添加或选择一个服务"
+            return "没有可用的翻译服务，请先在「设置 ▸ AI 服务」里添加或选择一个服务"
         }
     }
 }

@@ -27,7 +27,7 @@ public partial class ProviderEditorWindow : Window
                 PresetBox.ItemsSource = ProviderPresets.All;
                 NameBox.Text = "";
                 UrlBox.Text = "";
-                KeyBox.Text = "";
+                KeyBox.Password = "";
                 ModelsBox.Text = "";
                 NoteBox.Text = "";
             }
@@ -37,7 +37,7 @@ public partial class ProviderEditorWindow : Window
                 PresetPanel.Visibility = Visibility.Collapsed;
                 NameBox.Text = existing.Name;
                 UrlBox.Text = existing.ApiUrl;
-                KeyBox.Text = existing.ApiKey;
+                KeyBox.Password = existing.ApiKey;
                 NoteBox.Text = existing.Note;
                 ModelsBox.Text = string.Join("\n",
                     existing.Models.Select(model =>
@@ -61,7 +61,7 @@ public partial class ProviderEditorWindow : Window
         NameBox.Text = template.Name;
         TypeBox.SelectedItem = UiChoices.EngineTypes.First(choice => choice.Value == template.Type);
         UrlBox.Text = template.ApiUrl;
-        KeyBox.Text = "";
+        KeyBox.Password = "";
         ModelsBox.Text = string.Join("\n",
             template.ModelIds.Select(modelId => $"{modelId} | {modelId}"));
         NoteBox.Text = template.Note;
@@ -142,7 +142,7 @@ public partial class ProviderEditorWindow : Window
             Name = name,
             Type = typeChoice.Value,
             ApiUrl = url,
-            ApiKey = KeyBox.Text.Trim(),
+            ApiKey = KeyBox.Password.Trim(),
             IsEnabled = _original?.IsEnabled ?? true,
             Models = models,
             Note = NoteBox.Text.Trim(),

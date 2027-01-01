@@ -202,14 +202,14 @@ public sealed class GlobalHotkeyManager : IDisposable
         out HotkeyGesture ask,
         out HotkeyGesture voiceInput,
         out HotkeyGesture voiceAsk,
-        out HotkeyGesture screenshot,
+        out HotkeyGesture? screenshot,
         out string? error)
     {
         translate = null!;
         ask = null!;
         voiceInput = null!;
         voiceAsk = null!;
-        screenshot = null!;
+        screenshot = null;
         error = null;
 
         if (!HotkeyGesture.TryParse(translateHotkey, out var parsedTranslate) || parsedTranslate is null)
@@ -232,7 +232,7 @@ public sealed class GlobalHotkeyManager : IDisposable
             error = $"语音提问快捷键无效：{voiceAskHotkey}";
             return false;
         }
-        if (!HotkeyGesture.TryParse(screenshotHotkey, out var parsedScreenshot) || parsedScreenshot is null)
+        if (!HotkeyGesture.TryParseOptional(screenshotHotkey, out var parsedScreenshot))
         {
             error = $"截图快捷键无效：{screenshotHotkey}";
             return false;
@@ -251,26 +251,25 @@ public sealed class GlobalHotkeyManager : IDisposable
         HotkeyGesture ask,
         HotkeyGesture voiceInput,
         HotkeyGesture voiceAsk,
-        HotkeyGesture screenshot,
+        HotkeyGesture? screenshot,
         out string? error)
     {
         error = null;
-        var all = new[] { translate, ask, voiceInput, voiceAsk, screenshot };
-        if (all.Distinct().Count() != all.Length)
+        var pairs = new List<(int Id, HotkeyGesture Gesture, string Label)>
+        {
+            (TranslateId, translate, "翻译"),
+            (AskId, ask, "提问"),
+            (VoiceInputId, voiceInput, "语音输入"),
+            (VoiceAskId, voiceAsk, "语音提问")
+        };
+        if (screenshot != null) pairs.Add((ScreenshotId, screenshot, "高级截图"));
+        if (pairs.Select(pair => pair.Gesture).Distinct().Count() != pairs.Count)
         {
             error = "全局快捷键不能重复（翻译 / 提问 / 语音输入 / 语音提问 / 截图）";
             return false;
         }
 
         UnregisterMain();
-        var pairs = new (int Id, HotkeyGesture Gesture, string Label)[]
-        {
-            (TranslateId, translate, "翻译"),
-            (AskId, ask, "提问"),
-            (VoiceInputId, voiceInput, "语音输入"),
-            (VoiceAskId, voiceAsk, "语音提问"),
-            (ScreenshotId, screenshot, "截图")
-        };
         foreach (var (id, gesture, label) in pairs)
         {
             if (!Register(id, gesture))
@@ -343,7 +342,7 @@ public sealed class GlobalHotkeyManager : IDisposable
                 case VoiceAskId:
                     VoiceAskPressed?.Invoke();
                     break;
-                case ScreenshotId:
+                case ScreenshotId when _screenshot != null && _screenshot.VirtualKey == (uint)((packed >> 16) & 0xffff):
                     ScreenshotPressed?.Invoke();
                     break;
                 case EscapeId:

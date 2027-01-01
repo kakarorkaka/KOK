@@ -10,13 +10,14 @@ public partial class SettingsWindow : Window
 {
     private readonly AppHost _host;
     private bool _loading;
+    private bool _didLoadUsage;
 
     public SettingsWindow()
     {
         InitializeComponent();
         ShortcutRecorder.Attach(MenuKeyBox, TranslateHotkeyBox, AskHotkeyBox, VoiceInputHotkeyBox, VoiceAskHotkeyBox, ScreenshotHotkeyBox);
         _host = AppHost.Current ?? throw new InvalidOperationException("AppHost is not initialized");
-        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "6.0.0"} Preview 2";
+        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "7.0.0"} Preview 2";
         LoadFromSettings();
     }
 
@@ -27,6 +28,11 @@ public partial class SettingsWindow : Window
             tabs.Template?.FindName("PageScroll", tabs) is ScrollViewer page)
         {
             page.ScrollToTop();
+            if (IsLoaded && !_didLoadUsage && tabs.SelectedItem == PlanSection && _host.Hotkeys.Started)
+            {
+                _didLoadUsage = true;
+                _ = LoadUsageAsync(null);
+            }
         }
     }
 
@@ -43,6 +49,12 @@ public partial class SettingsWindow : Window
             VoiceAskHotkeyBox.Text = _host.Settings.VoiceAskHotkey;
             ScreenshotHotkeyBox.Text = _host.Settings.ScreenshotHotkey;
             MenuKeyBox.Text = _host.Settings.ActionMenuHotkey;
+            VoiceTriggerBox.SelectedIndex = (int)_host.Settings.VoiceTrigger;
+            PolishLevelBox.SelectedIndex = (int)_host.Settings.VoicePolishStrength;
+            PolishBox.IsChecked = _host.Settings.VoicePolish;
+            PointedBox.IsChecked = _host.Settings.UsePointedImages;
+            CopiedBox.IsChecked = _host.Settings.UseCopiedImages;
+            FirstRunHint.Visibility = _host.Settings.VoiceTriggerConfirmed ? Visibility.Collapsed : Visibility.Visible;
             AutoSendBox.IsChecked = _host.Settings.VoiceAskAutoSend;
             KeepDictationsBox.IsChecked = _host.Settings.KeepDictationHistory;
             VoiceTermsBox.Text = _host.Settings.VoiceTerms;
@@ -227,6 +239,32 @@ public partial class SettingsWindow : Window
     private void Example_Click(object sender, RoutedEventArgs e) => _host.OpenActionExample();
     private void Manage_Click(object sender, RoutedEventArgs e) => _host.ManageActions();
 
+    private void ClearScreenshotKey_Click(object sender, RoutedEventArgs e)
+    {
+        ScreenshotHotkeyBox.Clear();
+        SetStatus("保存后将解除截图快捷键。");
+    }
+
+    private void AdvancedCapture_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host.Screenshots.Busy || _host.VoiceController.Busy)
+        {
+            SetStatus("请先结束当前语音或截图。");
+            return;
+        }
+        // Keep unsaved preferences and allow long capture to use the original window.
+        Hide();
+        try { _host.Screenshots.Start(); }
+        finally
+        {
+            if (!_host.IsShuttingDown && !_host.Screenshots.Busy && !_host.Screenshots.OpenedResult)
+            {
+                Show();
+                Activate();
+            }
+        }
+    }
+
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         var terms = TencentHyASRHotwords.PersonalTerms(VoiceTermsBox.Text);
@@ -248,11 +286,25 @@ public partial class SettingsWindow : Window
                 MenuKeyBox.Text,
                 out var hotkeyError))
         {
+            if (!string.IsNullOrWhiteSpace(ScreenshotHotkeyBox.Text) &&
+                (hotkeyError?.Contains("截图") == true || hotkeyError?.Contains(ScreenshotHotkeyBox.Text) == true))
+            {
+                AdvancedSection.IsExpanded = true;
+                Sections.SelectedItem = HotkeySection;
+                ScreenshotHotkeyBox.BringIntoView();
+            }
             SetStatus(hotkeyError ?? "快捷键注册失败。", error: true);
             return;
         }
 
         _host.Settings.GlobalSystemPrompt = TranslationPromptBox.Text;
+        _host.Settings.VoiceTrigger = (VoiceTrigger)Math.Max(0, VoiceTriggerBox.SelectedIndex);
+        _host.Settings.VoiceTriggerConfirmed = true;
+        _host.Settings.VoicePolish = PolishBox.IsChecked == true;
+        _host.Settings.VoicePolishStrength = (PolishStrength)Math.Max(0, PolishLevelBox.SelectedIndex);
+        _host.Settings.UsePointedImages = PointedBox.IsChecked == true;
+        _host.Settings.UseCopiedImages = CopiedBox.IsChecked == true;
+        FirstRunHint.Visibility = Visibility.Collapsed;
         _host.Settings.VoiceAskAutoSend = AutoSendBox.IsChecked == true;
         _host.Settings.KeepDictationHistory = KeepDictationsBox.IsChecked == true;
         _host.Settings.VoiceTerms = string.Join(Environment.NewLine, terms);
@@ -264,7 +316,7 @@ public partial class SettingsWindow : Window
             ?? VoiceRecognitionEngine.BuiltinHyASR;
         _host.Settings.TencentAsrAppId = TencentAsrAppIdBox.Text.Trim();
         _host.Settings.TencentAsrSecretId = TencentAsrSecretIdBox.Text.Trim();
-        _host.Settings.TencentAsrSecretKey = TencentAsrSecretKeyBox.Text.Trim();
+        _host.Settings.TencentAsrSecretKey = TencentAsrSecretKeyBox.Password.Trim();
         TranslateHotkeyBox.Text = _host.Settings.TranslateHotkey;
         AskHotkeyBox.Text = _host.Settings.AskHotkey;
         VoiceInputHotkeyBox.Text = _host.Settings.VoiceInputHotkey;
@@ -313,7 +365,7 @@ public partial class SettingsWindow : Window
                 choice.Value == VoiceRecognitionEngine.BuiltinHyASR);
         TencentAsrAppIdBox.Text = _host.Settings.TencentAsrAppId;
         TencentAsrSecretIdBox.Text = _host.Settings.TencentAsrSecretId;
-        TencentAsrSecretKeyBox.Text = _host.Settings.TencentAsrSecretKey;
+        TencentAsrSecretKeyBox.Password = _host.Settings.TencentAsrSecretKey;
         UpdateVoiceEngineVisibility();
     }
 
@@ -348,6 +400,40 @@ public partial class SettingsWindow : Window
                 "使用自己的腾讯云凭证；录音由本机直连腾讯云，不经过 api.openvoice.top。",
             _ => ""
         };
+    }
+
+    private async void RefreshUsage_Click(object sender, RoutedEventArgs e) => await LoadUsageAsync(null);
+
+    private async void Redeem_Click(object sender, RoutedEventArgs e)
+    {
+        var code = CodeBox.Password.Trim();
+        if (code.Length == 0) { PlanStatus.Text = "请先输入兑换码。"; CodeBox.Focus(); return; }
+        CodeBox.Clear();
+        await LoadUsageAsync(code);
+    }
+
+    private async Task LoadUsageAsync(string? code)
+    {
+        if (!UsageButton.IsEnabled) return;
+        UsageButton.IsEnabled = RedeemButton.IsEnabled = false;
+        PlanStatus.Text = code == null ? "正在刷新…" : "正在兑换，请勿重复提交。";
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var id = _host.Settings.InstallId;
+            var usage = code == null ? await _host.ApiClient.GetBuiltinUsageAsync(id, deadline.Token)
+                : await _host.ApiClient.RedeemAsync(id, code, deadline.Token);
+            if (usage == null) throw new InvalidOperationException("服务暂时不可用，请稍后重试。");
+            PlanTitle.Text = usage.IsPro ? "KoK Pro" : "KoK 免费版";
+            PlanPeriod.Text = usage.IsPro ? $"按月计量 · 有效至 {usage.ProUntil ?? "待确认"}" : $"每日额度 · {usage.Day}";
+            ChatCredit.Text = BuiltinServiceUsage.Format(usage.TextBalance);
+            AsrCredit.Text = BuiltinServiceUsage.Format(usage.SpeechBalance);
+            PlanStatus.Text = code == null ? $"已于 {DateTime.Now:HH:mm} 更新" : "兑换成功，Pro 权益已生效。";
+        }
+        catch (ArgumentException error) { PlanStatus.Text = error.Message; }
+        catch (InvalidOperationException error) { PlanStatus.Text = error.Message; }
+        catch (Exception) { PlanStatus.Text = code == null ? "刷新失败，请检查网络后重试。" : "兑换结果待确认，请先刷新额度。"; }
+        finally { UsageButton.IsEnabled = RedeemButton.IsEnabled = true; }
     }
 
     private void SetStatus(string text, bool error = false)

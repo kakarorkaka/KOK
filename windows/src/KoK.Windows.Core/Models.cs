@@ -80,6 +80,9 @@ public sealed class ChatMessage
     public ChatRole Role { get; set; }
     public string Content { get; set; } = "";
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ImageJpeg { get; set; }
+
     public string RoleName => Role switch
     {
         ChatRole.System => "system",
@@ -109,9 +112,17 @@ public sealed class AppSettings
     public string TencentAsrAppId { get; set; } = "";
     public string TencentAsrSecretId { get; set; } = "";
     public string TencentAsrSecretKey { get; set; } = "";
-    public string ScreenshotHotkey { get; set; } = "Alt+C";
+    // Empty on first install. Older installations persist their actual binding,
+    // including Alt+C, and can explicitly remove it from Advanced settings.
+    public string ScreenshotHotkey { get; set; } = "";
     public string ActionMenuHotkey { get; set; } = "";
     public bool VoiceAskAutoSend { get; set; } = true;
+    public bool VoiceTriggerConfirmed { get; set; }
+    public VoiceTrigger VoiceTrigger { get; set; } = VoiceTrigger.RightControl;
+    public bool VoicePolish { get; set; }
+    public PolishStrength VoicePolishStrength { get; set; } = PolishStrength.Standard;
+    public bool UsePointedImages { get; set; } = true;
+    public bool UseCopiedImages { get; set; } = true;
     public bool KeepDictationHistory { get; set; }
     public string VoiceTerms { get; set; } = "";
     public bool LaunchAtLogin { get; set; }

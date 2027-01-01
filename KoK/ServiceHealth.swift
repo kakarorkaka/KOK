@@ -30,66 +30,24 @@ enum BuiltinQuotaLevel: Equatable {
     }
 }
 
-/// 「服务」页顶部的额度提示条。够用时不显示，不占主路径。
-struct BuiltinQuotaBanner: View {
-    let onManageProviders: () -> Void
-
-    @State private var level: BuiltinQuotaLevel?
-    @State private var remaining: Int?
-    @State private var isPro = false
-
-    var body: some View {
-        Group {
-            if let level, level != .healthy {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: level == .exhausted ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(level == .exhausted ? KOKColor.warning : KOKColor.inkSecondary)
-                        .padding(.top, 1)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(level == .exhausted ? "内置服务额度已用完" : "内置服务剩余 \(remaining ?? 0) 次")
-                            .font(KOKType.control)
-                            .foregroundStyle(KOKColor.ink)
-                        Text(isPro ? "下月 1 日重置" : "明天重置")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Button("添加服务商…") { onManageProviders() }
-                        .buttonStyle(KOKSubtleButtonStyle())
-                        .fixedSize()
-                }
-                .padding(.horizontal, KOKSettings.rowPaddingH)
-                .padding(.vertical, 10)
-                .background(
-                    (level == .exhausted ? KOKColor.warning : KOKColor.inkSecondary).opacity(0.08),
-                    in: RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
-                )
-                .padding(.bottom, 10)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .task { await refresh() }
+enum VoiceQuotaRecovery {
+    static func isExhausted(_ message: String) -> Bool {
+        message.contains("内置语音识别") && message.contains("用完")
     }
 
-    private func refresh() async {
-        guard let usage = try? await BuiltinServiceClient.fetchUsage() else {
-            // 查不到额度就不打扰用户：额度只是提示，不是主路径。
-            level = nil
-            return
-        }
-        isPro = usage.isPro
-        if usage.isPro, let credits = usage.credits {
-            level = BuiltinQuotaLevel.classify(remaining: credits.chat.remaining, limit: credits.chat.limit)
-            remaining = credits.chat.remaining
-        } else {
-            let amount = usage.install
-            level = BuiltinQuotaLevel.classify(amount)
-            remaining = amount.remaining ?? max(0, amount.limit - amount.used)
+    static func selectSystem(defaults: UserDefaults) {
+        defaults.set(VoiceRecognitionBackend.system.rawValue, forKey: VoiceRecognitionSettings.backendKey)
+    }
+
+    @MainActor static func useSystem() {
+        selectSystem(defaults: .standard)
+        Task {
+            if !Permissions.voicePermissionSatisfied { await Permissions.grantVoice() }
+            let ready = Permissions.voicePermissionSatisfied
+            StatusToast.shared.show(
+                message: ready ? "已切换到系统识别，按语音快捷键重试" : "已切换到系统识别，授权后可重试",
+                systemImage: ready ? "checkmark.circle" : "mic.slash"
+            )
         }
     }
 }

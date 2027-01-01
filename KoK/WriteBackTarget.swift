@@ -76,10 +76,15 @@ struct WriteBackTarget: Equatable {
 
     var isCaret: Bool { range.length == 0 && range.location != NSNotFound }
 
+    /// 浏览器会把选中的内嵌图片报告成 U+FFFC。只有占位符时应继续取图，正文混排则保留原文。
+    static func hasSelectionText(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.value != 0xFFFC && !CharacterSet.whitespacesAndNewlines.contains($0) }
+    }
+
     /// 仅用于上一次粘贴尚待归还剪贴板时。只读已有 AX 选区，不触碰整个输入框。
     var selectedText: String? {
         guard !isCaret, let text = selection?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty, text.count <= SelectionProvider.maxTextLength else { return nil }
+              Self.hasSelectionText(text), text.count <= SelectionProvider.maxTextLength else { return nil }
         return text
     }
 
@@ -111,6 +116,14 @@ struct WriteBackTarget: Equatable {
               let snapshot = readEditor(pid: app.processIdentifier, limit: caretOnly ? 0 : SelectionProvider.maxTextLength)
         else { return nil }
         return Self(app: app, editor: snapshot.editor, range: snapshot.range, selection: snapshot.selection)
+    }
+
+    /// 只读文档的划词优先于指针偶然停留的图片，不赋予写回权限。
+    static func readOnlySelection(in app: NSRunningApplication) -> String? {
+        guard !app.isTerminated, let text = readEditor(pid: app.processIdentifier,
+            limit: SelectionProvider.maxTextLength, requiresWritable: false)?.selection?
+            .trimmingCharacters(in: .whitespacesAndNewlines), hasSelectionText(text) else { return nil }
+        return text
     }
 
     /// 只读网页也可能提供精确选区。此入口只返回匹配与否，不构造可写目标。

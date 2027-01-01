@@ -3,7 +3,7 @@
 //  KoK
 //
 //  截图浮层的标注工具栏：SwiftUI 负责按钮与布局，AppKit 负责把它
-//  放在选区旁边并保持白色浮层外观。
+//  放在选区旁边并适配可用屏幕宽度。
 //
 
 import AppKit
@@ -26,6 +26,8 @@ final class ScreenshotToolbarModel: ObservableObject {
     var onSave: (() -> Void)?
     var onCancel: (() -> Void)?
     var onConfirm: (() -> Void)?
+    var forReference = false
+    var onReference: (() -> Void)?
     var onUseAsContext: (() -> Void)?
     var onTranslatePage: (() -> Void)?
     var onLongScreenshot: (() -> Void)?
@@ -57,6 +59,7 @@ final class ScreenshotToolbarModel: ObservableObject {
 
 struct ScreenshotToolbarView: View {
     @ObservedObject var model: ScreenshotToolbarModel
+    var maxWidth: CGFloat = .infinity
 
     // 工具条与面板使用同一套动态文字和背景色。
     // 录音红只留给语音波形，所以「取消」用中性色，「确认」用语义绿。
@@ -65,63 +68,69 @@ struct ScreenshotToolbarView: View {
     private let green = KOKColor.success
 
     var body: some View {
+        // 竖屏和低分辨率副屏也保留全部工具与完成按钮。
+        Group {
+            if maxWidth >= (model.forReference ? 760 : 988) {
+                HStack(spacing: 3) {
+                    drawing
+                    separator
+                    palette
+                    separator
+                    history
+                    separator
+                    actions
+                }
+            } else if maxWidth >= 560 {
+                VStack(spacing: 6) {
+                    HStack(spacing: 3) { drawing; separator; palette; separator; history }
+                    actions
+                }
+            } else {
+                VStack(spacing: 6) {
+                    HStack(spacing: 3) { drawing; separator; history }
+                    palette
+                    actions
+                }
+            }
+        }
+        .fixedSize()
+    }
+
+    private var drawing: some View {
         HStack(spacing: 3) {
-            ForEach(ScreenshotTool.allCases) { tool in
-                toolButton(tool)
-            }
+            ForEach(ScreenshotTool.allCases) { tool in toolButton(tool) }
+        }
+    }
 
+    private var palette: some View {
+        HStack(spacing: 3) {
+            ForEach(ScreenshotInk.palette, id: \.self) { ink in inkButton(ink) }
             separator
+            ForEach(ScreenshotTool.lineWidths, id: \.self) { width in widthButton(width) }
+        }
+    }
 
-            ForEach(ScreenshotInk.palette, id: \.self) { ink in
-                inkButton(ink)
-            }
+    private var history: some View {
+        HStack(spacing: 3) {
+            iconButton("arrow.uturn.backward", title: "撤销（⌘Z）", disabled: !model.canUndo) { model.undo() }
+            iconButton("arrow.uturn.forward", title: "重做（⇧⌘Z）", disabled: !model.canRedo) { model.redo() }
+        }
+    }
 
-            separator
-
-            ForEach(ScreenshotTool.lineWidths, id: \.self) { width in
-                widthButton(width)
+    private var actions: some View {
+        HStack(spacing: 3) {
+            if model.forReference {
+                featureButton("photo", title: "用作参考图") { model.onReference?() }
+            } else {
+                featureButton("sparkles", title: "问 AI") { model.onReference?() }
+                iconButton("plus.bubble", title: "带入对话") { model.useAsContext() }
+                featureButton("character.bubble", title: "翻译整页") { model.translatePage() }
+                featureButton("scroll", title: "长截图") { model.longScreenshot() }
+                iconButton("square.and.arrow.down", title: "保存（⌘S）") { model.save() }
             }
-
-            separator
-
-            iconButton(
-                "arrow.uturn.backward",
-                title: "撤销",
-                disabled: !model.canUndo
-            ) {
-                model.undo()
-            }
-
-            iconButton(
-                "arrow.uturn.forward",
-                title: "重做",
-                disabled: !model.canRedo
-            ) {
-                model.redo()
-            }
-
-            Spacer(minLength: 9)
-
-            featureButton("plus.bubble", title: "作为上下文") {
-                model.useAsContext()
-            }
-            featureButton("character.bubble", title: "翻译整页") {
-                model.translatePage()
-            }
-            featureButton("scroll", title: "长截图") {
-                model.longScreenshot()
-            }
-            iconButton("square.and.arrow.down", title: "保存") {
-                model.save()
-            }
-            iconButton("xmark", title: "取消", selected: false) {
-                model.cancel()
-            }
+            iconButton("xmark", title: "取消（Esc）") { model.cancel() }
             confirmButton
         }
-        .padding(.horizontal, 2)
-        .frame(height: 30)
-        .fixedSize()
     }
 
     private var separator: some View {
@@ -180,7 +189,7 @@ struct ScreenshotToolbarView: View {
         .buttonStyle(
             ScreenshotWidthButtonStyle(selected: model.selectedLineWidth == width)
         )
-        .help("线条粗细")
+        .help("线条粗细 \(Int(width))")
         .accessibilityLabel("线条粗细 \(Int(width))")
         .accessibilityAddTraits(model.selectedLineWidth == width ? .isSelected : [])
     }
@@ -222,8 +231,8 @@ struct ScreenshotToolbarView: View {
                 selected: true
             )
         )
-        .help("复制到剪贴板")
-        .accessibilityLabel("复制到剪贴板")
+        .help(model.forReference ? "用作参考图（回车）" : "复制到剪贴板（回车或 ⌘C）")
+        .accessibilityLabel(model.forReference ? "用作参考图" : "复制到剪贴板")
     }
 
     private func featureButton(
@@ -398,9 +407,9 @@ final class ScreenshotToolbarHostView: NSView {
 
     private let hostingView: NSHostingView<AnyView>
 
-    init(model: ScreenshotToolbarModel) {
+    init(model: ScreenshotToolbarModel, maxWidth: CGFloat = .infinity) {
         let hostingView = NSHostingView(
-            rootView: AnyView(ScreenshotToolbarView(model: model).fixedSize())
+            rootView: AnyView(ScreenshotToolbarView(model: model, maxWidth: maxWidth - Self.horizontalPadding * 2))
         )
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor

@@ -61,6 +61,8 @@ final class FirstUseTests: XCTestCase {
         let dictation = OnboardingCopy.dictationHint(shortcut: "Fn", enabled: true)
         XCTAssertTrue(dictation.contains("Fn"))
         XCTAssertTrue(dictation.contains("听写"))
+        XCTAssertTrue(OnboardingCopy.dictationHint(shortcut: "Fn", enabled: true, smartFn: true).contains("按住 Fn"))
+        XCTAssertTrue(PanelStartCopy.make(needsService: false, asking: true, smartFn: true).title.contains("按住 Fn"))
         XCTAssertTrue(OnboardingCopy.dictationHint(shortcut: "Fn", enabled: false).contains("未启用"))
 
         // 快捷键被占用时仍然保留原来的两条补救路径。
@@ -112,6 +114,8 @@ final class FirstUseTests: XCTestCase {
         XCTAssertTrue(copy.instruction?.contains("按回车") == true)
         XCTAssertTrue(copy.instruction?.contains("按住快捷键") == true)
         XCTAssertTrue(copy.instruction?.contains("选中文字") == true)
+        XCTAssertTrue(copy.instruction?.contains("复制图片") == true)
+        XCTAssertTrue(copy.instruction?.contains("框选") == true)
 
         let privacy = copy.privacyNote ?? ""
         XCTAssertFalse(privacy.contains("首次用到时"))

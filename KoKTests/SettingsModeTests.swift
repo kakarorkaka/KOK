@@ -14,6 +14,28 @@ final class SettingsStructureTests: XCTestCase {
     // 与应用的单例同寿命，但不触碰真实设置窗口的路由。
     private static let testRouter = SettingsRouter()
 
+    func testPracticeCanNeverWriteToAChangedField() {
+        let practice = VoicePractice.shared
+        let first = UUID(), next = UUID()
+        defer { practice.blur(next) }
+        var received: [String] = []
+        practice.focus(first) { received.append($0) }
+        practice.deliver("第一次", to: first)
+        practice.blur(first)
+        practice.deliver("离开后", to: first)
+        practice.focus(next) { received.append($0) }
+        practice.blur(first)
+        practice.deliver("旧请求", to: first)
+        practice.deliver("第二次", to: next)
+        XCTAssertEqual(received, ["第一次", "第二次"])
+    }
+
+    func testScreenshotsCannotReadUserHistory() {
+        XCTAssertTrue(KoKStorage.isTesting)
+        let base = URL(fileURLWithPath: "/fake-user/Library/Application Support")
+        XCTAssertFalse(KoKStorage.directory(in: base).path.hasPrefix(base.path))
+    }
+
     func testFiveTabsInTheAgreedOrder() {
         XCTAssertEqual(
             SettingsTab.allCases,
@@ -24,8 +46,8 @@ final class SettingsStructureTests: XCTestCase {
 
     func testTabTitles() {
         XCTAssertEqual(SettingsTab.general.title, "通用")
-        XCTAssertEqual(SettingsTab.permissions.title, "权限")
-        XCTAssertEqual(SettingsTab.models.title, "服务")
+        XCTAssertEqual(SettingsTab.permissions.title, "权限与隐私")
+        XCTAssertEqual(SettingsTab.models.title, "AI 服务")
         XCTAssertEqual(SettingsTab.advanced.title, "高级")
         XCTAssertEqual(SettingsTab.personal.title, "历史与词典")
     }
@@ -43,13 +65,15 @@ final class SettingsStructureTests: XCTestCase {
 
     func testActionsKeepTranslationAndVoiceInputReachable() async {
         XCTAssertEqual(SettingsTask.navigation, [.actions, .discover])
-        XCTAssertEqual(SettingsTask.voiceInput.parent, .actions)
+        XCTAssertEqual(SettingsTask.voiceInput.parent, .voiceInput)
+        XCTAssertEqual(SettingsSidebarEntry.preferences.map(\.title),
+                       ["通用", "语音", "AI 服务", "历史与词典", "权限与隐私", "高级"])
         XCTAssertEqual(SettingsTask.translation.parent, .actions)
         XCTAssertEqual(SettingsRouter().task, .actions)
         XCTAssertEqual(SettingsTask.discover.title, "发现")
         XCTAssertEqual(SettingsTask.actions.title, "我的动作")
         XCTAssertEqual(SettingsTask.translation.title, "翻译")
-        XCTAssertEqual(SettingsTask.voiceInput.title, "语音输入")
+        XCTAssertEqual(SettingsTask.voiceInput.title, "语音")
     }
 
     func testQuickTaskIconsAreDistinctValidSymbols() {
@@ -71,7 +95,7 @@ final class SettingsStructureTests: XCTestCase {
         XCTAssertEqual(router.tab, .models)
         XCTAssertEqual(router.task, .voiceInput)
 
-        // 面板错误条重新指向「服务」：值没变也必须离开任务页。
+        // 面板错误条重新指向「AI 服务」：值没变也必须离开任务页。
         router.tab = .models
         XCTAssertEqual(router.tab, .models)
         XCTAssertNil(router.task)
@@ -155,7 +179,7 @@ final class SettingsStructureTests: XCTestCase {
     func testMissingChatModelSaysWhatToDo() {
         let line = ModelSummary.aiLine(chat: nil, translate: nil, cleanup: nil)
         XCTAssertTrue(line.value.contains("还没有"))
-        XCTAssertTrue(line.subtitle.contains("服务"))
+        XCTAssertTrue(line.subtitle.contains("AI 服务"))
     }
 
     // MARK: - 任务页上的服务说明

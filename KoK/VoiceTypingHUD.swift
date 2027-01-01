@@ -31,7 +31,7 @@ enum VoiceTypingPhase: Equatable {
         case .idle: return ""
         case .requestingPermission: return "等待授权"
         case .preparing: return "准备中"
-        case .listening: return "正在听"
+        case .listening: return "正在听写"
         case .transcribing: return "正在转写"
         case .polishing: return "正在整理"
         case .inserting: return "正在插入"
@@ -147,11 +147,11 @@ struct VoiceTypingHUDView: View {
     }
 
     private var primaryInk: Color {
-        Color(nsColor: .labelColor)
+        KOKColor.ink
     }
 
     private var secondaryInk: Color {
-        Color(nsColor: .secondaryLabelColor)
+        KOKColor.inkSecondary
     }
 
     private var primaryTextColor: Color {
@@ -185,7 +185,7 @@ struct VoiceTypingHUDView: View {
         case .done:
             return "文字已插入当前光标"
         case .failed:
-            return model.message.isEmpty ? "没听出内容，再按住说一次" : model.message
+            return model.message.isEmpty ? "没听清内容，请再说一次" : model.message
         }
     }
 
@@ -327,8 +327,8 @@ struct VoiceTypingHUDView: View {
                     Spacer(minLength: 4)
 
                     if !model.targetAppName.isEmpty {
-                        Text("→ \(model.targetAppName)")
-                            .font(.system(size: 10.5, weight: .medium))
+                        Label(model.targetAppName, systemImage: "arrow.right")
+                            .font(KOKType.label)
                             .foregroundStyle(secondaryInk)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -352,7 +352,7 @@ struct VoiceTypingHUDView: View {
                     .contentTransition(.opacity)
 
                 Text(hintText.isEmpty ? " " : hintText)
-                    .font(KOKType.label)
+                    .font(KOKType.caption)
                     .foregroundStyle(secondaryInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -371,7 +371,7 @@ struct VoiceTypingHUDView: View {
         )
         // 在限高外取理想尺寸，否则旧窗口的高度会反过来限制测量，导致长转写无法撑开面板。
         .fixedSize(horizontal: false, vertical: true)
-        .background(KOKColor.readingPaper, in: surfaceShape)
+        .background(KOKChatPanelBackground(cornerRadius: VoiceTypingHUDMetrics.cornerRadius))
         .overlay {
             surfaceShape.strokeBorder(
                 Color.primary.opacity(colorSchemeContrast == .increased ? 0.32 : 0.10),

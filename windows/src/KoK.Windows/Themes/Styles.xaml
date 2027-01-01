@@ -23,6 +23,32 @@
     <SolidColorBrush x:Key="KoKSuccessBrush" Color="#197047"/>
     <SolidColorBrush x:Key="KoKWarningBrush" Color="#895414"/>
 
+    <Style TargetType="PasswordBox">
+        <Setter Property="Padding" Value="10,7"/>
+        <Setter Property="BorderBrush" Value="{StaticResource KoKOutlineBrush}"/>
+        <Setter Property="Background" Value="{StaticResource KoKSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource KoKInkBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="PasswordBox">
+                    <Border x:Name="Box" CornerRadius="7" BorderBrush="{TemplateBinding BorderBrush}"
+                            Background="{TemplateBinding Background}" BorderThickness="{TemplateBinding BorderThickness}"
+                            Padding="{TemplateBinding Padding}">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource KoKAccentBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style TargetType="Window">
         <Setter Property="FontFamily" Value="{StaticResource KoKFont}"/>
         <Setter Property="FontSize" Value="13"/>

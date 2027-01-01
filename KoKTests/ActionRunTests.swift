@@ -536,7 +536,7 @@ final class ActionRunTests: XCTestCase {
         ]
         for config in unavailable {
             XCTAssertFalse(run.run(action: action, text: "原文", config: config))
-            XCTAssertEqual(run.phase, .failed("请先在「设置 → 服务」选择可用的提问服务"))
+            XCTAssertEqual(run.phase, .failed("请先在「设置 → AI 服务」选择可用的提问服务"))
             XCTAssertEqual(run.output, "")
             XCTAssertEqual(run.serviceName, "")
             XCTAssertFalse(run.busy)
@@ -556,7 +556,7 @@ final class ActionRunTests: XCTestCase {
         XCTAssertFalse(run.run(action: action, text: "原文", config: nil))
         XCTAssertEqual(run.output, "", "新请求没有可用服务时，旧结果必须清掉")
         XCTAssertEqual(run.serviceName, "")
-        XCTAssertEqual(run.phase, .failed("请先在「设置 → 服务」选择可用的提问服务"))
+        XCTAssertEqual(run.phase, .failed("请先在「设置 → AI 服务」选择可用的提问服务"))
         XCTAssertFalse(run.busy)
         XCTAssertEqual(recorder.requests.count, 1)
     }
@@ -573,7 +573,7 @@ final class ActionRunTests: XCTestCase {
         workspace.execute(action)
         try await Task.sleep(nanoseconds: 40_000_000)
 
-        XCTAssertEqual(run.phase, .failed("请先在「设置 → 服务」选择可用的提问服务"))
+        XCTAssertEqual(run.phase, .failed("请先在「设置 → AI 服务」选择可用的提问服务"))
         XCTAssertEqual(workspace.chosen, action)
         XCTAssertNil(workspace.notice)
         XCTAssertFalse(run.busy)

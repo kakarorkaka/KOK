@@ -13,7 +13,7 @@ import SwiftUI
 
 enum KOKSettings {
     static let pagePadding: CGFloat = 28
-    static let contentMaxWidth: CGFloat = 780
+    static let contentMaxWidth: CGFloat = 820
     /// 低频的服务商管理页需要两列；它比普通设置列宽，避免列表和详情互相挤。
     static let managerContentMaxWidth: CGFloat = 900
     static let sidebarWidth: CGFloat = 184
@@ -39,16 +39,19 @@ enum KOKSettingsWindow {
 /// 五个设置页使用相同的固定标题，说明只保留在相关操作旁。
 struct SettingsPage<Content: View>: View {
     let title: String
+    private let subtitle: String?
     private let content: Content
     private let scrollTarget: Binding<String?>?
     @State private var isConsumingScroll = false
 
     init(
         _ title: String,
+        subtitle: String? = nil,
         scrollTarget: Binding<String?>? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
+        self.subtitle = subtitle
         self.scrollTarget = scrollTarget
         self.content = content()
     }
@@ -59,13 +62,19 @@ struct SettingsPage<Content: View>: View {
             let inset = KOKSettings.pagePadding + max(0, geometry.size.width - KOKSettings.contentMaxWidth) / 2
             let width = max(0, geometry.size.width - 2 * inset)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(KOKType.pageTitle)
-                    .foregroundStyle(KOKColor.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.leading, inset + KOKSettings.rowPaddingH)
-                    .padding(.top, 32)
-                    .padding(.bottom, 4)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title)
+                        .font(KOKType.pageTitle)
+                        .foregroundStyle(KOKColor.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    if let subtitle {
+                        Text(subtitle).font(KOKType.control).foregroundStyle(KOKColor.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, inset + 2)
+                .padding(.top, 18)
+                .padding(.bottom, 6)
 
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -86,7 +95,7 @@ struct SettingsPage<Content: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.clear)
-        .environment(\.kokSettingsFlat, true)
+        .environment(\.kokSettingsFlat, false)
     }
 
     /// 深链接只在页面出现后滚一次。等切页淡入与内容布局完成再滚，

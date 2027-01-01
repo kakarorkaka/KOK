@@ -8,6 +8,11 @@ struct VoiceQuestionView: View {
     private var recording: Bool { viewModel.isListening && viewModel.voice.isRecording && !interrupted }
 
     private var status: String {
+        if viewModel.voiceCommand != nil {
+            if interrupted { return "Fn 指令 · 识别中断" }
+            guard viewModel.isListening else { return "Fn 指令 · 正在转写" }
+            return recording ? "正在听指令" : "Fn 指令 · 准备中"
+        }
         if interrupted { return "语音提问 · 识别中断" }
         guard viewModel.isListening else { return "语音提问 · 正在转写" }
         return recording ? "语音提问 · 正在听" : "语音提问 · 准备中"
@@ -24,16 +29,24 @@ struct VoiceQuestionView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(recording ? KOKColor.recording : KOKColor.inkMuted)
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
+                    Circle().fill(recording ? KOKColor.recording : KOKColor.inkMuted)
+                        .frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(status)
                         .font(KOKType.label.weight(.semibold))
                         .foregroundStyle(KOKColor.inkSecondary)
                         .contentTransition(.opacity)
                 }
                 Spacer()
+                if viewModel.showsVoiceFinishButton {
+                    Button {
+                        viewModel.endVoiceAndSend(reason: .finishButton)
+                    } label: {
+                        Label("结束录音", systemImage: "stop.fill")
+                    }
+                    .buttonStyle(KOKPrimaryButtonStyle(height: 28))
+                    .disabled(!viewModel.canFinishButtonRecording)
+                    .help(viewModel.voiceHint)
+                }
                 Button {
                     viewModel.cancelVoice()
                     onDismiss?()
@@ -61,15 +74,19 @@ struct VoiceQuestionView: View {
                     spacing: 4,
                     color: recording ? KOKColor.recording : KOKColor.inkMuted
                 )
-                .frame(height: 54)
+                .frame(height: 46)
                 .accessibilityHidden(true)
                 .opacity(recording ? 1 : 0.38)
+
+                if viewModel.checkingSelection || viewModel.didCheckSelection || viewModel.context != nil {
+                    material
+                }
 
                 Text(preview)
                     .font(KOKType.display)
                     .lineSpacing(4)
                     .multilineTextAlignment(.center)
-                    .lineLimit(4)
+                    .lineLimit(viewModel.didCheckSelection || viewModel.context != nil ? 2 : 4)
                     .truncationMode(.head)
                     .foregroundStyle(viewModel.voice.transcript.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
                     .contentTransition(.opacity)
@@ -94,11 +111,46 @@ struct VoiceQuestionView: View {
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 22)
             .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .kokAnimation(KOKMotion.state, value: viewModel.isListening)
         .kokAnimation(KOKMotion.state, value: viewModel.voiceSecondsRemaining)
+    }
+
+    @ViewBuilder private var material: some View {
+        HStack(spacing: 8) {
+            if let image = viewModel.context?.image {
+                AttachmentThumbnail(image: image, maxSide: 78)
+                    .frame(width: 78, height: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(viewModel.context?.label ?? "图片")
+                        .font(KOKType.control)
+                        .foregroundStyle(KOKColor.ink)
+                    if let text = viewModel.context?.text {
+                        Text("\(image.dimensionText) · 另附 \(text.count) 字")
+                    } else {
+                        Text(image.dimensionText)
+                    }
+                }
+                .lineLimit(1)
+            } else if let text = viewModel.context?.text {
+                Image(systemName: "text.quote")
+                Text("\(text.count) 字 · \(text.prefix(28))").lineLimit(1)
+            } else {
+                if viewModel.checkingSelection { ProgressView().controlSize(.mini) }
+                Text(viewModel.checkingSelection ? "正在读取选区…" : (viewModel.selectionHint ?? "未带入选区"))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+        }
+        .font(KOKType.caption)
+        .foregroundStyle(KOKColor.inkSecondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(KOKColor.surface, in: RoundedRectangle(cornerRadius: KOKRadius.control))
+        .overlay(RoundedRectangle(cornerRadius: KOKRadius.control).strokeBorder(KOKColor.hairline))
+        .accessibilityElement(children: .combine)
     }
 }

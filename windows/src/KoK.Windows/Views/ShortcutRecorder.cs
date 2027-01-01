@@ -7,6 +7,7 @@ namespace KoK.Windows.Views;
 internal static class ShortcutRecorder
 {
     private static TextBox? _focused;
+    internal static bool IsRecording => _focused?.IsKeyboardFocused == true;
 
     internal static void Attach(params TextBox[] boxes)
     {

@@ -20,6 +20,7 @@ struct KoKAction: Identifiable, Codable, Equatable {
     var localSteps: [ActionTextStep]?
 
     var tool: ActionTool?
+    var guidance: GuidedAction?
 
     static func local(_ tool: ActionTool) -> Self {
         var action = KoKAction(name: tool.name, instruction: "")
@@ -38,6 +39,7 @@ struct KoKAction: Identifiable, Codable, Equatable {
 
     var symbol: String {
         if isPinned { return "pin" }
+        if let guidance { return guidance.icon }
         if let tool { return tool.symbol }
         if isLocal { return "square.stack.3d.up" }
         switch name {
@@ -80,6 +82,7 @@ final class ActionStore: ObservableObject {
 
     // 无新能力的存档继续按原格式写出，旧客户端遇到新格式时明确拒绝。
     private static func version(for actions: [KoKAction]) -> Int {
+        if actions.contains(where: { $0.guidance != nil }) { return 4 }
         if actions.contains(where: { $0.tool != nil }) { return 3 }
         return actions.contains(where: \.isLocal) ? 2 : 1
     }
@@ -163,6 +166,7 @@ final class ActionStore: ObservableObject {
 
     private let defaults: UserDefaults
     private var usageByAction: [UUID: UsageRecord]
+    @Published private(set) var manualOrder: [UUID]?
     private var isReadOnly: Bool
 
     init(defaults: UserDefaults = .standard) {
@@ -256,8 +260,40 @@ final class ActionStore: ObservableObject {
 
     // MARK: - 查询
 
+    /// Manual order only affects this installation, never the shared recipe.
+    /// New items sort first within their pin group until moved.
+    var settingsOrder: [KoKAction] {
+        let ranks = Dictionary((manualOrder ?? []).enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return actions.enumerated().sorted { left, right in
+            if left.element.isPinned != right.element.isPinned { return left.element.isPinned }
+            return (ranks[left.element.id] ?? -left.offset - 1) < (ranks[right.element.id] ?? -right.offset - 1)
+        }.map(\.element)
+    }
+
+    @discardableResult
+    func move(_ source: UUID, to target: UUID) throws -> Bool {
+        try ensureWritable()
+        var ordered = settingsOrder
+        guard source != target,
+              let from = ordered.firstIndex(where: { $0.id == source }),
+              let to = ordered.firstIndex(where: { $0.id == target }),
+              ordered[from].isPinned == ordered[to].isPinned else { return false }
+        let moving = ordered.remove(at: from)
+        ordered.insert(moving, at: to)
+        try persist(actions: actions, palette: paletteShortcut, usage: usageByAction, order: ordered.map(\.id))
+        return true
+    }
+
+    func restoreAutomaticOrder() throws {
+        try ensureWritable()
+        try persist(actions: actions, palette: paletteShortcut, usage: usageByAction, clearOrder: true)
+    }
+
     func matching(_ query: String) -> [KoKAction] {
-        actions.enumerated()
+        if manualOrder != nil {
+            return settingsOrder.filter { $0.isEnabled && PersonalSearch.matches(query: query, fields: [$0.name]) }
+        }
+        return actions.enumerated()
             .filter { _, action in
                 action.isEnabled
                     && PersonalSearch.matches(query: query, fields: [action.name])
@@ -293,7 +329,8 @@ final class ActionStore: ObservableObject {
                     isPinned: action.isPinned,
                     allowsReplacement: action.allowsReplacement,
                     localSteps: action.localSteps,
-                    tool: action.tool
+                    tool: action.tool,
+                    guidance: action.guidance
                 )
             }
         )
@@ -316,7 +353,7 @@ final class ActionStore: ObservableObject {
         do {
             let decoder = JSONDecoder()
             let probe = try decoder.decode(VersionProbe.self, from: data)
-            guard (1...3).contains(probe.version) else {
+            guard (1...4).contains(probe.version) else {
                 throw StoreError.unsupportedVersion(probe.version)
             }
             incoming = try decoder.decode(PortableArchive.self, from: data)
@@ -347,6 +384,7 @@ final class ActionStore: ObservableObject {
             )
             candidate.localSteps = item.localSteps
             candidate.tool = item.tool
+            candidate.guidance = item.guidance
             try Self.validate(candidate)
             return candidate
         }
@@ -383,6 +421,7 @@ final class ActionStore: ObservableObject {
         guard action.name.count <= maxNameLength, action.name.utf8.count <= 512 else {
             throw StoreError.nameTooLong
         }
+        if action.guidance != nil && action.isLocal { throw StoreError.invalidImport }
         if action.tool != nil {
             guard action.instruction.isEmpty, action.localSteps == nil, !action.allowsReplacement else {
                 throw StoreError.invalidImport
@@ -472,7 +511,7 @@ final class ActionStore: ObservableObject {
         do {
             let decoder = JSONDecoder()
             let probe = try decoder.decode(VersionProbe.self, from: data)
-            guard (1...3).contains(probe.version) else {
+            guard (1...4).contains(probe.version) else {
                 throw StoreError.unsupportedVersion(probe.version)
             }
             let archive = try decoder.decode(Archive.self, from: data)
@@ -480,6 +519,7 @@ final class ActionStore: ObservableObject {
             actions = state.actions
             paletteShortcut = state.palette
             usageByAction = state.usage
+            manualOrder = archive.manualOrder
             loadIssue = nil
             isReadOnly = false
         } catch {
@@ -557,15 +597,20 @@ final class ActionStore: ObservableObject {
     private func persist(
         actions newActions: [KoKAction],
         palette newPalette: ActionShortcut?,
-        usage newUsage: [UUID: UsageRecord]
+        usage newUsage: [UUID: UsageRecord],
+        order: [UUID]? = nil,
+        clearOrder: Bool = false
     ) throws {
+        let ids = Set(newActions.map(\.id))
+        let updatedOrder = clearOrder ? nil : (order ?? manualOrder)?.filter(ids.contains)
         let data: Data
         do {
             let archive = Archive(
                 version: Self.version(for: newActions),
                 actions: newActions,
                 paletteShortcut: newPalette,
-                usage: newUsage.values.sorted { $0.sequence < $1.sequence }
+                usage: newUsage.values.sorted { $0.sequence < $1.sequence },
+                manualOrder: updatedOrder
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -589,6 +634,7 @@ final class ActionStore: ObservableObject {
         actions = newActions
         paletteShortcut = newPalette
         usageByAction = newUsage
+        manualOrder = updatedOrder
     }
 
     // MARK: - 存储与交换格式
@@ -598,6 +644,7 @@ final class ActionStore: ObservableObject {
         let actions: [KoKAction]
         let paletteShortcut: ActionShortcut?
         let usage: [UsageRecord]
+        let manualOrder: [UUID]?
     }
 
     private struct UsageRecord: Codable {
@@ -625,6 +672,7 @@ final class ActionStore: ObservableObject {
         let allowsReplacement: Bool
         let localSteps: [ActionTextStep]?
         let tool: ActionTool?
+        let guidance: GuidedAction?
     }
 
     private enum StoreError: LocalizedError {

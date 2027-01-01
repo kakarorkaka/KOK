@@ -223,8 +223,7 @@ struct UsageMetricsStore {
     private static var defaultFileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base
-            .appendingPathComponent(KoKStorage.folder, isDirectory: true)
+        return KoKStorage.directory(in: base)
             .appendingPathComponent("usage-events.jsonl")
     }
 

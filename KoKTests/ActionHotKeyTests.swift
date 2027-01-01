@@ -28,6 +28,68 @@ final class ActionHotKeyTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testContextTapAndHoldHaveSeparateReleasePaths() async throws {
+        let store = try makeEmptyStore()
+        let system = FakeSystem()
+        let palette = shortcut(.k)
+        try store.setPaletteShortcut(palette)
+        var reply = GuidedAction.reply.template
+        reply.shortcut = shortcut(.r)
+        try store.save(reply)
+        let keys = ActionHotKeys(store: store, system: system) { [] }
+        var events = [String]()
+        keys.beginContextHold = { events.append($0 == nil ? "hold-menu" : "hold-reply") }
+        keys.endContextHold = { events.append($0 ? "cancel" : "finish") }
+        keys.start { events.append($0 == nil ? "tap-menu" : "tap-reply") }
+        let menu = try liveHandle(for: palette, in: system)
+        let action = try liveHandle(for: XCTUnwrap(reply.shortcut), in: system)
+        menu.pressDown()
+        menu.pressDown()
+        menu.keyUpHandler?()
+        action.pressDown()
+        action.keyUpHandler?()
+        XCTAssertEqual(events, ["tap-menu", "tap-reply"])
+
+        keys.holdThreshold = .zero
+        action.pressDown()
+        for _ in 0..<100 where events.count < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        menu.keyUpHandler?()
+        action.keyUpHandler?()
+        action.keyUpHandler?()
+        XCTAssertEqual(events, ["tap-menu", "tap-reply", "hold-reply", "finish"])
+        menu.pressDown()
+        for _ in 0..<100 where events.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        keys.setPaused(true)
+        menu.keyUpHandler?()
+        XCTAssertEqual(Array(events.suffix(2)), ["hold-menu", "cancel"])
+    }
+
+    func testRebindingAndLocalToolsNeverStartPendingDictation() async throws {
+        let store = try makeEmptyStore()
+        let system = FakeSystem()
+        var action = GuidedAction.think.template
+        action.shortcut = shortcut(.r)
+        try store.save(action)
+        var local = KoKAction.local(.readText)
+        local.shortcut = shortcut(.k)
+        try store.save(local)
+        let keys = ActionHotKeys(store: store, system: system) { [] }
+        var taps = [UUID?]()
+        keys.beginContextHold = { _ in XCTFail("不应开始听写") }
+        keys.start { taps.append($0) }
+        let old = try liveHandle(for: XCTUnwrap(action.shortcut), in: system)
+        old.pressDown()
+        action.name = "已修改"
+        try store.save(action)
+        old.keyUpHandler?()
+        XCTAssertTrue(taps.isEmpty)
+        let ocr = try liveHandle(for: XCTUnwrap(local.shortcut), in: system)
+        ocr.pressDown()
+        XCTAssertEqual(taps, [local.id])
+        ocr.keyUpHandler?()
+        XCTAssertEqual(taps, [local.id])
+    }
+
     // MARK: - 内存假的系统实现
 
     final class FakeHotKey: HotKeyHandle {

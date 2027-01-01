@@ -18,8 +18,8 @@ enum SettingsTab: String, Hashable, CaseIterable {
     var title: String {
         switch self {
         case .general: return "通用"
-        case .permissions: return "权限"
-        case .models: return "服务"
+        case .permissions: return "权限与隐私"
+        case .models: return "AI 服务"
         case .advanced: return "高级"
         case .personal: return "历史与词典"
         }
@@ -36,20 +36,20 @@ enum SettingsTab: String, Hashable, CaseIterable {
     }
 }
 
-/// 翻译与听写保留深链接，侧栏统一归到我的动作。
+/// 翻译保留动作详情深链接，语音在侧栏有独立入口。
 /// 不并入 `SettingsTab`：五个页签与外部旧路由保持不变。
 enum SettingsTask: String, Hashable, CaseIterable {
     case actions, discover, translation, voiceInput
 
     static let navigation: [Self] = [.actions, .discover]
-    var parent: Self { self == .discover ? .discover : .actions }
+    var parent: Self { self == .translation ? .actions : self }
 
     var title: String {
         switch self {
         case .actions: return "我的动作"
         case .discover: return "发现"
         case .translation: return "翻译"
-        case .voiceInput: return "语音输入"
+        case .voiceInput: return "语音"
         }
     }
 
@@ -77,6 +77,8 @@ final class SettingsRouter: ObservableObject {
     /// 任务入口；nil 时展示 `tab` 对应的页。
     @Published var task: SettingsTask? = .actions
     @Published var actionDraft: KoKAction?
+    @Published var createAction = false
+    var discoveryQuery: String?
     var actionNotice: String?
 }
 
@@ -145,21 +147,26 @@ private struct SettingsSidebar: View {
     @FocusState private var focusedEntry: SettingsSidebarEntry?
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.10"
+        guard !KoKStorage.isTesting else { return "7.0" }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "7.0"
     }
 
     private var entries: [SettingsSidebarEntry] {
         SettingsTask.navigation.map(SettingsSidebarEntry.task)
-            + SettingsTab.allCases.map(SettingsSidebarEntry.tab)
+            + SettingsSidebarEntry.preferences
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("KoK")
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(KOKColor.chromeText)
-                .padding(.horizontal, 22)
-                .padding(.top, KOKSettingsWindow.chromeTopInset + 22)
+            HStack(spacing: 8) {
+                KOKBrandMark(size: 30).accessibilityHidden(true)
+                Text("KoK").font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(KOKColor.chromeText)
+                Text("v\(version)").font(KOKType.caption)
+                    .foregroundStyle(KOKColor.chromeTextMuted)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, KOKSettingsWindow.chromeTopInset + 16)
 
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(SettingsTask.navigation, id: \.self) { item in
@@ -177,12 +184,12 @@ private struct SettingsSidebar: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Divider().padding(.horizontal, 11).padding(.bottom, 12)
-                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                ForEach(SettingsSidebarEntry.preferences, id: \.self) { entry in
                     SettingsSidebarItem(
-                        entry: .tab(tab),
-                        isSelected: task == nil && selection == tab,
-                        onSelect: { select(.tab(tab)) },
-                        onMove: { moveFocus(from: .tab(tab), by: $0) },
+                        entry: entry,
+                        isSelected: entry == (task.map(SettingsSidebarEntry.task) ?? .tab(selection)),
+                        onSelect: { select(entry) },
+                        onMove: { moveFocus(from: entry, by: $0) },
                         focusedEntry: $focusedEntry
                     )
                 }
@@ -192,15 +199,23 @@ private struct SettingsSidebar: View {
 
             Spacer(minLength: 12)
 
-            Text("v\(version)")
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(KOKColor.chromeTextMuted)
-                .padding(.horizontal, 22)
-                .padding(.bottom, 16)
+            Button { select(.tab(.models)) } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "gauge.with.dots.needle.50percent")
+                    Text("套餐与额度").font(KOKType.control)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption2)
+                }
+                .padding(12).foregroundStyle(KOKColor.chromeText)
+                .background(KOKColor.chromeFill, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.horizontal, 12).padding(.bottom, 16)
+            .help("查看 KoK 内置服务用量，或兑换 Pro")
         }
         .frame(width: KOKSettings.sidebarWidth, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(KOKChromeGlassBackground(cornerRadius: 0))
+        .background(KOKColor.surfaceSubtle)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(KOKColor.chromeHairline)
@@ -230,7 +245,10 @@ private struct SettingsSidebar: View {
     }
 }
 
-private enum SettingsSidebarEntry: Hashable {
+enum SettingsSidebarEntry: Hashable {
+    static let preferences: [Self] = [
+        .tab(.general), .task(.voiceInput), .tab(.models), .tab(.personal), .tab(.permissions), .tab(.advanced)
+    ]
     case task(SettingsTask)
     case tab(SettingsTab)
 
@@ -325,17 +343,22 @@ struct ShortcutRecorder: View {
             Button(action: {
                 startRecording()
             }) {
-                KOKShortcutRecorderLabel(
-                    shortcut: keyString,
-                    isRecording: isRecording,
-                    recordingTitle: "请输入快捷键…"
-                )
+                if !isRecording && manager.shortcut(for: action) == nil {
+                    Text("设置快捷键").font(KOKType.label)
+                } else {
+                    KOKShortcutRecorderLabel(
+                        shortcut: keyString,
+                        isRecording: isRecording,
+                        recordingTitle: "请输入快捷键…"
+                    )
+                }
             }
             .buttonStyle(KOKShortcutRecorderButtonStyle(isRecording: isRecording, isFocused: recorderFocused))
             .focusEffectDisabled()
             .focused($recorderFocused)
-            .help("点击重新录制")
-            .accessibilityLabel(isRecording ? "请输入新的快捷键" : "当前快捷键 \(keyString)，点击重新录制")
+            .help(action.isOptional ? "录制后启用此快捷键" : "点击重新录制")
+            .accessibilityLabel(isRecording ? "请输入新的快捷键" :
+                (manager.shortcut(for: action) == nil ? "设置\(action.title)快捷键" : "当前快捷键 \(keyString)，点击重新录制"))
             
             if isRecording {
                 Button("取消") { cancelRecording() }

@@ -29,7 +29,10 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
     private CancellationTokenSource? _cts;
     private WaveInEvent? _waveIn;
     private Channel<byte[]>? _audio;
+    private Task? _connection;
     private Task? _sendTask;
+    public bool Finalized { get; private set; }
+    public string? LastError { get; private set; }
     private Task? _receiveTask;
     private TaskCompletionSource<bool>? _final;
     private readonly TencentHyASRTranscriptAccumulator _accumulator = new();
@@ -65,7 +68,7 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
             TencentHyASRHotwords.BuiltInTerms);
     }
 
-    /// <summary>必须先同步拿到握手 code=0 才返回；调用方此时做 60 秒超时与 HUD。</summary>
+    /// <summary>先启动麦克风，握手成功后按顺序发送内存中的语音。握手失败会通知调用方终止会话。</summary>
     public void Start(string? preferredCulture)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -81,7 +84,32 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
 
         try
         {
-            Task.Run(() => StartCoreAsync(preferredCulture)).GetAwaiter().GetResult();
+            // Capture from the first syllable while the relay signs and connects.
+            // The controller caps recording at 60 s. The queue stays in memory.
+            Finalized = false;
+            _cts = new CancellationTokenSource();
+            _socket = new ClientWebSocket();
+            _transcript = "";
+            _accumulator.Reset();
+            _audio = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(310)
+                { SingleReader = true, SingleWriter = false });
+            _final = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waveIn = new WaveInEvent
+            {
+                WaveFormat = new WaveFormat(16000, 16, 1),
+                BufferMilliseconds = 50,
+                NumberOfBuffers = 4
+            };
+            _waveIn.DataAvailable += OnDataAvailable;
+            _waveIn.RecordingStopped += OnRecordingStopped;
+            lock (_gate)
+            {
+                _pending.Clear();
+                _stopping = false;
+                _isListening = true;
+            }
+            _waveIn.StartRecording();
+            _connection = ConnectAsync(_socket, _cts.Token);
         }
         catch (Exception error)
         {
@@ -90,24 +118,29 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
         }
     }
 
-    private async Task StartCoreAsync(string? preferredCulture)
+    private async Task ConnectAsync(ClientWebSocket socket, CancellationToken token)
     {
-        _ = preferredCulture;
-        _cts = new CancellationTokenSource();
-        _transcript = "";
-        _accumulator.Reset();
-        lock (_gate)
+        try
         {
-            _pending.Clear();
-            _stopping = false;
+            await HandshakeAsync(socket, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            _receiveTask = ReceiveLoopAsync(token);
+            _sendTask = SendLoopAsync(token);
         }
+        catch (Exception error)
+        {
+            if (!token.IsCancellationRequested) Fail($"无法连接语音服务。{error.Message}");
+        }
+    }
 
+    private async Task HandshakeAsync(ClientWebSocket socket, CancellationToken token)
+    {
         Uri uri;
         var voiceId = Guid.NewGuid();
         if (_useBuiltin)
         {
             uri = await TencentHyASRBuiltinSigner
-                .RequestSignedUrlAsync(_installId, voiceId, _hotwordList, _cts.Token)
+                .RequestSignedUrlAsync(_installId, voiceId, _hotwordList, token)
                 .ConfigureAwait(false);
         }
         else
@@ -125,14 +158,13 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
             uri = new Uri(signed);
         }
 
-        _socket = new ClientWebSocket();
-        using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+        using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
             handshake.CancelAfter(HandshakeTimeout);
             try
             {
-                await _socket.ConnectAsync(uri, handshake.Token).ConfigureAwait(false);
-                var first = await ReceiveTextAsync(_socket, handshake.Token).ConfigureAwait(false);
+                await socket.ConnectAsync(uri, handshake.Token).ConfigureAwait(false);
+                var first = await ReceiveTextAsync(socket, handshake.Token).ConfigureAwait(false);
                 using var document = JsonDocument.Parse(first);
                 var root = document.RootElement;
                 var code = TryGetInt(root, "code") ?? -1;
@@ -143,33 +175,12 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
                         TencentHyASRProtocol.HandshakeMessage(code, message));
                 }
             }
-            catch (OperationCanceledException) when (!_cts.IsCancellationRequested)
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 throw new InvalidOperationException("腾讯云语音识别没有响应，请稍后重试");
             }
         }
 
-        _audio = Channel.CreateUnbounded<byte[]>(
-            new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
-        _final = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _receiveTask = Task.Run(() => ReceiveLoopAsync(_cts.Token));
-        _sendTask = Task.Run(() => SendLoopAsync(_cts.Token));
-
-        var waveIn = new WaveInEvent
-        {
-            WaveFormat = new WaveFormat(16000, 16, 1),
-            BufferMilliseconds = 200,
-            NumberOfBuffers = 4
-        };
-        waveIn.DataAvailable += OnDataAvailable;
-        waveIn.RecordingStopped += OnRecordingStopped;
-        _waveIn = waveIn;
-        waveIn.StartRecording();
-
-        lock (_gate)
-        {
-            _isListening = true;
-        }
     }
 
     private async Task SendLoopAsync(CancellationToken cancellationToken)
@@ -256,25 +267,15 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        var chunks = new List<byte[]>();
         lock (_gate)
         {
             if (_stopping || _disposed || e.BytesRecorded <= 0) return;
-            for (var index = 0; index < e.BytesRecorded; index++)
-            {
-                _pending.Add(e.Buffer[index]);
-            }
+            _pending.AddRange(e.Buffer.AsSpan(0, e.BytesRecorded).ToArray());
             while (_pending.Count >= ChunkBytes)
             {
-                chunks.Add(_pending.GetRange(0, ChunkBytes).ToArray());
+                _audio?.Writer.TryWrite(_pending.GetRange(0, ChunkBytes).ToArray());
                 _pending.RemoveRange(0, ChunkBytes);
             }
-        }
-        var audio = _audio;
-        if (audio is null) return;
-        foreach (var chunk in chunks)
-        {
-            audio.Writer.TryWrite(chunk);
         }
     }
 
@@ -288,51 +289,36 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
 
     public async Task<string> StopAsync()
     {
-        WaveInEvent? waveIn;
-        Task? sendTask;
-        TaskCompletionSource<bool>? final;
         lock (_gate)
         {
             _stopping = true;
             _isListening = false;
-            waveIn = _waveIn;
-            _waveIn = null;
-            sendTask = _sendTask;
-            final = _final;
-        }
-
-        if (waveIn is not null)
-        {
-            try
+            if (_pending.Count > 0)
             {
-                waveIn.StopRecording();
+                // Preserve the final sub-200 ms syllable on quick releases.
+                var tail = new byte[ChunkBytes];
+                _pending.CopyTo(tail);
+                _audio?.Writer.TryWrite(tail);
+                _pending.Clear();
             }
-            catch
-            {
-                // microphone may have disappeared
-            }
+            _audio?.Writer.TryComplete();
         }
-        _audio?.Writer.TryComplete();
-        if (sendTask is not null)
+        try { _waveIn?.StopRecording(); } catch { }
+        try
         {
-            await Task.WhenAny(sendTask, Task.Delay(1000)).ConfigureAwait(false);
-        }
-
-        if (_socket is { State: WebSocketState.Open } socket)
-        {
-            try
+            if (_connection != null) await _connection.WaitAsync(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
+            if (_sendTask != null) await _sendTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            if (_socket is { State: WebSocketState.Open } socket)
             {
-                await SendTextAsync(socket, "{\"type\":\"end\"}", CancellationToken.None)
-                    .ConfigureAwait(false);
+                using var end = new CancellationTokenSource(FinalTimeout);
+                await SendTextAsync(socket, "{\"type\":\"end\"}", end.Token).ConfigureAwait(false);
             }
-            catch
-            {
-                // the final receive loop will report any useful error
-            }
+            if (_final != null) Finalized = await _final.Task.WaitAsync(FinalTimeout).ConfigureAwait(false);
         }
-        if (final is not null)
+        catch (Exception)
         {
-            await Task.WhenAny(final.Task, Task.Delay(FinalTimeout)).ConfigureAwait(false);
+            // Incomplete recognition can be reviewed but must never be auto-sent.
+            Finalized = false;
         }
 
         string text;
@@ -396,7 +382,8 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
 
     private void Fail(string message)
     {
-        _final?.TrySetResult(true);
+        _final?.TrySetResult(false);
+        LastError = message;
         ErrorOccurred?.Invoke(message);
     }
 
@@ -435,7 +422,7 @@ public sealed class TencentHyASRRecognitionService : IVoiceRecognitionSession
         try { socket?.Dispose(); } catch { }
         try { cts?.Dispose(); } catch { }
 
-        _final?.TrySetResult(true);
+        _final?.TrySetResult(false);
         _final = null;
         _sendTask = null;
         _receiveTask = null;

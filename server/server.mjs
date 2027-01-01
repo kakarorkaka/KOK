@@ -344,6 +344,7 @@ function reserveASRQuota(installId, ip) {
 function usageForRequest(installId, ip) {
   const today = currentUsage();
   const installUsed = today.installs[hashed(installId)] || 0;
+  const asrUsed = today.asrInstalls[hashed(installId)] || 0;
   const ipUsed = today.ips[hashed(ip)] || 0;
   const account = accountFor(installId);
   return {
@@ -355,6 +356,13 @@ function usageForRequest(installId, ip) {
     credits: {
       chat: creditAmount(account.chatLeft, account.chatLimit),
       asr: creditAmount(account.asrLeft, account.asrLimit),
+    },
+    asrInstall: {
+      limit: ASR_DAILY_LIMIT_INSTALL,
+      used: asrUsed,
+      remaining: ASR_DAILY_LIMIT_INSTALL > 0
+        ? Math.max(0, ASR_DAILY_LIMIT_INSTALL - asrUsed)
+        : null,
     },
     install: {
       limit: DAILY_LIMIT_INSTALL,

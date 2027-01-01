@@ -23,6 +23,12 @@ public sealed class TrayIconManager : IDisposable
         }
 
         var menu = new Forms.ContextMenuStrip();
+        var help = new Forms.ToolStripMenuItem { Enabled = false };
+        menu.Opening += (_, _) =>
+        {
+            help.Text = _host.Settings.VoiceTriggerConfirmed && _host.Settings.VoiceTrigger != Core.VoiceTrigger.Disabled
+                ? $"{Core.VoiceInteraction.KeyName(_host.Settings.VoiceTrigger)}  ·  点按听写，按住说要求" : "KoK 7  ·  AI where you work";
+        };
         var actions = new Forms.ToolStripMenuItem("动作菜单…");
         actions.Click += (_, _) => _host.OpenActionSelection(Guid.Empty);
         var manage = new Forms.ToolStripMenuItem("管理动作…");
@@ -35,8 +41,6 @@ public sealed class TrayIconManager : IDisposable
         voiceInputItem.Click += (_, _) => _host.VoiceController.ToggleInput();
         var voiceAskItem = new Forms.ToolStripMenuItem("语音提问（切换）");
         voiceAskItem.Click += (_, _) => _host.VoiceController.ToggleAsk();
-        var screenshotItem = new Forms.ToolStripMenuItem("截图 / 图片文字翻译…");
-        screenshotItem.Click += (_, _) => _host.Screenshots.Start();
         var settingsItem = new Forms.ToolStripMenuItem("设置");
         settingsItem.Click += (_, _) => _host.OpenSettings();
         var historyItem = new Forms.ToolStripMenuItem("翻译与听写历史");
@@ -45,10 +49,10 @@ public sealed class TrayIconManager : IDisposable
         exitItem.Click += (_, _) => _host.Shutdown();
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            actions, manage, new Forms.ToolStripSeparator(),
-            translateItem, askItem, voiceInputItem, voiceAskItem, screenshotItem,
-            new Forms.ToolStripSeparator(),
-            settingsItem, historyItem, new Forms.ToolStripSeparator(), exitItem
+            help, new Forms.ToolStripSeparator(), askItem, actions, translateItem,
+            new Forms.ToolStripSeparator(), voiceInputItem, voiceAskItem,
+            new Forms.ToolStripSeparator(), manage, historyItem, settingsItem,
+            new Forms.ToolStripSeparator(), exitItem
         });
 
         _ownedIcon = Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? "");

@@ -27,7 +27,7 @@ extension View {
 
 // MARK: - 共用部件
 
-/// 快捷键分组：五个动作，点一下重录。
+/// 通用页只显示三项基础操作。
 struct ShortcutSettingsSection: View {
     @ObservedObject private var hotKeys = HotKeyManager.shared
     /// 每个被占用的动作对应的可用替代组合。
@@ -39,15 +39,11 @@ struct ShortcutSettingsSection: View {
             SettingsSectionHeader("快捷键")
             SettingsCard {
                 VStack(spacing: 0) {
-                    row(.translate)
-                    SettingsRowDivider()
-                    row(.chat)
-                    SettingsRowDivider()
-                    VoiceInputShortcutRow()
-                    SettingsRowDivider()
-                    row(.screenshot)
-                    SettingsRowDivider()
-                    row(.speak)
+                    VoiceInputShortcutRow(title: "语音输入与指令")
+                    ForEach(HotKeyAction.primary) { action in
+                        SettingsRowDivider()
+                        row(action)
+                    }
                 }
             }
         }
@@ -61,7 +57,7 @@ struct ShortcutSettingsSection: View {
 
     private func refreshAlternatives() {
         var result: [HotKeyAction: HotKeyManager.Shortcut] = [:]
-        for action in hotKeys.conflictedActions {
+        for action in HotKeyAction.primary where hotKeys.conflictedActions.contains(action) {
             if let alternative = hotKeys.suggestedAlternative(for: action) {
                 result[action] = alternative
             }
@@ -84,7 +80,7 @@ struct ShortcutActionRow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsRow(titleOverride ?? Self.title(action), subtitle: action == .chat ? "点按打开，按住提问" : nil) {
+            SettingsRow(titleOverride ?? Self.title(action), subtitle: action == .chat ? action.hint : nil) {
                 ShortcutRecorder(action: action)
             }
             if hotKeys.conflictedActions.contains(action) {
@@ -118,10 +114,46 @@ struct ShortcutActionRow: View {
 
     static func title(_ action: HotKeyAction) -> String {
         switch action {
-        case .translate: return "翻译选中内容"
-        case .chat: return "语音提问"
+        case .translate: return "划词翻译"
+        case .chat: return "选中提问"
         case .screenshot: return "截图"
         case .speak: return "朗读选中内容"
+        }
+    }
+}
+
+/// 不属于基础操作。没有设置过的键不占位，录制后可随时关闭。
+struct OptionalShortcutRow: View {
+    let action: HotKeyAction
+    @ObservedObject private var manager = HotKeyManager.shared
+
+    var body: some View {
+        let hasKey = manager.shortcut(for: action) != nil
+        let enabled = !manager.disabledActions.contains(action)
+        let title = action == .screenshot ? "截图工具快捷键" : "朗读选中文字"
+        let hint = action == .screenshot
+            ? "用于标注、复制或保存。提问框内可直接框选，无需设置此键。"
+            : "使用系统语音朗读选区，再按一次停止。"
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                ActionLabel(title: title, subtitle: hint, icon: action == .screenshot ? "viewfinder" : "speaker.wave.2")
+                    .help(hint)
+                ShortcutRecorder(action: action)
+                if hasKey {
+                    Toggle("启用\(title)", isOn: Binding(
+                        get: { enabled },
+                        set: { manager.setEnabled($0, for: action) }
+                    )).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+            }.padding(.horizontal, KOKSettings.rowPaddingH).frame(minHeight: 63)
+            if manager.conflictedActions.contains(action) {
+                SettingsRowDivider()
+                SettingsRawRow {
+                    Label(manager.unavailableShortcutMessage(for: action) ?? "快捷键已被占用，请重新录制。",
+                          systemImage: "exclamationmark.triangle")
+                        .font(KOKType.caption).foregroundStyle(KOKColor.warning)
+                }
+            }
         }
     }
 }
@@ -144,21 +176,17 @@ struct TranslationShortcutSection: View {
     }
 }
 
-/// 语音输入那一行：副标题要跟着「点按 / 按住」变。
+/// 语音输入那一行：副标题跟着「点按 / 按住」变化。
 struct VoiceInputShortcutRow: View {
     var title: String = "语音输入"
-    @AppStorage("voice_typing_fn_mode") private var modeRaw = VoiceTypingController.FnMode.toggle.rawValue
+    @AppStorage("voice_typing_fn_mode") private var modeRaw = VoiceTypingController.FnMode.smart.rawValue
 
-    private var mode: VoiceTypingController.FnMode {
-        VoiceTypingController.FnMode(rawValue: modeRaw) ?? .toggle
-    }
+    @ObservedObject private var voice = VoiceShortcutManager.shared
 
     var body: some View {
         SettingsRow(
             title,
-            subtitle: mode == .hold
-                ? "按住说话，松开插入"
-                : "按一次开始录音，再按一次结束并插入文字"
+            subtitle: VoiceTypingController.FnMode.resolve(modeRaw, for: voice.shortcut).detail
         ) {
             VoiceShortcutRecorder()
         }
@@ -202,7 +230,7 @@ struct ServiceSelectionRow<Content: View>: View {
     }
 }
 
-/// 翻译服务选择；任务页与「服务」页共用同一个 EngineManager。
+/// 翻译服务选择；任务页与「AI 服务」页共用同一个 EngineManager。
 struct TranslationServiceRow: View {
     var title = "翻译"
     @ObservedObject private var manager = EngineManager.shared
@@ -470,7 +498,7 @@ enum ModelSummary {
         providerName: String? = nil
     ) -> (value: String, subtitle: String) {
         guard let chat else {
-            return ("还没有可用的对话模型", "去「服务」里添加一个就能开始用")
+            return ("还没有可用的对话模型", "去「AI 服务」里添加一个就能开始用")
         }
         let source = providerName.map { "\($0) · " } ?? ""
         let ids = [chat.id, translate?.id, cleanup?.id].compactMap { $0 }

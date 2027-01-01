@@ -41,9 +41,17 @@ nonisolated enum ActionTool: String, Codable, CaseIterable, Sendable {
 }
 
 enum ActionImage {
+    static let bitmapTypes: [NSPasteboard.PasteboardType] = [
+        .png, .init("public.jpeg"), .init("org.webmproject.webp"), .init("public.heic"),
+        .init("public.heif"), .init("com.compuserve.gif"), .init("public.avif"), .init("com.microsoft.bmp"), .tiff
+    ]
+
     static func clipboard(_ board: NSPasteboard = .general) -> Data? {
-        guard let type = board.availableType(from: [.png, .tiff, .init("public.jpeg"), .init("public.heic")]) else { return nil }
-        return board.data(forType: type)
+        let available = Set(board.types ?? [])
+        for type in bitmapTypes where available.contains(type) {
+            if let data = board.data(forType: type), !data.isEmpty { return data }
+        }
+        return nil
     }
 
     static func clipboardSource() -> Source? {

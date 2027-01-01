@@ -2,16 +2,7 @@
 //  FunctionKeyMonitor.swift
 //  KoK
 //
-//  Fn 键的全局监听：把按下/松开交给 VoiceTypingController，
-//  由它按「点按开关 / 按住说话」设置决定如何启停。
-//
-//  普通全局快捷键（Carbon RegisterEventHotKey）不能注册单独的 Fn 键，
-//  所以这里用一个 CGEvent tap 看 flagsChanged / Fn keyDown / keyUp。
-//  仍然装着 NSEvent 的全局 + 本地 flagsChanged 监听作为降级路径。
-//
-//  注意：这个监听只负责「按下/松开」，录音的启停、录音失败兜底
-//  都仍然由 VoiceTypingController 管理；和 ⌘3 语音提问的互斥也在那里。
-//
+//  只传递独立 Fn 的边沿和组合取消信号，不拦截系统快捷键。
 
 import AppKit
 import Carbon.HIToolbox
@@ -25,8 +16,10 @@ final class FunctionKeyMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var sleepObserver: NSObjectProtocol?
+    private var generation = 0
 
-    private var physicalFnDown = false
+    private(set) var physicalFnDown = false
     private(set) var fnKeyDownCount: UInt32 = 0
     private var isEnabled = false
 
@@ -69,6 +62,13 @@ final class FunctionKeyMonitor {
         guard eventTap == nil, !physicalFnDown else { return }
         isEnabled = true
         installNSEventMonitors()
+        if sleepObserver == nil {
+            sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resetPress(stopping: true) }
+            }
+        }
         guard Permissions.accessibilityTrusted else { return }
 
         let eventMask =
@@ -96,9 +96,16 @@ final class FunctionKeyMonitor {
         Diagnostics.log("fn: event tap active trusted=\(Permissions.accessibilityTrusted)")
     }
 
-    private func stop() {
-        VoiceTypingController.shared.functionKeyMonitorStopped()
+    private func resetPress(stopping: Bool) {
+        generation &+= 1
         physicalFnDown = false
+        VoiceShortcutManager.shared.interruptFunction(whileStopping: stopping)
+    }
+
+    private func stop() {
+        resetPress(stopping: true)
+        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        sleepObserver = nil
 
         if let eventTap {
             CGEvent.tapEnable(tap: eventTap, enable: false)
@@ -133,20 +140,14 @@ final class FunctionKeyMonitor {
 
     private func installNSEventMonitors() {
         if globalMonitor == nil {
-            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged]) { [weak self] event in
-                let flags = event.modifierFlags
-                Task { @MainActor in
-                    self?.handleNSEventFlags(flags)
-                }
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { [weak self] event in
+                self?.fallback(event)
             }
         }
 
         if localMonitor == nil {
-            localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged]) { [weak self] event in
-                let flags = event.modifierFlags
-                Task { @MainActor in
-                    self?.handleNSEventFlags(flags)
-                }
+            localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { [weak self] event in
+                self?.fallback(event)
                 return event
             }
         }
@@ -163,68 +164,63 @@ final class FunctionKeyMonitor {
         localMonitor = nil
     }
 
-    private func handleNSEventFlags(_ flags: NSEvent.ModifierFlags) {
-        let other = !flags.intersection([.shift, .control, .option, .command, .capsLock]).isEmpty
-        update(isFnDown: flags.contains(.function), otherModifiersDown: other, source: "nsevent")
+    private func fallback(_ event: NSEvent) {
+        guard eventTap == nil, let raw = event.cgEvent else { return }
+        handle(raw)
     }
 
-    // MARK: - 事件处理
+    // 取图时 KoK 自己发出的 ⌘C 不应取消正在进行的指令。
+    nonisolated static let copyMarker: Int64 = 0x4b6f4b436f7079
 
-    fileprivate func handleCGEvent(
-        type: CGEventType,
-        flags: CGEventFlags,
-        keyCode: Int64,
-        source: String
-    ) {
-        let otherFlags: CGEventFlags = [
-            .maskAlphaShift,
-            .maskShift,
-            .maskControl,
-            .maskAlternate,
-            .maskCommand,
-            .maskHelp
-        ]
-        let otherModifiersDown = !flags.intersection(otherFlags).isEmpty
-
-        switch type {
-        case .flagsChanged:
-            update(
-                isFnDown: flags.contains(.maskSecondaryFn),
-                otherModifiersDown: otherModifiersDown,
-                source: source
-            )
-        case .keyDown:
-            guard keyCode == Int64(kVK_Function) else { return }
-            fnKeyDownCount &+= 1
-            update(isFnDown: true, otherModifiersDown: otherModifiersDown, source: source)
-        case .keyUp:
-            guard keyCode == Int64(kVK_Function) else { return }
-            update(isFnDown: false, otherModifiersDown: otherModifiersDown, source: source)
-        default:
-            break
+    nonisolated enum Edge: Equatable { case down, up, chord, ignore }
+    nonisolated static func edge(type: CGEventType, flags: CGEventFlags, keyCode: Int64) -> Edge {
+        let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+        guard keyCode == Int64(kVK_Function) else {
+            // 方向键、F 键也携带 secondaryFn，不能据此推断 Fn 被按下。
+            if type == .keyDown || (type == .flagsChanged && !flags.intersection(modifiers).isEmpty) {
+                return .chord
+            }
+            return .ignore
         }
+        if type == .keyUp || (type == .flagsChanged && !flags.contains(.maskSecondaryFn)) { return .up }
+        return flags.intersection(modifiers).isEmpty ? .down : .chord
     }
 
-    private func update(isFnDown: Bool, otherModifiersDown: Bool, source: String) {
-        if isFnDown {
+    fileprivate func handle(_ event: CGEvent) {
+        guard isEnabled, event.getIntegerValueField(.eventSourceUserData) != Self.copyMarker else { return }
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        if event.type == .keyDown, code == Int64(kVK_Function) { fnKeyDownCount &+= 1 }
+        let edge = Self.edge(type: event.type, flags: event.flags, keyCode: code)
+        switch edge {
+        case .down:
             guard !physicalFnDown else { return }
             physicalFnDown = true
-            guard !otherModifiersDown else {
-                Diagnostics.log("fn: Fn pressed with other modifiers; ignored (\(source))")
-                return
-            }
-            Diagnostics.log("fn: down (\(source))")
-            VoiceShortcutManager.shared.handleKeyDown()
-        } else {
+        case .up:
             guard physicalFnDown else { return }
             physicalFnDown = false
-            Diagnostics.log("fn: up (\(source))")
-            VoiceShortcutManager.shared.handleKeyUp()
+        case .chord:
+            // 先按 ⌘ 再按 Fn 也算组合。直到 Fn 松开都不能启动独立入口。
+            if code == Int64(kVK_Function) { physicalFnDown = true }
+            guard physicalFnDown else { return }
+        case .ignore:
+            return
+        }
+        // 系统 tap 只识别边沿。按顺序异步分发，不在回调中创建窗口、取材或启动录音。
+        let token = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isEnabled, token == self.generation else { return }
+            switch edge {
+            case .down: VoiceShortcutManager.shared.functionDown()
+            case .up: VoiceShortcutManager.shared.functionUp()
+            case .chord: VoiceShortcutManager.shared.interruptFunction()
+            case .ignore: break
+            }
         }
     }
 
     fileprivate func reenableEventTap() {
-        guard let eventTap else { return }
+        resetPress(stopping: false)
+        guard let eventTap, isEnabled else { return }
         CGEvent.tapEnable(tap: eventTap, enable: true)
         Diagnostics.log("fn: event tap reenabled")
     }
@@ -232,8 +228,7 @@ final class FunctionKeyMonitor {
 
 // MARK: - CGEventTapCallback
 
-/// 注意：这里必须是非隔离的 C 回调；不能直接触碰 @MainActor 的 monitor，
-/// 只把事件数据丢回主线程处理。
+/// C 回调只在主 RunLoop 上调用。先识别物理按键，再交给主队列处理。
 private nonisolated func functionKeyEventTapCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
@@ -249,9 +244,7 @@ private nonisolated func functionKeyEventTapCallback(
         .takeUnretainedValue()
 
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        Task { @MainActor in
-            monitor.reenableEventTap()
-        }
+        MainActor.assumeIsolated { monitor.reenableEventTap() }
         return Unmanaged.passUnretained(event)
     }
 
@@ -259,21 +252,8 @@ private nonisolated func functionKeyEventTapCallback(
         return Unmanaged.passUnretained(event)
     }
 
-    let flags = event.flags
-    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-
-    if type == .keyDown || type == .keyUp, keyCode != Int64(kVK_Function) {
-        return Unmanaged.passUnretained(event)
-    }
-
-    Task { @MainActor in
-        monitor.handleCGEvent(
-            type: type,
-            flags: flags,
-            keyCode: keyCode,
-            source: "tap"
-        )
-    }
+    // 此 tap 的 RunLoopSource 只安装到主 RunLoop。保持事件顺序，不将外部按键排队或存储。
+    MainActor.assumeIsolated { monitor.handle(event) }
 
     // 不吞事件：Fn 仍可照常和别的键组合使用。
     return Unmanaged.passUnretained(event)

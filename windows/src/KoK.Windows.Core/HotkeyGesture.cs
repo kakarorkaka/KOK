@@ -107,6 +107,12 @@ public sealed record HotkeyGesture(HotkeyModifiers Modifiers, string Key)
         return gesture.IsValid;
     }
 
+    public static bool TryParseOptional(string? text, out HotkeyGesture? gesture)
+    {
+        gesture = null;
+        return string.IsNullOrWhiteSpace(text) || TryParse(text, out gesture);
+    }
+
     public static HotkeyGesture Parse(string text)
     {
         if (!TryParse(text, out var gesture) || gesture is null)

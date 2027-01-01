@@ -1,138 +1,81 @@
-# KoK for Windows（6.0.0 Preview 2）
+# KoK for Windows 7.0 Preview 2
 
-这是 KoK 的独立 Windows 客户端：**.NET 8 + WPF**。macOS 的 SwiftUI / AppKit 不被搬到
-Windows；两端共享核心契约——内置服务、服务商/模型结构、提示词变量、OpenAI 兼容 / Gemini /
-DeepL 请求与 SSE 解析、错误分类、结果历史字段——而不是共享视图代码。
+KoK 把输入框、选区和指向的图片带进同一套工作流。首次打开时可点「启用右 Ctrl」，也可以先调整语音与发送设置。选择「稍后」会保留原来的组合快捷键。单键手势可随时在「设置 → 交互与上下文」换成左 Ctrl 或关闭。
 
-## 当前可用
+## 从原来的应用开始
 
-- **KoK Actions**：在「设置 → 动作 → 打开示例」试用，打开不会读取选区或发送请求。内置 5 个动作、14 个模板，支持自建、置顶、最近使用、搜索、方向键和回车执行，也可把临时要求另存为动作。
-  - 托盘或自定义菜单快捷键打开后，点选动作才把原文和要求发给当前提问服务，可能消耗额度。**独立动作快捷键会立即发送核实过的选区**。默认不绑定；点击快捷键框后按组合键或手动填写。
-  - 支持输入、粘贴或口述原文和要求；语音只生成草稿。译文、听写历史、截图 OCR 原文也可带入。以上来源不能替换原处。
-  - 流式预览可停止，限时 90 秒；完整结果可复制或继续处理，继续处理后不能写回。要求服务支持 SSE 并正常结束；异常中断不重发。动作不读聊天历史，不自动保存处理的原文或结果。
-  - 可导入 [官网动作包](../website/assets/kok-starter-v1.json) 或 macOS 导出的 JSON。导入后先停用且不带快捷键；核对要求后再开启。导出含名称和要求，不含快捷键和使用记录。
-- **`Ctrl+2` 翻译选中文字**：通过 Windows UI Automation 读取选区，无法核实时可手动输入或粘贴并翻译。译文可复制、重译、追问或交给动作，切换方向不立即重发。
-- **`Ctrl+3` 提问**：打开文字对话；有选区时自动带上选中内容作为上下文。
-  流式回答，可停止、新对话。会保留最近 20 条消息作为上下文。
-- **语音输入 / 语音提问**（Windows 原生）：
-  - `Ctrl+Shift+2`：按一次开始，再按一次结束并**插入当前光标**；最长 60 秒，Esc 取消。
-  - `Ctrl+Shift+3`：按一次开始，再按一次结束并发送；可在「设置 → 语音与听写」关闭自动发送，先核对文字。听写历史须主动开启，最多 100 条，与翻译记录分别搜索、删除和清空。
-  - 新安装默认使用 **混元 ASR 3.0（KoK 内置）**：无需填凭证，用安装 UUID 向
-    `api.openvoice.top/v1/asr/hy/sign` 换短时签名 URL，再由本机直连腾讯云实时
-    WebSocket；支持个人热词和内置技术词。个人热词会发给腾讯云，内置模式还经过 KoK 签名服务；请勿填敏感信息。
-  - 可在「设置 ▸ 语音与听写 ▸ 语音识别引擎」切回 Windows 自带的桌面语音识别
-    （`System.Speech`，需要语音识别语言包），或填自己的腾讯云 AppID / SecretID /
-    SecretKey。混元模式只需要麦克风，不需要 Windows 语音识别语言包。底部 HUD 显示实时转写。
-  - 结束的语音文字如果无法插入目标窗口，会放进提问输入框，不丢内容。
-- **截图**（默认 `Alt+C`）：
-  - 冻结整个虚拟屏幕并拖选区域；可标注**矩形 / 椭圆 / 箭头 / 画笔 / 马赛克 / 文字**，
-    支持撤销 / 重做、颜色和线宽；文字直接在选区输入，Enter 确认、Shift+Enter 换行、Esc 取消编辑。确认后复制到剪贴板，或保存 PNG。
-  - **翻译整页**：用 Windows 自带的 `Windows.Media.Ocr` 在本机识别文字，
-    按段落拆分后调用所选翻译引擎；结果窗口分别显示原文和译文，可复制、重试。
-  - **长截图**：在截图上点「长截图」后向下滚动页面，KoK 自动检测重叠并拼接；
-    `Enter` 完成、`Esc` 取消。完成后可预览、复制或保存 PNG。
-  - 截图选区和长截图只读取屏幕像素；不会上传截图本身。OCR 得到的文字才会发给你选择的
-    翻译/提问服务商。
-- **服务商**：开箱即用的「KoK 内置」服务，以及自定义 OpenAI 兼容 / Gemini / DeepL；
-  支持预设、模型列表、编辑/删除、默认翻译/提问引擎。
-- **设置**：翻译/提问提示词、五个可配置全局快捷键、语音识别引擎/语言/腾讯云凭证、开机自启。
-- **托盘**、单实例、最近 100 条翻译历史、剪贴板恢复、错误提示。
-- 启动失败与网络错误会写到 `%LOCALAPPDATA%\KoK\logs\koke.log`；**不会记录选中的正文、
-  语音文字或 API Key**。
+| 想做什么 | 怎么做 | 结果 |
+|---|---|---|
+| 听写 | 光标放在输入框，点按右 Ctrl，说完再点一次 | 尝试写回原输入位置，不带入选区 |
+| 向 AI 提要求 | 复制一张图片、选中文字或指向图片，按住右 Ctrl 约 0.3 秒，看到「正在听指令」开始说，松开结束 | 自动发送文字，附图先核对。可在设置关闭自动发送 |
+| 键盘提问 | Ctrl+3 | 预览选区或图片，可移除、补充问题、追问 |
+| 自定义动作 | 设置 → 动作 → 打开示例，或从托盘进入动作菜单 | 把常用要求保存为动作，可独立绑定快捷键 |
+| 给草稿补一张图 | 提问框内点「框选补图」，拖动后松开 | 直接回到原来的草稿，Esc 取消，剪贴板保持不变 |
+| 翻译 | Ctrl+2 | 读取已核实的文字选区，无法读取时允许手动粘贴 |
+| 传统切换模式 | Ctrl+Shift+2 听写，Ctrl+Shift+3 语音提问 | 按一次开始，再按一次结束 |
+| 取消语音 | Esc 或点浮窗里的「取消」 | 停止当前录音，不提交问题 |
 
-默认快捷键一览：
+**试一个例子。** 在邮件里选中对方的请求，按住右 Ctrl 说「帮我礼貌拒绝，给出下周三这个备选时间」。KoK 返回可复制的草稿，发送邮件仍由你决定。要理解一张表格，可以把鼠标指向它再说「哪一列的变化最大」，确认缩略图无误后发送。
 
-| 动作 | 默认快捷键 |
+### 图片与文字
+
+- 按住语音键或使用 Ctrl+3 时，优先带入 KoK 启动后新复制的单张位图。没有新图时依次尝试当前文字选区、鼠标下由 Windows UI Automation 明确标记的可见图片。可在「设置 → 交互与上下文」分别关闭复制图片和指向图片。
+- 使用系统截图工具（例如 Win+Shift+S）或其他应用将一张图片复制到剪贴板即可。以剪贴板版本判断新旧，不设固定时限。缩略图成功带入一次后，可点「移除」。取消语音不会消耗这次复制，需要再次附图时可以手动粘贴。
+- 文件列表、隐私标记、读取失败、按键至预览期间剪贴板变化，都会中断自动带入并请求核对。此时不会用旧选区或悬停图替代。
+- 无法定位图片时，在输入框按 Ctrl+V 粘贴，或点「框选补图」，框选后松开直接返回草稿。保留文字、当前选区和对话，替换单张图片，按 Esc 取消则保留原图。未暴露图片边界的网页背景、画布、部分微信图片及跨屏遮挡场景需要这两种方式。
+- 图片发送前显示来源、缩略图和尺寸。JPEG 长边最多 1536 像素，逐步缩小至 110 万字节内。发送一次后移除图片数据，后续对话可引用之前的文字描述。重新分析原图时请重新添加图片。
+- 自定义 OpenAI 兼容或 Gemini 服务需选择支持图片的模型。回答可停止、复制或继续追问。服务异常或中断时，未被新输入占用的草稿会恢复。对话保留最近 20 条文字消息供同一引擎继续提问，不持久化。
+- 「设置 → 快捷键与启动 → 高级」保留完整截图工具。新安装不注册独立截图快捷键，升级后保留配置中已有的 Alt+C 或自定义组合。可在高级设置清除后保存。截图工具支持标注、撤销与重做、保存 PNG、复制、整页 OCR 翻译和向下滚动的长截图。OCR 使用 Windows 本机语言包，识别文字交给所选翻译服务。长截图需要相邻画面有重叠，单图上限约 3200 万像素和 18000 像素高。
+
+### 动作、语音与服务
+
+- 「打开示例」不读取选区或发请求。可自建、置顶、搜索、导入与导出动作。支持 [官网动作包](../website/assets/kok-starter-v1.json) 和 macOS 动作 JSON。导入后先停用，导出不含快捷键和使用记录。
+- 动作菜单点选后才发送原文和要求。**独立动作快捷键立即发送已核实的文字选区**。动作口述仅填写草稿。动作只处理文字，可接入截图 OCR 原文。已中断或继续处理的结果禁止写回。
+- 混元 ASR 3.0 默认使用内置签名。录音直传腾讯云，KoK 服务接收设备安装标识和热词以签发临时 URL。可选择自己的腾讯云凭证，或改为 Windows 系统识别（需安装桌面语音识别语言包）。录音上限 60 秒，连接时的音频暂存在进程内存中。
+- 在「语音与听写」可开启 AI 整理，选择轻度、标准或正式。开启后听写文字会发送至当前提问引擎。超时、数量或否定词等校验不通过时保留原文。听写历史另行开启，最多 100 条，可手动清除。
+- 「模型与服务」可以添加 OpenAI 兼容、Gemini 或仅供翻译的 DeepL 服务。内置服务按安装标识计量。「套餐与用量」支持刷新和兑换 Pro，免费额度按日展示，Pro 额度按月展示。
+- 主快捷键走 Windows 注册机制。语音键启用后使用被动键盘事件监听，只判定指定 Ctrl 的按下、松开及组合键取消，不拦截按键或记录其他键值。登记快捷键时暂不触发语音。
+- 选区读取拒绝密码框、KoK 自身、多选区及超过 20,000 个 UTF-16 单元的内容。原处替换仅支持可重新核实的原生 Win32 Edit，需主动点击。听写会检查原窗口、控件、光标位置及文本长度，尝试通过剪贴板插入并恢复。无法确认时退回本地草稿。浏览器、现代记事本、终端和自绘输入框的支持程度不同。
+
+## 安装与升级
+
+需要 Windows 10 2004（build 19041）或更新的 x64 系统。自包含构建无需另装 .NET、浏览器插件或驱动。预览版未签名，运行前请核对来源和 SHA-256。两种安装方式使用各自的程序目录，升级时应沿用原方式。
+
+1. 解压完整的 KoK-Windows-x64.zip。可直接运行 KoK.exe，或双击 install.cmd 安装到当前用户的「KoK ZIP Preview」目录并创建开始菜单入口。
+2. 使用 ZIP 升级前，先在托盘退出旧版，在其他文件夹解压新版本，再运行 install.cmd。安装脚本保留上一份程序目录，配置文件独立保存。
+3. 由 Windows CI 构建的 KoK-7.0-Preview-Setup-x64.exe 可直接安装，支持从系统设置卸载。安装器仅在 Windows 构建，未包含自动更新或代码签名。
+
+| 数据 | 当前用户目录 |
 |---|---|
-| 翻译选中文字 | `Ctrl+2` |
-| 打开提问（可带选区） | `Ctrl+3` |
-| 语音输入（切换开始 / 结束并插入） | `Ctrl+Shift+2` |
-| 语音提问（切换开始 / 结束并发送） | `Ctrl+Shift+3` |
-| 截图 / 长截图 / 图片文字翻译 | `Alt+C` |
+| 设置、安装标识与凭证 | %LOCALAPPDATA%\KoK\settings.json |
+| 最近翻译记录 | %LOCALAPPDATA%\KoK\results.json |
+| 听写记录（默认关闭） | %LOCALAPPDATA%\KoK\dictations.json |
+| 动作与快捷键 | %LOCALAPPDATA%\KoK\actions.json |
+| 诊断日志 | %LOCALAPPDATA%\KoK\logs\koke.log |
 
-## 与 macOS 版的差异 / 暂不包含
+设置文件通过当前 Windows 用户的 DPAPI 加密。旧 JSON 读取成功后自动迁移。请保留原账户和设置文件以保留安装标识。历史和动作文件独立存储，请避免写入敏感信息。
 
-- 听写仍直接插入识别文字，未实现 macOS 的 AI 整理力度和术语校验。需要先确认时可用动作面板口述。
-- 语音可选择混元 ASR 3.0（KoK 内置，免配置）或系统识别；自备腾讯云凭证的路径也保留。
-  系统识别依赖 Windows 安装的桌面语音识别语言包；混元 ASR 的录音会发送到腾讯云。
-- 截图**不作为图片上下文**送给提问（没有「作为上下文」动作）；目前只有标注 / 复制 / 保存、
-  OCR 翻译和长截图。
-- 长截图只处理**向下滚动**的垂直拼接；没有向上滚动 / 横向长图。滚动太快导致两帧没有
-  重叠时会等待下一帧，不会强行猜测。受内存保护限制，高度有上限（单张最多 18000 px，
-  总像素约 3200 万）。
-- 不支持 UI Automation 单选区的应用需要手动粘贴；写回只支持符合下述条件的经典 Win32 Edit 控件。
-- 对话不持久化、没有生图、没有安装器 / 代码签名 / 自动更新。
-- 多显示器按 Windows 虚拟屏幕取一整块画面；混合不同缩放 DPI 的多屏布局未作为稳定承诺。
+## 构建与验证
 
-## 获取与运行
+从仓库根目录使用 .NET 8 SDK。
 
-前往 [Windows 预览版发布列表](https://github.com/kakarorkaka/KOK/releases?q=windows)，选择对应版本，在 Assets 中下载 `KoK-Windows-x64.zip`，不要下载源码压缩包。
-Windows CI 每次构建也会产出 **`KoK-Windows-x64`** artifact（即
-`windows-dist/KoK-Windows-x64.zip`）。下载、解压后运行 `KoK.exe` 即可。构建是
-**win-x64 自包含**，目标机器不需要安装 .NET。
+    dotnet restore windows/KoK.Windows.sln
+    dotnet test windows/tests/KoK.Windows.Core.Tests/KoK.Windows.Core.Tests.csproj -c Release
+    dotnet build windows/src/KoK.Windows/KoK.Windows.csproj -c Release
+    dotnet publish windows/src/KoK.Windows/KoK.Windows.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o windows-dist/KoK-win-x64
 
-需要 **Windows 10 2004（build 19041）+ x64**（Windows OCR 的 Windows SDK 目标）。
-预览构建未签名，SmartScreen 可能提示未知发布者，请先核对来源和 SHA-256。
+Windows 上另可使用 PowerShell 和 Inno Setup 6.3 或更新版本。
 
-数据位置（当前用户）：
+    Copy-Item windows/scripts/install.cmd,windows/scripts/install.ps1 windows-dist/KoK-win-x64
+    Compress-Archive windows-dist/KoK-win-x64/* windows-dist/KoK-Windows-x64.zip
+    ./windows/scripts/build-installer.ps1 -PublishDir windows-dist/KoK-win-x64 -OutputDir windows-dist
 
-| 内容 | 路径 |
-|---|---|
-| 设置、服务商、API Key | `%LOCALAPPDATA%\KoK\settings.json` |
-| 最近翻译记录 | `%LOCALAPPDATA%\KoK\results.json` |
-| 听写记录（默认关闭） | `%LOCALAPPDATA%\KoK\dictations.json` |
-| 动作、快捷键和最近使用顺序 | `%LOCALAPPDATA%\KoK\actions.json` |
-| 诊断日志 | `%LOCALAPPDATA%\KoK\logs\koke.log` |
+macOS 可交叉编译 WPF 和运行 Core 测试。真正的 Windows 窗口、录音、快捷键及安装行为仍需 Windows 环境。Windows CI 配置在 [.github/workflows/windows-ci.yml](../.github/workflows/windows-ci.yml)，包含窗口、合成图片、系统剪贴板、GDI 截屏、OCR 和 ZIP 安装升级检查。
 
-API Key 和 macOS 端的 `UserDefaults` 一样以本机明文保存；请只在可信账户里使用。
+### 发布前实机复核
 
-## 构建与测试
-
-```powershell
-# 需要 .NET SDK 8+
-dotnet restore windows/KoK.Windows.sln
-dotnet test  windows/tests/KoK.Windows.Core.Tests/KoK.Windows.Core.Tests.csproj -c Release
-dotnet build windows/src/KoK.Windows/KoK.Windows.csproj -c Release
-
-# 自包含发布（CI 使用同样命令）
-dotnet publish windows/src/KoK.Windows/KoK.Windows.csproj -c Release -r win-x64 `
-  --self-contained true -p:DebugType=None -p:DebugSymbols=false `
-  -o windows-dist/KoK-win-x64
-
-# 窗口 smoke test（不写真实配置、不注册全局热键）
-windows\src\KoK.Windows\bin\Release\net8.0-windows10.0.19041.0\KoK.exe --smoke-test
-```
-
-macOS 开发机也能用 .NET 8 SDK 编译这两个工程（`EnableWindowsTargeting`），但真正运行、
-剪贴板和截图 smoke 由 `.github/workflows/windows-ci.yml` 的
-`windows-latest` runner 完成。跨平台搬运的核心逻辑在 `KoK.Windows.Core`，单元测试也在
-macOS 和 Windows 两边跑。Windows CI 的 smoke 会检查：所有 WPF 窗口（含图片预览和语音
-HUD）能创建、剪贴板能往返恢复、GDI 截屏覆盖层能打开、长截图匹配算法能识别合成的 37 px
-滚动，以及（runner 有 OCR 语言包时）Windows OCR 能读出生成图片里的文字。
-
-## 热键与安全边界
-
-- 全局热键用 Win32 `RegisterHotKey`；默认 `Ctrl+2` / `Ctrl+3` / `Ctrl+Shift+2` /
-  `Ctrl+Shift+3` / `Alt+C`。注册失败不会静默：托盘会提示并在设置里保留可改的入口。
-  语音和长截图期间会临时注册 `Esc`（长截图另注册 `Enter`），结束后注销。
-- 选区读取不模拟复制，拒绝密码框、KoK 自身、多选区和超过 20,000 个 UTF-16 单元的选区。
-- 替换原处：须主动点击，动作还须开启允许替换。只向原生 Edit 控件发送 `EM_REPLACESEL`，复核窗口、进程、焦点、选区、全文及容量，不使用剪贴板。浏览器、RichEdit、现代记事本等只提供手动复制。若提示无法确认，请先核对目标窗口再决定是否粘贴。
-- 语音麦克风只在语音会话期间使用，音频不落盘；截图和 OCR 不上传图片。
-  **选混元 ASR 时录音会直接发到腾讯云**（KoK 内置模式只向 `api.openvoice.top`
-  换签名 URL，音频不经过该中转）；系统识别则录音不出设备。被识别出的文字才会发送给
-  已配置的翻译引擎。
-
-## 发布前 Windows 实机复核
-
-1. 在无敏感内容的测试桌面运行 `KoK.exe --smoke-test` 并核对退出码 0。它会临时操作剪贴板和捕获屏幕，不覆盖正式设置。
-2. 验证示例、导入后的停用状态、快捷键冲突与录制隔离；确认停止、断网或达到输出上限后不能写回。
-3. 用经典 Edit 验证替换和撤销，变更选区、编辑全文、切换到其他应用后确认拒绝；密码框和不支持的控件不得自动发出文字。
-4. 实测麦克风、Esc 取消、听写保留开关、OCR 及译文转动作，并核对动作口述不会进入听写记录。
-
-## 不包含 / 后续
-
-截图标注 / 长截图 / OCR 翻译是 Windows 原生第二批实现（GDI 虚拟屏冻结、WinForms 标注层、
-本机像素重叠匹配、Windows.Media.Ocr）。语音默认是混元 ASR 3.0 实时 WebSocket，
-也可切回系统桌面识别。
-若需要 macOS 的 AI 语音整理、截图作为上下文、完整标注编辑体验，仍需后续实现。
-详见仓库的 `docs/windows-port.md`。
+1. 在无敏感内容的 Windows 测试桌面运行 KoK.exe --smoke-test，核对退出码 0。该命令使用独立临时配置并临时操作剪贴板和屏幕。
+2. 点按、长按、Esc、组合键连按、切换窗口、输入密码和录制快捷键，核对触发一次、取消不发送、焦点错误不写回。
+3. 测试微信切图、Chrome 图片、遮挡与混合 DPI 屏幕。在旧选区和悬停图片仍在时复制新的系统截图，核对仅优先带入一次、可移除、识别中切换剪贴板后提示重试。核对框选取消和补图时草稿及剪贴板未变。
+4. 用测试麦克风检查第一句与末尾短音，验证断网和识别未完成时不自动提交。检查隐私开关和个人热词。
+5. 在测试环境核对 Pro 权益、免费额度、旧配置迁移、离线升级、卸载及重装。禁止在 CI 中使用真实兑换码。

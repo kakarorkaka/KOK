@@ -177,6 +177,67 @@ final class VoiceFlowTests: XCTestCase {
         XCTAssertNil(service.errorMessage)
     }
 
+    func testMicrophoneButtonIgnoresEarlyAndDuplicateFinishEvents() async throws {
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "确认会议时间"
+        let sent = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            sent.increment()
+            return AsyncThrowingStream { continuation in
+                continuation.yield("已确认")
+                continuation.finish()
+            }
+        }
+        viewModel.beginVoice(captureSelection: false, trigger: .microphoneButton)
+        XCTAssertTrue(viewModel.showsVoiceFinishButton)
+        XCTAssertFalse(viewModel.canFinishButtonRecording)
+        viewModel.endVoiceAndSend(reason: .finishButton)
+        XCTAssertTrue(viewModel.isListening)
+        try await waitUntil { self.viewModel.canFinishButtonRecording }
+        XCTAssertTrue(viewModel.voiceHint.contains("结束后自动发送"))
+        XCTAssertFalse(viewModel.voiceListeningPrompt.contains("松开"))
+        viewModel.endVoiceAndSend(reason: .released)
+        XCTAssertTrue(viewModel.isListening, "普通松手不应结束点击发起的语音")
+        viewModel.endVoiceAndSend(reason: .finishButton)
+        XCTAssertFalse(viewModel.showsVoiceFinishButton)
+        viewModel.endVoiceAndSend(reason: .finishButton)
+        viewModel.endVoiceAndSend(reason: .released)
+        try await waitUntil { self.viewModel.messages.contains { $0.content == "已确认" } }
+        XCTAssertEqual(fakeVoice.finishCount, 1)
+        XCTAssertEqual(sent.value, 1)
+    }
+
+    func testMicrophoneButtonAppendsToPendingDraftAndKeepsSelection() async throws {
+        viewModel.stageVoiceResult(spoken: "原有草稿", captured: .init(text: "客户消息"), reachedLimit: false)
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "另补充一点"
+        viewModel.beginVoice(captureSelection: false, trigger: .microphoneButton)
+        try await waitUntil { self.viewModel.canFinishButtonRecording }
+        XCTAssertTrue(viewModel.voiceHint.contains("先核对"))
+        viewModel.endVoiceAndSend(reason: .finishButton)
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(viewModel.input, "原有草稿\n另补充一点")
+        XCTAssertEqual(viewModel.context?.text, "客户消息")
+        XCTAssertTrue(viewModel.messages.isEmpty)
+    }
+
+    func testMicrophoneCancelAndNextHoldCannotEndEachOther() async throws {
+        fakeVoice.scriptedTranscript = "保留本次"
+        viewModel.beginVoice(captureSelection: false, trigger: .microphoneButton)
+        try await waitUntil { self.viewModel.canFinishButtonRecording }
+        viewModel.cancelVoice()
+        viewModel.beginVoice(captureSelection: false, command: .newTask)
+        try await waitUntil { self.fakeVoice.isRecording }
+        XCTAssertFalse(viewModel.showsVoiceFinishButton)
+        viewModel.endVoiceAndSend(reason: .finishButton)
+        XCTAssertTrue(viewModel.isListening)
+        XCTAssertEqual(fakeVoice.finishCount, 0)
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(fakeVoice.finishCount, 1)
+        XCTAssertEqual(viewModel.input, "保留本次")
+    }
+
     func testReleasingVoiceStagesTranscriptInsteadOfSending() async throws {
         fakeVoice.scriptedTranscript = " 帮我看看这段代码 "
         let sent = Counter()
@@ -401,6 +462,667 @@ final class VoiceFlowTests: XCTestCase {
         let imageOnly = SelectionProvider.read(from: pasteboard)
         XCTAssertNil(imageOnly.text)
         XCTAssertNotNil(imageOnly.image)
+    }
+
+    func testFnHoldIsSingleRequestWithCommandRulesAndNoUnrelatedHistory() async throws {
+        viewModel.voiceAutoSendCheck = { true }
+        var payloads: [[ChatMessage]] = []
+        viewModel.chatStreamProvider = { _, messages in
+            payloads.append(messages)
+            return AsyncThrowingStream { $0.yield("一段回复"); $0.finish() }
+        }
+        viewModel.input = "其他应用中的旧问题"
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        let spy = MonitorSpy()
+        let panel = makeController(monitor: makeRetainedMonitor(install: spy.install, remove: spy.remove))
+        let key = FnPress()
+        fakeVoice.scriptedTranscript = "给客户写邮件，周四，不对周五，不能承诺正式版"
+        key.begin(after: .milliseconds(8), tap: { XCTFail("不能听写") },
+                  hold: { panel.beginFnCommand(at: .zero) },
+                  finish: { panel.endFnCommand(cancelled: $0) })
+        try await waitUntil { self.fakeVoice.isRecording }
+        XCTAssertTrue(panel.hasPendingChatPress)
+        XCTAssertTrue(viewModel.voiceHint.contains("Fn"))
+        panel.chatKeyDown()
+        panel.chatKeyUp()
+        XCTAssertTrue(viewModel.isListening)
+        key.end()
+        key.end()
+        try await waitUntil { !self.viewModel.isTranscribing && !self.viewModel.isStreaming }
+        XCTAssertEqual(fakeVoice.startCount, 1)
+        XCTAssertEqual(fakeVoice.finishCount, 1)
+        XCTAssertEqual(payloads.count, 2)
+        let payload = try XCTUnwrap(payloads.last)
+        XCTAssertEqual(payload.filter { $0.role == .user }.map(\.content), [fakeVoice.scriptedTranscript])
+        XCTAssertTrue(payload.first?.content.contains("口述指令") == true)
+        XCTAssertFalse(panel.hasPendingChatPress)
+        viewModel.input = "再简短一点"
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertFalse(payloads.last?.first?.content.contains("口述指令") == true)
+        XCTAssertEqual(payloads.last?.filter { $0.role == .user }.count, 2)
+    }
+
+    func testFnSelectedTextAndManualConfirmationUseOnePrompt() async throws {
+        var requests = [[ChatMessage]]()
+        viewModel.chatStreamProvider = { _, messages in
+            requests.append(messages)
+            return AsyncThrowingStream { $0.yield("收到"); $0.finish() }
+        }
+        let spy = MonitorSpy()
+        let panel = makeController(monitor: makeRetainedMonitor(install: spy.install, remove: spy.remove))
+        viewModel.startShortcutSelection { .init(text: "周五能否上线？") }
+        fakeVoice.scriptedTranscript = "帮我回复，只能交测试版"
+        XCTAssertTrue(panel.beginFnCommand(at: .zero))
+        try await waitUntil { self.fakeVoice.isRecording && !self.viewModel.checkingSelection }
+        panel.endFnCommand(cancelled: false)
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(viewModel.input, fakeVoice.scriptedTranscript)
+        XCTAssertEqual(viewModel.context?.text, "周五能否上线？")
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertTrue(requests.first?.first?.content.contains("口述指令") == true)
+        XCTAssertEqual(requests.first?.last?.parts, [.text("【选中内容】\n周五能否上线？\n\n"), .text(fakeVoice.scriptedTranscript)])
+    }
+
+    func testFnReleasedDuringPreparationDoesNotStartLateOrSubmit() async throws {
+        let spy = MonitorSpy()
+        let panel = makeController(monitor: makeRetainedMonitor(install: spy.install, remove: spy.remove))
+        viewModel.voiceAutoSendCheck = { true }
+        viewModel.input = "原来的草稿"
+        viewModel.startShortcutSelection { .init(text: "要回复的内容") }
+        fakeVoice.transcript = "上一次录音的识别结果"
+        fakeVoice.scriptedTranscript = "松开之后的话"
+        XCTAssertTrue(panel.beginFnCommand(at: .zero))
+        panel.endFnCommand(cancelled: false)
+        try await waitUntil { !panel.hasPendingChatPress && !self.viewModel.checkingSelection && !self.viewModel.isTranscribing }
+        XCTAssertFalse(viewModel.isListening)
+        XCTAssertEqual(fakeVoice.startCount, 0)
+        XCTAssertEqual(fakeVoice.finishCount, 0)
+        XCTAssertEqual(viewModel.input, "原来的草稿")
+        XCTAssertEqual(viewModel.context?.text, "要回复的内容")
+        XCTAssertNotNil(viewModel.voiceError)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+    }
+
+    func testFnFollowUpKeepsVisibleDraftAndSourceWhenAddingDetail() async throws {
+        viewModel.stageVoiceResult(spoken: "帮我回复", captured: .init(text: "明天几点见？"), reachedLimit: false)
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "补充一句，下午两点"
+        viewModel.beginVoice(captureSelection: false, command: .followUp)
+        try await waitUntil { self.fakeVoice.isRecording }
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertEqual(viewModel.input, "帮我回复\n补充一句，下午两点")
+        XCTAssertEqual(viewModel.context?.text, "明天几点见？")
+        XCTAssertNil(viewModel.voiceCommand)
+        viewModel.cancelVoiceSession()
+        XCTAssertEqual(viewModel.input, "帮我回复")
+    }
+
+    func testFnHoverNeedsReviewThenSendsJustOneImageAndOneRequest() async throws {
+        let image = try ActionReference(data: makeTiff()).attachment
+        viewModel.voiceAutoSendCheck = { true }
+        var requests = [[ChatMessage]]()
+        viewModel.chatStreamProvider = { _, messages in
+            requests.append(messages)
+            return AsyncThrowingStream { $0.yield("收到"); $0.finish() }
+        }
+        let spy = MonitorSpy()
+        let panel = makeController(monitor: makeRetainedMonitor(install: spy.install, remove: spy.remove))
+        viewModel.startShortcutSelection { .init(image: image, needsImageReview: true) }
+        fakeVoice.scriptedTranscript = "提取图中文字"
+        XCTAssertTrue(panel.beginFnCommand(at: .zero))
+        try await waitUntil { self.fakeVoice.isRecording && !self.viewModel.checkingSelection }
+        XCTAssertTrue(viewModel.voiceHint.contains("核对"))
+        panel.endFnCommand(cancelled: false)
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(viewModel.context?.image, image)
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertTrue(requests.first?.first?.content.contains("口述指令") == true)
+        XCTAssertEqual(requests.first?.last?.parts, [.image(image), .text(fakeVoice.scriptedTranscript)])
+    }
+
+    func testFnReferencesDistinguishFreeQuestionsFromMissingMaterial() {
+        XCTAssertNil(ChatViewModel.missingMaterialHint(for: "怎么在 Mac 上截图？", command: .newTask))
+        XCTAssertNil(ChatViewModel.missingMaterialHint(for: "写个压缩图片的脚本", command: .newTask))
+        XCTAssertNotNil(ChatViewModel.missingMaterialHint(for: "提取图片里的文字", command: .newTask))
+        XCTAssertNotNil(ChatViewModel.missingMaterialHint(for: "帮我回复。", command: .newTask))
+        XCTAssertNotNil(ChatViewModel.missingMaterialHint(for: "帮我润色这段话", command: .newTask))
+        XCTAssertNil(ChatViewModel.missingMaterialHint(for: "再润色这段话", command: .followUp))
+    }
+
+    func testFnMissingTextNeverSilentlyRunsCommand() async throws {
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "改写这段文字，不要改数字"
+        viewModel.chatStreamProvider = { _, _ in
+            XCTFail("未读到所指材料时保留草稿")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        viewModel.startShortcutSelection { .init(failure: .timeout) }
+        viewModel.beginVoice(captureSelection: false, command: .newTask)
+        try await waitUntil { self.fakeVoice.isRecording }
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(viewModel.input, fakeVoice.scriptedTranscript)
+        XCTAssertNil(viewModel.context)
+        XCTAssertNotNil(viewModel.selectionHint)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+    }
+
+    func testQuestionAreaPreservesTextAndTypedDraftWithoutUsingClipboard() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("保留剪贴板", forType: .string)
+        let version = board.changeCount
+        viewModel.pasteboard = board
+        let old = try ActionReference(data: makeTiff()).attachment
+        let sample = try ActionImage.sample(.readText)
+        let new = try XCTUnwrap(ImageEncoder.encode(NSImage(cgImage: sample, size: .zero)))
+        XCTAssertNotEqual(old, new)
+        viewModel.input = "比较报价"
+        XCTAssertEqual(viewModel.questionAreaTitle, "框选补图")
+        viewModel.context = .init(text: "旧报价", image: old, truncated: true,
+                                  copyVersion: version, needsImageReview: true)
+        XCTAssertEqual(viewModel.questionAreaTitle, "框选换图")
+        let rect = CGRect(x: -200, y: 20, width: 120, height: 60)
+        try await viewModel.chooseQuestionArea {
+            XCTAssertTrue(self.viewModel.choosingQuestionArea)
+            XCTAssertFalse(self.viewModel.canChooseQuestionArea)
+            XCTAssertFalse(self.viewModel.canSend)
+            XCTAssertFalse(self.viewModel.send())
+            return .init(image: new, screenRect: rect)
+        }
+        XCTAssertTrue(viewModel.canChooseQuestionArea)
+        XCTAssertEqual(viewModel.context?.image, new)
+        XCTAssertEqual(viewModel.context?.text, "旧报价")
+        XCTAssertEqual(viewModel.context?.screenRect, rect)
+        XCTAssertTrue(viewModel.context?.truncated == true)
+        XCTAssertNil(viewModel.context?.copyVersion)
+        XCTAssertNil(viewModel.selectionHint)
+        XCTAssertEqual(viewModel.input, "比较报价")
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertEqual(board.changeCount, version)
+        XCTAssertEqual(board.string(forType: .string), "保留剪贴板")
+    }
+
+    func testQuestionAreaCancelOrFailureKeepsPendingVoiceAndPreviousImage() async throws {
+        let original = try ActionReference(data: makeTiff()).attachment
+        viewModel.startShortcutSelection { .init(image: original, label: "悬停图片", needsImageReview: true) }
+        await viewModel.finishShortcutTap()
+        viewModel.stageVoiceResult(spoken: "比较两张图", captured: nil, reachedLimit: false)
+        let previous = viewModel.context
+        let hint = viewModel.selectionHint
+        for reason in [ScreenshotCapture.CaptureError.cancelled, .permissionDenied, .failed("截取失败")] {
+            do {
+                try await viewModel.chooseQuestionArea { throw reason }
+                XCTFail("应把取消或错误交给面板处理")
+            } catch is ScreenshotCapture.CaptureError { }
+            XCTAssertEqual(viewModel.context, previous)
+            XCTAssertEqual(viewModel.selectionHint, hint)
+            XCTAssertEqual(viewModel.input, "比较两张图")
+            XCTAssertTrue(viewModel.messages.isEmpty)
+            XCTAssertTrue(viewModel.canChooseQuestionArea)
+        }
+    }
+
+    func testQuestionAreaIgnoresLateBitmapAfterPanelCloses() async throws {
+        let image = try ActionReference(data: makeTiff()).attachment
+        viewModel.input = "别丢这段话"
+        let operation = Task { @MainActor in
+            try await self.viewModel.chooseQuestionArea {
+                try? await Task.sleep(for: .milliseconds(200))
+                return .init(image: image)
+            }
+        }
+        try await waitUntil { self.viewModel.choosingQuestionArea }
+        operation.cancel()
+        do {
+            try await operation.value
+            XCTFail("已关闭的面板不能接受迟到的图片")
+        } catch is CancellationError { }
+        XCTAssertNil(viewModel.context)
+        XCTAssertEqual(viewModel.input, "别丢这段话")
+        XCTAssertTrue(viewModel.canChooseQuestionArea)
+    }
+
+    func testFnManualImageAfterMissKeepsInstructionAndStartsFreshTopic() async throws {
+        viewModel.voiceAutoSendCheck = { true }
+        var requests = [[ChatMessage]]()
+        viewModel.chatStreamProvider = { _, messages in
+            requests.append(messages)
+            return AsyncThrowingStream { $0.yield("收到"); $0.finish() }
+        }
+        viewModel.input = "上个任务"
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        fakeVoice.scriptedTranscript = "描述这张图"
+        viewModel.beginVoice(captureSelection: false, command: .newTask)
+        try await waitUntil { self.fakeVoice.isRecording }
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertNotNil(viewModel.selectionHint)
+        XCTAssertEqual(requests.count, 1)
+        let image = try ActionReference(data: makeTiff()).attachment
+        try await viewModel.chooseQuestionArea { .init(image: image) }
+        XCTAssertEqual(viewModel.input, fakeVoice.scriptedTranscript)
+        XCTAssertEqual(requests.count, 1, "框选完成不能自动发送")
+        XCTAssertTrue(viewModel.send())
+        try await waitUntil { !self.viewModel.isStreaming }
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.last?.filter { $0.role == .user }.count, 1)
+        XCTAssertTrue(requests.last?.first?.content.contains("口述指令") == true)
+        XCTAssertEqual(requests.last?.last?.parts, [.image(image), .text(fakeVoice.scriptedTranscript)])
+    }
+
+    func testFnCancellationKeepsDraftAndCannotBeResubmittedByKeyUp() async throws {
+        let spy = MonitorSpy()
+        let panel = makeController(monitor: makeRetainedMonitor(install: spy.install, remove: spy.remove))
+        viewModel.voiceAutoSendCheck = { true }
+        viewModel.input = "草稿"
+        fakeVoice.scriptedTranscript = "不能提交"
+        for escape in [false, true] {
+            XCTAssertTrue(panel.beginFnCommand(at: .zero))
+            try await waitUntil { self.fakeVoice.isRecording }
+            if escape { spy.installedHandler?(keyEvent(keyCode: 53)) }
+            else { panel.endFnCommand(cancelled: true) }
+            panel.endFnCommand(cancelled: false)
+            XCTAssertFalse(panel.hasPendingChatPress)
+            XCTAssertFalse(viewModel.isListening)
+            XCTAssertFalse(viewModel.isTranscribing)
+            XCTAssertEqual(viewModel.input, "草稿")
+            XCTAssertTrue(viewModel.messages.isEmpty)
+        }
+        XCTAssertEqual(fakeVoice.finishCount, 0)
+    }
+
+    func testTapAndHoldUseThePressedSelectionOnce() async throws {
+        let image = try ActionReference(data: makeTiff())
+        let calls = Counter()
+        viewModel.startShortcutSelection {
+            calls.increment()
+            return .init(image: image.attachment, actionReference: image, label: "点选图片")
+        }
+        XCTAssertTrue(viewModel.checkingSelection)
+        viewModel.input = "现在能发送吗"
+        XCTAssertFalse(viewModel.send())
+        viewModel.input = ""
+        await viewModel.finishShortcutTap()
+        XCTAssertFalse(viewModel.checkingSelection)
+        XCTAssertEqual(viewModel.context?.image, image.attachment)
+        XCTAssertNil(viewModel.context?.actionReference)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        viewModel.removeContextImage()
+        XCTAssertNil(viewModel.context)
+
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "这张图是什么"
+        let sent = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            sent.increment()
+            return AsyncThrowingStream { $0.yield("已收到"); $0.finish() }
+        }
+        viewModel.startShortcutSelection {
+            calls.increment()
+            return .init(image: image.attachment, label: "截图")
+        }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.startCount == 1 && !self.viewModel.checkingSelection }
+        XCTAssertEqual(viewModel.context?.image, image.attachment)
+        viewModel.endVoiceAndSend()
+        try await waitUntil { sent.value == 1 && !self.viewModel.isStreaming }
+        XCTAssertEqual(viewModel.messages.first(where: { $0.role == .user })?.parts, [.image(image.attachment), .text("这张图是什么")])
+        XCTAssertEqual(calls.value, 2)
+        XCTAssertNil(viewModel.context)
+    }
+
+    func testPointOnlyImageKeepsVoiceDraftForReviewEvenIfTheFrameWasStable() async throws {
+        let image = try ActionReference(data: makeTiff()).attachment
+        let rect = CGRect(x: 62, y: 54, width: 110, height: 120)
+        let candidate = SelectionProvider.Capture(image: image, label: "点选图片",
+                                                  needsImageReview: true, screenRect: rect)
+        XCTAssertNil(SelectionProvider.Capture(image: image, label: "截图", screenRect: rect).questionHint)
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "读一下内容"
+        viewModel.chatStreamProvider = { _, _ in
+            XCTFail("轮播图可能已更换，不应自动发送")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        viewModel.startShortcutSelection { candidate }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.isRecording && !self.viewModel.checkingSelection }
+        XCTAssertNotNil(viewModel.selectionHint)
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertEqual(viewModel.input, "读一下内容")
+        XCTAssertEqual(viewModel.context?.image, image)
+        viewModel.removeContextImage()
+        XCTAssertNil(viewModel.selectionHint)
+        XCTAssertEqual(viewModel.input, "读一下内容")
+    }
+
+    func testRetargetOnlyHoverAndPreservePendingVoiceDraft() async throws {
+        let image = try ActionReference(data: makeTiff()).attachment
+        let rect = CGRect(x: 12, y: 14, width: 80, height: 90)
+        XCTAssertTrue(viewModel.canRetargetQuestion)
+        for explicit in [
+            SelectionProvider.Capture(text: "选中文字"),
+            .init(image: image, label: "截图", screenRect: rect),
+            .init(image: image, label: "复制的图片", needsImageReview: true),
+            .init(text: "原文", image: image, needsImageReview: true, screenRect: rect)
+        ] {
+            viewModel.context = explicit
+            XCTAssertFalse(viewModel.canRetargetQuestion)
+        }
+        viewModel.context = nil
+        viewModel.voiceAutoSendCheck = { false }
+        viewModel.stageVoiceResult(spoken: "解释一下", captured: .init(image: image, needsImageReview: true, screenRect: rect),
+                                   reachedLimit: false)
+        XCTAssertTrue(viewModel.canRetargetQuestion)
+        viewModel.startShortcutSelection(keepingDraft: true) { .init(failure: .unreadableImage) }
+        await viewModel.finishShortcutTap()
+        XCTAssertEqual(viewModel.input, "解释一下")
+        XCTAssertNil(viewModel.context)
+        XCTAssertNotNil(viewModel.selectionHint)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+    }
+
+    func testQuestionKeyOnOpenPanelAdoptsCopyOnceAndRespectsDeletion() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let selections = PointedSelection(copies: RecentImageCopy(board: board))
+        let spy = MonitorSpy()
+        let controller = ChatPanelController(viewModel: viewModel,
+            voiceEscapeMonitor: makeRetainedMonitor(install: spy.install, remove: spy.remove), selections: selections)
+        Self.retainedControllers.append(controller)
+        viewModel.pasteboard = board
+        viewModel.input = "保留这个问题"
+        board.clearContents()
+        board.setData(makeTiff(), forType: .tiff)
+        controller.chatKeyDown()
+        XCTAssertEqual(viewModel.context?.label, "复制的图片")
+        XCTAssertNotNil(viewModel.context?.image)
+        XCTAssertEqual(viewModel.input, "保留这个问题")
+        viewModel.removeContextImage()
+        controller.hideWindow()
+        controller.chatKeyDown()
+        XCTAssertNil(viewModel.context)
+        controller.hideWindow()
+        XCTAssertEqual(viewModel.input, "保留这个问题")
+        XCTAssertTrue(viewModel.messages.isEmpty)
+    }
+
+    func testFreshImageVoiceReleaseSendsJustTheDisplayedBitmapOnce() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        viewModel.pasteboard = board
+        let recent = RecentImageCopy(board: board)
+        board.clearContents()
+        board.setData(makeTiff(), forType: .tiff)
+        let sent = Counter()
+        viewModel.chatStreamProvider = { _, _ in
+            sent.increment()
+            return AsyncThrowingStream { $0.yield("已收到"); $0.finish() }
+        }
+        fakeVoice.scriptedTranscript = "这里写的是什么"
+        viewModel.voiceAutoSendCheck = { true }
+        viewModel.startShortcutSelection { recent.take() ?? .init(failure: .invalidCopy) }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.isRecording && !self.viewModel.checkingSelection }
+        let image = try XCTUnwrap(viewModel.context?.image)
+        XCTAssertNil(viewModel.context?.screenRect)
+        XCTAssertEqual(viewModel.context?.label, "复制的图片")
+        XCTAssertEqual(sent.value, 0)
+        viewModel.endVoiceAndSend()
+        try await waitUntil { sent.value == 1 && !self.viewModel.isStreaming }
+        XCTAssertEqual(viewModel.messages.first(where: { $0.role == .user })?.parts, [.image(image), .text("这里写的是什么")])
+        XCTAssertNil(recent.take())
+        XCTAssertNil(viewModel.context)
+    }
+
+    func testViewerBitmapArrivingAfterVoiceReleaseKeepsDraftWithoutResending() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        viewModel.pasteboard = board
+        let copies = RecentImageCopy(board: board)
+        let bytes = makeTiff()
+        let snapshot = ClipboardSnapshot(board)
+        board.clearContents()
+        board.setData(Data([1]), forType: .init("test.viewer.format"))
+        let first = board.changeCount
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "帮我看看"
+        viewModel.chatStreamProvider = { _, _ in
+            XCTFail("看图器延迟发布的图片需要核对")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        viewModel.startShortcutSelection {
+            await SelectionProvider.finishActionCopy(using: copies, snapshot: snapshot, firstVersion: first,
+                deadline: Date().addingTimeInterval(0.42), valid: { true })
+        }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.isRecording }
+        viewModel.endVoiceAndSend()
+        board.clearContents()
+        board.setData(bytes, forType: .tiff)
+        try await waitUntil { !self.viewModel.isTranscribing && !self.viewModel.checkingSelection }
+        XCTAssertEqual(viewModel.context?.image, try XCTUnwrap(ImageEncoder.encode(data: bytes)))
+        XCTAssertEqual(viewModel.input, "帮我看看")
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertTrue(viewModel.selectionHint?.contains("核对") == true)
+        XCTAssertNil(copies.take())
+    }
+
+    func testTapThenVoiceInsidePanelRequiresReviewIfClipboardChanged() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        viewModel.pasteboard = board
+        let recent = RecentImageCopy(board: board)
+        board.clearContents()
+        board.setData(makeTiff(), forType: .tiff)
+        viewModel.chatStreamProvider = { _, _ in
+            XCTFail("提问面板中继续说话也要核对原图")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        viewModel.voiceAutoSendCheck = { true }
+        viewModel.startShortcutSelection { recent.take() ?? .init(failure: .invalidCopy) }
+        await viewModel.finishShortcutTap()
+        let preview = try XCTUnwrap(viewModel.context?.image)
+        fakeVoice.scriptedTranscript = "翻译"
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.isRecording }
+        board.clearContents()
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(viewModel.context?.image, preview)
+        XCTAssertNotNil(viewModel.selectionHint)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+    }
+
+    func testClipboardChangesWhileTalkingRequireReviewAndRemovalSurvivesCancel() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        viewModel.pasteboard = board
+        let recent = RecentImageCopy(board: board)
+        board.clearContents()
+        board.setData(makeTiff(), forType: .tiff)
+        viewModel.chatStreamProvider = { _, _ in
+            XCTFail("剪贴板变动后不允许自动发送")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "提取标题"
+        viewModel.startShortcutSelection { recent.take() ?? .init(failure: .invalidCopy) }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.isRecording && !self.viewModel.checkingSelection }
+        let preview = try XCTUnwrap(viewModel.context?.image)
+        board.clearContents()
+        board.setString("第二次复制", forType: .string)
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(viewModel.input, "提取标题")
+        XCTAssertEqual(viewModel.context?.image, preview)
+        XCTAssertTrue(viewModel.selectionHint?.contains("剪贴板") == true)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        viewModel.removeContextImage()
+        viewModel.cancelVoiceSession()
+        XCTAssertNil(viewModel.context)
+    }
+
+    func testAnnotatedAreaGoesDirectlyToVoiceAndCancelDoesNotRestoreIt() async throws {
+        let display = try XCTUnwrap(NSScreen.main)
+        let bitmap = try ActionImage.sample(.readText)
+        let size = CGSize(width: 1800, height: 900)
+        let screen = ScreenshotScreen(screen: display, cgImage: bitmap, image: NSImage(cgImage: bitmap, size: size),
+                                      pixelatedImage: nil, pointSize: size, scale: 2)
+        let bounds = CGRect(x: 24, y: 25, width: 1600, height: 800)
+        let area = bounds.offsetBy(dx: -1800, dy: 0)
+        let mark = ScreenshotAnnotation.rectangle(rect: CGRect(x: 200, y: 200, width: 400, height: 400),
+                                                  ink: .red, lineWidth: 10)
+        let shot = try XCTUnwrap(ScreenshotAnnotationRenderer.renderQuestion(
+            screen: screen, selection: bounds, annotations: [mark], screenRect: area))
+        let image = try XCTUnwrap(shot.image)
+        XCTAssertEqual(image.width, 1024)
+        XCTAssertEqual(image.height, 512)
+        XCTAssertNotEqual(image, ScreenshotAnnotationRenderer.renderQuestion(
+            screen: screen, selection: bounds, annotations: [], screenRect: area)?.image)
+        XCTAssertNil(shot.copyVersion)
+        fakeVoice.scriptedTranscript = "红框里写了什么"
+        viewModel.voiceAutoSendCheck = { false }
+        viewModel.startShortcutSelection { shot }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.isRecording && !self.viewModel.checkingSelection }
+        XCTAssertEqual(viewModel.context?.screenRect, area)
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(viewModel.input, "红框里写了什么")
+        XCTAssertEqual(viewModel.context?.image, image)
+        XCTAssertEqual(viewModel.context?.label, "截图")
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        viewModel.cancelVoiceSession()
+        XCTAssertNil(viewModel.context)
+    }
+
+    func testMissedImageKeepsVoiceDraftWithoutAnUnrelatedRequest() async throws {
+        viewModel.voiceAutoSendCheck = { true }
+        viewModel.chatStreamProvider = { _, _ in
+            XCTFail("未取到图片，不应发送")
+            return AsyncThrowingStream { $0.finish() }
+        }
+        fakeVoice.scriptedTranscript = "帮我分析这张图"
+        viewModel.context = .init(text: "上一轮的材料")
+        viewModel.startShortcutSelection { .init(failure: .timeout) }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.startCount == 1 }
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertEqual(viewModel.input, "帮我分析这张图")
+        XCTAssertTrue(viewModel.selectionHint?.contains("框选") == true)
+        XCTAssertNil(viewModel.context)
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        let image = try XCTUnwrap(ImageEncoder.encode(data: makeTiff()))
+        viewModel.attachScreenshot(image)
+        XCTAssertEqual(viewModel.input, "帮我分析这张图")
+        XCTAssertNil(viewModel.selectionHint)
+        XCTAssertEqual(viewModel.context?.image, image)
+    }
+
+    func testLateImageOrUnverifiedWindowNeverAutoSends() async throws {
+        viewModel.voiceAutoSendCheck = { true }
+        fakeVoice.scriptedTranscript = "看看这里"
+        let image = try XCTUnwrap(ImageEncoder.encode(data: makeTiff()))
+        viewModel.startShortcutSelection {
+            try? await Task.sleep(for: .milliseconds(180))
+            return .init(image: image, label: "点选图片")
+        }
+        viewModel.beginVoice(captureSelection: false)
+        try await waitUntil { self.fakeVoice.startCount == 1 }
+        viewModel.endVoiceAndSend()
+        try await waitUntil { !self.viewModel.isTranscribing }
+        XCTAssertTrue(viewModel.messages.isEmpty)
+        XCTAssertEqual(viewModel.context?.image, image)
+        XCTAssertTrue(viewModel.selectionHint?.contains("核对") == true)
+        viewModel.startShortcutSelection { .init(text: "不应出现", failure: .focusChanged) }
+        await viewModel.finishShortcutTap()
+        XCTAssertNil(viewModel.context)
+        XCTAssertNotNil(viewModel.selectionHint)
+    }
+
+    func testSupersededAndCancelledLookupsCannotRestorePreviousContext() async throws {
+        viewModel.startShortcutSelection {
+            try? await Task.sleep(for: .milliseconds(40))
+            return .init(text: "旧选区")
+        }
+        await Task.yield()
+        viewModel.startShortcutSelection { .init(text: "当前选区") }
+        await viewModel.finishShortcutTap()
+        try await Task.sleep(for: .milliseconds(70))
+        XCTAssertEqual(viewModel.context?.text, "当前选区")
+        viewModel.resetShortcutSelection()
+        XCTAssertNil(viewModel.context)
+        XCTAssertFalse(viewModel.didCheckSelection)
+        viewModel.startShortcutSelection { .init(failure: .screenPermission) }
+        await viewModel.finishShortcutTap()
+        XCTAssertTrue(viewModel.selectionHint?.contains("屏幕录制") == true)
+        viewModel.resetShortcutSelection()
+        XCTAssertNil(viewModel.selectionHint)
+    }
+
+    func testLastClickBelongsToOneAppAndExpires() async {
+        let selection = PointedSelection()
+        let click = PointedSelection.Click(pid: 1, windowID: 3, point: CGPoint(x: 214, y: 156), right: true, time: 20)
+        selection.record(click)
+        XCTAssertEqual(selection.click(for: 1, now: 22), click)
+        XCTAssertNil(selection.click(for: 2, now: 22))
+        XCTAssertNil(selection.click(for: 1, now: 19))
+        XCTAssertNil(selection.click(for: 1, now: 33))
+        selection.clear()
+        XCTAssertNil(selection.click(for: 1, now: 21))
+    }
+
+    func testPointedImageClipsToWindowViewportAndActualClick() {
+        let frame = CGRect(x: -700, y: 50, width: 540, height: 490)
+        let window = CGRect(x: -660, y: 40, width: 620, height: 640)
+        let area = CGRect(x: -660, y: 134, width: 620, height: 312)
+        let p = CGPoint(x: -430, y: 234)
+        XCTAssertEqual(ImageHit.bounded(frame, at: p, in: window, viewport: area),
+                       CGRect(x: -660, y: 134, width: 500, height: 312))
+        XCTAssertNil(ImageHit.bounded(frame, at: .zero, in: window, viewport: nil))
+        XCTAssertNil(ImageHit.bounded(frame, at: .init(x: -430, y: 120), in: window, viewport: area))
+        let icon = CGRect(x: -440, y: 220, width: 32, height: 32)
+        XCTAssertEqual(ImageHit.bounded(icon, at: p, in: window, viewport: nil), icon)
+        XCTAssertNil(ImageHit.bounded(frame, at: p, in: window, viewport: .zero))
+    }
+
+    func testScreenshotOverridesClickOnlyWhileFreshAndUnchanged() async throws {
+        let selection = PointedSelection()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); selection.clear() }
+        let data = makeTiff()
+        board.setData(data, forType: .tiff)
+        ClipboardImageProvenance.noteWrite(to: board, label: "截图")
+        let ticket = try XCTUnwrap(ClipboardImageProvenance.ticket(on: board))
+        selection.record(.init(pid: 1, windowID: 2, point: .zero, right: false, time: 10))
+        selection.recordScreenshot(ticket: ticket, on: board, now: 12)
+        XCTAssertNil(selection.click(for: 1, now: 13))
+        XCTAssertEqual(selection.consumeScreenshot(on: board, now: 14)?.label, "截图")
+        XCTAssertNil(selection.consumeScreenshot(on: board, now: 15))
+        selection.recordScreenshot(ticket: ticket, on: board, now: 12)
+        board.clearContents()
+        board.setData(data, forType: .tiff)
+        XCTAssertNil(selection.consumeScreenshot(on: board, now: 13))
+        selection.recordScreenshot(data: data, on: board, now: 12)
+        XCTAssertNil(selection.consumeScreenshot(on: board, now: 43))
+        selection.recordScreenshot(data: data, on: board, now: 12)
+        XCTAssertEqual(selection.consumeScreenshot(on: board, now: 13)?.actionReference?.data, data)
     }
 
     // MARK: - #14 只采用 KoK 自己刚写进剪贴板的图片

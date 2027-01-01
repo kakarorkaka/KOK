@@ -281,7 +281,7 @@ final class VoiceActionRuntimeTests: XCTestCase {
                 _ = try await runtime.build("合成需求", config: config)
                 XCTFail("不可用服务不应发起生成")
             } catch {
-                XCTAssertEqual(error.localizedDescription, "请先在「服务」选择可用的提问服务。")
+                XCTAssertEqual(error.localizedDescription, "请先在「AI 服务」选择可用的提问服务。")
             }
         }
 
@@ -650,7 +650,7 @@ final class VoiceActionRuntimeTests: XCTestCase {
                 _ = try await runtime.process("明天给张三回电话", plan: makePlan(isTodo: true), config: config)
                 XCTFail("待办提取不应在服务不可用时发起请求")
             } catch {
-                XCTAssertEqual(error.localizedDescription, "请先在「服务」选择可用的提问服务。")
+                XCTAssertEqual(error.localizedDescription, "请先在「AI 服务」选择可用的提问服务。")
             }
         }
         XCTAssertTrue(recorder.requests.isEmpty)

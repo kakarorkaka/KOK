@@ -8,5 +8,14 @@ nonisolated enum KoKStorage {
         identifier == creatorPreviewID ? "KoK-CreatorPreview" : "KoK"
     }
 
+    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        || NSClassFromString("XCTestCase") != nil
     static var folder: String { folder(for: Bundle.main.bundleIdentifier) }
+
+    private static let fixtureDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KoK-Tests-\(UUID().uuidString)", isDirectory: true)
+
+    static func directory(in base: URL) -> URL {
+        isTesting ? fixtureDirectory : base.appendingPathComponent(folder, isDirectory: true)
+    }
 }

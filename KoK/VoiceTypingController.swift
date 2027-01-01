@@ -20,8 +20,9 @@ import SwiftUI
 final class VoiceTypingController {
     static let shared = VoiceTypingController()
 
-    /// Fn 的两种触发方式：点按开关或按住说话。
+    /// 智能模式的长按由提问面板接管，听写始终沿用点按开关。
     enum FnMode: String, CaseIterable, Identifiable {
+        case smart
         case toggle
         case hold
 
@@ -29,8 +30,9 @@ final class VoiceTypingController {
 
         var title: String {
             switch self {
-            case .toggle: return "点按开始 / 再按结束"
-            case .hold: return "按住说话"
+            case .smart: return "点按听写 · 按住问 AI"
+            case .toggle: return "仅点按听写"
+            case .hold: return "仅按住听写"
             }
         }
     }
@@ -57,6 +59,7 @@ final class VoiceTypingController {
     private var preparingHUDTask: Task<Void, Never>?
     private var isPressed = false
     private var targetApp: NSRunningApplication?
+    private var practiceID: UUID?
     private var caretTask: Task<DictationFocus, Never>?
     private var initialInputCounts: [UInt32] = []
 
@@ -109,7 +112,7 @@ final class VoiceTypingController {
     }
 
     private var fnMode: FnMode {
-        FnMode(rawValue: Self.storedModeRawValue) ?? .toggle
+        FnMode.resolve(Self.storedModeRawValue, for: VoiceShortcutManager.shared.shortcut)
     }
 
     // MARK: - 热键
@@ -170,7 +173,8 @@ final class VoiceTypingController {
         // 焦点读取可能被来源应用阻塞，与准备录音并行，不能拖慢首字。
         let pid = target.processIdentifier
         initialInputCounts = Self.inputCounts()
-        let readsCaret = action == nil || action?.plan.delivery == .insert
+        practiceID = action == nil && pid == ProcessInfo.processInfo.processIdentifier ? VoicePractice.shared.focusedID : nil
+        let readsCaret = practiceID == nil && (action == nil || action?.plan.delivery == .insert)
         caretTask = readsCaret ? Task.detached(priority: .userInitiated) { DictationFocus.read(pid: pid) } : nil
         model.targetAppName = target.localizedName ?? "当前 App"
         model.message = ""
@@ -179,7 +183,7 @@ final class VoiceTypingController {
         model.phase = Self.initialPhase(needsPermission: VoiceInputService.needsPermission)
         isPressed = true
         recordingStartedAt = nil
-        let isToggle = action == nil && fnMode == .toggle
+        let isToggle = action == nil && fnMode != .hold
         let triggerLabel = triggerName
         let escapeHint = Permissions.accessibilityTrusted ? " · Esc 取消" : ""
         model.finishHint = (isToggle ? "再按 \(triggerLabel) 结束" : "松开后插入光标") + escapeHint
@@ -276,11 +280,24 @@ final class VoiceTypingController {
     // MARK: - Fn 入口
     // Fn 是单独监听的，按键的按下/松开最终都会落到这里。
 
-    func voiceShortcutDown() {
-        if model.phase == .done || model.phase == .failed {
-            resetTask?.cancel()
-            resetToIdle()
+    /// 打断上一次结束提示，不能中断一个仍在处理的动作。
+    func prepareForFnPress() -> Bool {
+        if model.phase == .done || model.phase == .failed { resetToIdle() }
+        return activeAction == nil && model.phase != .inserting
+    }
+
+    /// 第二次按键松开时，上一轮可能刚好完成。只允许结束，不能重新开录。
+    func finishFnDictation() {
+        guard activeAction == nil else { return }
+        switch model.phase {
+        case .requestingPermission, .preparing, .listening: endSession()
+        case .transcribing, .polishing: cancel()
+        case .idle, .inserting, .done, .failed: break
         }
+    }
+
+    func voiceShortcutDown() {
+        if model.phase == .done || model.phase == .failed { resetToIdle() }
         guard activeAction == nil else { return }
         // 转写 / 整理期间再按一次快捷键 = 收回这次听写，不插入、不写历史。
         if model.phase == .transcribing || model.phase == .polishing {
@@ -288,7 +305,7 @@ final class VoiceTypingController {
             return
         }
         switch fnMode {
-        case .toggle:
+        case .smart, .toggle:
             if model.phase == .idle, finalizeTask == nil {
                 beginSession()
             } else if isPressed,
@@ -332,6 +349,7 @@ final class VoiceTypingController {
         stopMaxDurationTimer()
 
         let target = targetApp
+        let practice = practiceID
         let caret = caretTask
         let start = startTask
         let releaseAt = Date()
@@ -544,6 +562,13 @@ final class VoiceTypingController {
                     self.fallback(finalText, message: "服务发生变化，结果\(action)，请重新核对动作。")
                     return
                 }
+            }
+            if let practice {
+                // Never paste into a new target after leaving the practice field.
+                self.escapeMonitor.stop()
+                if NSApp.isActive { VoicePractice.shared.deliver(finalText, to: practice) }
+                self.resetAfterPreview()
+                return
             }
             VoiceHistoryStore.shared.add(
                 text: finalText,
@@ -758,8 +783,20 @@ final class VoiceTypingController {
         model.finishHint = "按 \(triggerName) 重试"
         stopMaxDurationTimer()
         escapeMonitor.stop()
-        if !hud.isVisible { hud.show() }
-        hud.hide(after: 1.8)
+        if VoiceQuotaRecovery.isExhausted(message) {
+            hud.hide()
+            StatusToast.shared.show(
+                message: "内置语音额度已用完",
+                systemImage: "mic.slash.fill", tint: KOKColor.warning,
+                actions: [
+                    .init(title: "使用系统识别") { VoiceQuotaRecovery.useSystem() },
+                    .init(title: "查看额度") { ChatPanelController.shared.onOpenSettings?(.models) }
+                ]
+            )
+        } else {
+            if !hud.isVisible { hud.show() }
+            hud.hide(after: 1.8)
+        }
         scheduleReset(after: 2.0)
     }
 
@@ -796,6 +833,7 @@ final class VoiceTypingController {
         model.targetAppName = ""
         model.finishHint = ""
         targetApp = nil
+        practiceID = nil
         caretTask?.cancel()
         caretTask = nil
         recordingStartedAt = nil
@@ -827,6 +865,7 @@ final class VoiceTypingController {
 
         isPressed = false
         targetApp = nil
+        practiceID = nil
         caretTask?.cancel()
         caretTask = nil
         recordingStartedAt = nil
@@ -843,6 +882,11 @@ final class VoiceTypingController {
         message: String,
         needsAccessibility: Bool = false
     ) {
+        if let practiceID {
+            if NSApp.isActive { VoicePractice.shared.deliver(text, to: practiceID) }
+            fail("练习中断，请核对部分转写")
+            return
+        }
         model.phase = .failed
         model.message = message
         model.finishHint = "请在 KoK 中核对文字"
@@ -872,6 +916,8 @@ final class VoiceTypingController {
 
     private func resetToIdle() {
         guard finalizeTask == nil else { return }
+        resetTask?.cancel()
+        resetTask = nil
         cancelPreparingHUDTask()
         stopMaxDurationTimer()
         activeAction = nil
@@ -880,6 +926,7 @@ final class VoiceTypingController {
         model.targetAppName = ""
         model.finishHint = ""
         targetApp = nil
+        practiceID = nil
         caretTask?.cancel()
         caretTask = nil
         isPressed = false

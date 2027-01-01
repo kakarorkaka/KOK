@@ -83,7 +83,7 @@
                                 </Grid.RowDefinitions>
                                 <StackPanel Grid.Row="0" Margin="14,0,12,14">
                                     <TextBlock Text="KoK" FontSize="20" FontWeight="SemiBold"/>
-                                    <TextBlock Text="设置" Style="{StaticResource KoKCaption}" FontSize="12"
+                                    <TextBlock Text="AI where you work" Style="{StaticResource KoKCaption}" FontSize="12"
                                                Margin="1,2,0,0"/>
                                 </StackPanel>
                                 <TabPanel Grid.Row="1" IsItemsHost="True" VerticalAlignment="Top"
@@ -117,8 +117,256 @@
 
         <TabControl x:Name="Sections" Grid.Row="0" Style="{StaticResource NavTabControl}" SelectionChanged="SectionChanged">
 
+            <TabItem x:Name="InteractionSection" Header="交互与上下文" Tag="&#xE80F;" Style="{StaticResource NavTabItem}">
+                <StackPanel Margin="0,4,0,8">
+                    <Border Style="{StaticResource KoKCard}" Background="{StaticResource KoKAccentBrush}" Padding="22,20">
+                        <StackPanel>
+                            <TextBlock Text="让 AI 留在你工作的地方" Foreground="White" FontSize="22" FontWeight="SemiBold"/>
+                            <TextBlock Text="点按听写，按住说出要求。常用的要求可以保存为自己的动作。"
+                                       Foreground="#D9DBDF" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                            <Button Content="管理我的动作" Click="Manage_Click" HorizontalAlignment="Left"
+                                    Style="{StaticResource KoKSecondaryButton}" Margin="0,16,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,12,0,0">
+                        <StackPanel>
+                            <DockPanel>
+                                <ComboBox x:Name="VoiceTriggerBox" DockPanel.Dock="Right" Width="154" AutomationProperties.Name="语音键">
+                                    <ComboBoxItem Content="关闭"/>
+                                    <ComboBoxItem Content="右 Ctrl"/>
+                                    <ComboBoxItem Content="左 Ctrl"/>
+                                </ComboBox>
+                                <TextBlock Text="语音键" Style="{StaticResource KoKSectionTitle}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Text="点按一次开始听写，再按一次写入原来的输入框。听写不会附带选区。"
+                                       Margin="0,12,0,0" Style="{StaticResource KoKHintText}"/>
+                            <TextBlock Text="复制图片、选中文字或指向图片，按住 0.3 秒后说出要求，松开结束。Esc 取消。"
+                                       Margin="0,4,0,0" Style="{StaticResource KoKHintText}"/>
+                            <TextBlock x:Name="FirstRunHint" Style="{StaticResource KoKHintText}" Margin="0,10,0,0"
+                                       Text="保存后启用所选语音键。默认识别会将录音直传腾讯云，可在「语音与听写」改为系统识别。"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="提问时带入的内容" Style="{StaticResource KoKSectionTitle}"/>
+                            <CheckBox x:Name="CopiedBox" Content="优先带入启动后新复制的单张图片，每次复制只带入一次" Margin="0,14,0,0"/>
+                            <CheckBox x:Name="PointedBox" Content="没有新图片和文字选区时，尝试截取鼠标指向的图片" Margin="0,10,0,0"/>
+                            <TextBlock Text="按住语音键或使用提问快捷键时才读取。可用系统截图工具复制图片，也可在提问框点「框选补图」。图片核对后再发送。"
+                                       Margin="0,10,0,0" Style="{StaticResource KoKHintText}"/>
+                            <CheckBox x:Name="AutoSendBox" Content="语音指令或提问结束后自动发送文字和选区" Margin="0,14,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+
+            <!-- 动作 -->
+            <TabItem Header="动作" Tag="&#xE945;" Style="{StaticResource NavTabItem}">
+                <StackPanel Margin="0,4,0,8">
+                    <Border Style="{StaticResource KoKCard}" Padding="20">
+                        <StackPanel>
+                            <TextBlock Text="选中文本后运行动作" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,6,0,14"
+                                       Text="选中文字，打开动作菜单。点击动作会将原文和要求交给当前提问服务，可能消耗额度。独立动作快捷键会直接发送已核实的选区。"/>
+                            <WrapPanel>
+                                <Button Content="管理动作和模板" Click="Manage_Click"
+                                        Style="{StaticResource KoKPrimaryButton}" Margin="0,0,8,6"/>
+                                <Button Content="打开示例" Click="Example_Click"
+                                        Style="{StaticResource KoKSecondaryButton}" Margin="0,0,0,6"/>
+                            </WrapPanel>
+                            <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,14,0,12"/>
+                            <TextBlock Style="{StaticResource KoKHintText}"
+                                       Text="打开示例不会读取选区或发送请求。用语音说出原文或临时要求时，只填入草稿。导入的动作先停用，核对要求后再启用。"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="动作菜单快捷键（可选）" Style="{StaticResource KoKSectionTitle}"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
+                                       Text="点击输入框后按下组合键，例如 Ctrl+Shift+J。退格清除，留空仅用托盘打开。点保存后生效。"/>
+                            <TextBox x:Name="MenuKeyBox" Width="260" HorizontalAlignment="Left"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem x:Name="VoiceSection" Header="语音与听写" Tag="&#xE720;" Style="{StaticResource NavTabItem}">
+                <StackPanel Margin="0,4,0,8">
+                    <Border Style="{StaticResource KoKCard}" Padding="20">
+                        <StackPanel>
+                            <TextBlock Text="语音输入与识别" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
+                            <CheckBox x:Name="PolishBox" Content="使用 AI 整理听写" Margin="0,14,0,0"/>
+                            <ComboBox x:Name="PolishLevelBox" AutomationProperties.Name="听写整理程度" Width="320" HorizontalAlignment="Left"
+                                      IsEnabled="{Binding IsChecked, ElementName=PolishBox}" Margin="24,8,0,0">
+                                <ComboBoxItem Content="轻度 · 校正口误与标点"/>
+                                <ComboBoxItem Content="标准 · 减少重复，保留语气"/>
+                                <ComboBoxItem Content="正式 · 整理成书面表达"/>
+                            </ComboBox>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="26,5,0,4"
+                                       Text="开启后，转写文字将发送到当前提问引擎，可能消耗额度。超时或检测到数字变化时保留原文。"/>
+                            <CheckBox x:Name="KeepDictationsBox"
+                                      Content="在本机保留最近 100 条听写文字（不含提问和动作口述）" Margin="0,10,0,0"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="26,3,0,0"
+                                       Text="默认关闭。关闭后不再新增，已有记录可在「翻译与听写历史 → 听写」中清空。"/>
+
+                            <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,14,0,14"/>
+                            <TextBlock Text="语音识别引擎" Style="{StaticResource FieldLabel}"/>
+                            <ComboBox x:Name="VoiceRecognitionEngineBox" Width="320" HorizontalAlignment="Left"
+                                      DisplayMemberPath="Display"
+                                      SelectionChanged="VoiceRecognitionEngineBox_SelectionChanged"/>
+                            <TextBlock x:Name="VoiceRecognitionEngineHint" Style="{StaticResource KoKHintText}"
+                                       Margin="0,6,0,0"/>
+
+                            <TextBlock Text="个人热词（混元识别，可选）" Style="{StaticResource FieldLabel}"
+                                       Margin="0,14,0,5"/>
+                            <TextBox x:Name="VoiceTermsBox" AcceptsReturn="True" Height="76" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,6,0,0"
+                                       Text="每行一词，最多 128 词。使用混元时热词会发送至腾讯云，内置模式还会发给 KoK 签名服务。请勿填写敏感信息。系统识别不使用此词表。"/>
+
+                            <StackPanel x:Name="TencentAsrCredentialsPanel" Margin="0,12,0,0">
+                                <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,0,0,12"/>
+                                <TextBlock Style="{StaticResource KoKHintText}"
+                                           Text="请先开通 Hy-ASR，按需授权子账号。大模型 2.0 按量计费，凭证由当前 Windows 账户加密保存在本机。"/>
+                                <TextBlock Text="腾讯云 AppID" Style="{StaticResource FieldLabel}" Margin="0,12,0,5"/>
+                                <TextBox x:Name="TencentAsrAppIdBox" Width="320" HorizontalAlignment="Left"/>
+                                <TextBlock Text="SecretID" Style="{StaticResource FieldLabel}" Margin="0,10,0,5"/>
+                                <TextBox x:Name="TencentAsrSecretIdBox" Width="320" HorizontalAlignment="Left"/>
+                                <TextBlock Text="SecretKey" Style="{StaticResource FieldLabel}" Margin="0,10,0,5"/>
+                                <PasswordBox x:Name="TencentAsrSecretKeyBox" AutomationProperties.Name="腾讯云 SecretKey" Width="320" HorizontalAlignment="Left"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="VoiceLanguagePanel" Margin="0,14,0,0">
+                                <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,0,0,12"/>
+                                <TextBlock Text="语音识别语言" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox x:Name="VoiceLanguageBox" Width="320" HorizontalAlignment="Left"
+                                          DisplayMemberPath="DisplayName"/>
+                                <TextBlock x:Name="VoiceLanguageHint" Style="{StaticResource KoKHintText}"
+                                           Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                </StackPanel>
+            </TabItem>
+
+            <!-- 提示词 -->
+            <TabItem Header="提示词" Tag="&#xE70F;" Style="{StaticResource NavTabItem}">
+                <StackPanel Margin="0,4,0,8">
+                    <Border Style="{StaticResource KoKCard}" Padding="20">
+                        <StackPanel>
+                            <TextBlock Text="翻译提示词" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
+                                       Text="留空使用内置默认值。支持 {{TARGET_LANG}} 和 {{SOURCE_LANG}}。"/>
+                            <TextBox x:Name="TranslationPromptBox" AcceptsReturn="True"
+                                     TextWrapping="Wrap" Height="190"
+                                     VerticalScrollBarVisibility="Auto"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="提问提示词" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
+                                       Text="留空使用内置默认值。"/>
+                            <TextBox x:Name="ChatPromptBox" AcceptsReturn="True"
+                                     TextWrapping="Wrap" Height="170"
+                                     VerticalScrollBarVisibility="Auto"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+
+            <!-- 快捷键 -->
+            <TabItem x:Name="HotkeySection" Header="快捷键与启动" Tag="&#xE765;" Style="{StaticResource NavTabItem}">
+                <StackPanel Margin="0,4,0,8">
+                    <Border Style="{StaticResource KoKCard}" Padding="20">
+                        <StackPanel>
+                            <TextBlock Text="全局快捷键" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
+                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,14"
+                                       Text="点击输入框后按下组合键，或输入名称。支持 Ctrl / Alt / Shift / Win + 字母、数字或 F1-F12。"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="翻译选中文字" Style="{StaticResource FieldLabel}"
+                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <TextBox x:Name="TranslateHotkeyBox" Grid.Column="1" Width="240"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="打开提问（自动带入上下文）" Style="{StaticResource FieldLabel}"
+                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <TextBox x:Name="AskHotkeyBox" Grid.Column="1" Width="240"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="语音输入（按一次开始，再按一次结束并插入光标）"
+                                           Style="{StaticResource FieldLabel}"
+                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <TextBox x:Name="VoiceInputHotkeyBox" Grid.Column="1" Width="240"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="语音提问（按一次开始，再按一次结束）"
+                                           Style="{StaticResource FieldLabel}"
+                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <TextBox x:Name="VoiceAskHotkeyBox" Grid.Column="1" Width="240"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,4,0,12"/>
+                            <TextBlock Style="{StaticResource KoKHintText}"
+                                       Text="保存时会立即重新注册快捷键；如果某个组合已被其他程序占用，会提示并保留原来的组合。"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="启动" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
+                            <CheckBox x:Name="LaunchAtLoginBox" Content="开机时自动启动 KoK（当前用户）"
+                                      Margin="0,12,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
+                        <Expander x:Name="AdvancedSection" Header="高级" FontSize="14"
+                                  HorizontalContentAlignment="Stretch">
+                            <StackPanel Margin="0,14,0,0">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="打开截图工具" Click="AdvancedCapture_Click"
+                                            Style="{StaticResource KoKSecondaryButton}"/>
+                                    <TextBlock Text="截图工具" VerticalAlignment="Center" Style="{StaticResource KoKSectionTitle}"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource KoKHintText}" Margin="0,7,0,12"
+                                           Text="需要标注、长截图、保存 PNG 或识别翻译时，可在这里打开。只需给问题附图时，点提问框内的「框选补图」。"/>
+                                <DockPanel>
+                                    <Button Content="清除" DockPanel.Dock="Right" Click="ClearScreenshotKey_Click"
+                                            Style="{StaticResource KoKGhostButton}" Margin="6,0,0,0"/>
+                                    <TextBox x:Name="ScreenshotHotkeyBox" DockPanel.Dock="Right" Width="174"
+                                             AutomationProperties.Name="高级截图快捷键（可选）"/>
+                                    <TextBlock Text="独立快捷键（可选）" VerticalAlignment="Center" Style="{StaticResource FieldLabel}"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource KoKHintText}" Margin="0,6,0,0"
+                                           Text="留空不占用系统快捷键。升级后保留原有组合，可清除后保存。"/>
+                            </StackPanel>
+                        </Expander>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+
             <!-- 服务 -->
-            <TabItem Header="服务" Tag="&#xE713;" Style="{StaticResource NavTabItem}">
+            <TabItem x:Name="ServicesSection" Header="模型与服务" Tag="&#xE713;" Style="{StaticResource NavTabItem}">
                 <Grid Margin="0,4,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="256"/>
@@ -129,7 +377,7 @@
                         <StackPanel>
                             <TextBlock Text="服务商" Style="{StaticResource KoKSectionTitle}"/>
                             <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
-                                       Text="内置服务免配置；自定义服务商可设置名称、地址、密钥和模型。"/>
+                                       Text="内置服务免配置。也可以添加自己的服务商和模型。"/>
                             <ListBox x:Name="ProviderListBox" DisplayMemberPath="Name"
                                      SelectionChanged="ProviderListBox_SelectionChanged"
                                      Background="Transparent" BorderThickness="0" Padding="0"
@@ -181,186 +429,48 @@
                 </Grid>
             </TabItem>
 
-            <!-- 动作 -->
-            <TabItem Header="动作" Tag="&#xE945;" Style="{StaticResource NavTabItem}">
+            <TabItem x:Name="PlanSection" Header="套餐与用量" Tag="&#xE8C7;" Style="{StaticResource NavTabItem}">
                 <StackPanel Margin="0,4,0,8">
-                    <Border Style="{StaticResource KoKCard}" Padding="20">
+                    <Border Style="{StaticResource KoKCard}" Padding="22">
                         <StackPanel>
-                            <TextBlock Text="选中文本后运行动作" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,6,0,14"
-                                       Text="选中文字，打开动作菜单。点击动作会将原文和要求交给当前提问服务，可能消耗额度。独立动作快捷键会直接发送已核实的选区。"/>
-                            <WrapPanel>
-                                <Button Content="管理动作和模板" Click="Manage_Click"
-                                        Style="{StaticResource KoKPrimaryButton}" Margin="0,0,8,6"/>
-                                <Button Content="打开示例" Click="Example_Click"
-                                        Style="{StaticResource KoKSecondaryButton}" Margin="0,0,0,6"/>
-                            </WrapPanel>
-                            <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,14,0,12"/>
-                            <TextBlock Style="{StaticResource KoKHintText}"
-                                       Text="打开示例不会读取选区或发送请求。用语音说出原文或临时要求时，只填入草稿。导入的动作先停用，核对要求后再启用。"/>
+                            <DockPanel>
+                                <Button x:Name="UsageButton" Content="刷新额度" Click="RefreshUsage_Click"
+                                        Style="{StaticResource KoKSecondaryButton}" DockPanel.Dock="Right"/>
+                                <TextBlock x:Name="PlanTitle" Text="KoK 内置服务" VerticalAlignment="Center"
+                                           FontSize="20" Style="{StaticResource KoKSectionTitle}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="PlanPeriod" Style="{StaticResource KoKHintText}" Margin="0,6,0,14"
+                                       Text="刷新后查看本机权益，不涉及自定义服务的账单。"/>
+                            <UniformGrid Columns="2">
+                                <Border CornerRadius="8" Background="{StaticResource KoKSubtleBrush}" Padding="16" Margin="0,0,5,0">
+                                    <StackPanel>
+                                        <TextBlock Text="AI 请求剩余" Style="{StaticResource KoKCaption}"/>
+                                        <TextBlock x:Name="ChatCredit" Text="—" Style="{StaticResource KoKSectionTitle}" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border CornerRadius="8" Background="{StaticResource KoKSubtleBrush}" Padding="16" Margin="5,0,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="语音识别剩余" Style="{StaticResource KoKCaption}"/>
+                                        <TextBlock x:Name="AsrCredit" Text="—" Style="{StaticResource KoKSectionTitle}" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
                         </StackPanel>
                     </Border>
-
-                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
+                    <Border Style="{StaticResource KoKCard}" Padding="22" Margin="0,12,0,0">
                         <StackPanel>
-                            <TextBlock Text="动作菜单快捷键（可选）" Style="{StaticResource KoKSectionTitle}"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
-                                       Text="点击输入框后按下组合键，例如 Ctrl+Shift+J。退格清除，留空仅用托盘打开。点保存后生效。"/>
-                            <TextBox x:Name="MenuKeyBox" Width="260" HorizontalAlignment="Left"/>
+                            <TextBlock Text="兑换 Pro" Style="{StaticResource KoKSectionTitle}"/>
+                            <TextBlock Text="兑换后权益绑定到本机的 KoK 安装。请保留本机配置，兑换码只可使用一次。"
+                                       Style="{StaticResource KoKHintText}" Margin="0,7,0,12"/>
+                            <DockPanel>
+                                <Button x:Name="RedeemButton" Content="立即兑换" Click="Redeem_Click" Margin="10,0,0,0"
+                                        Style="{StaticResource KoKPrimaryButton}" DockPanel.Dock="Right"/>
+                                <PasswordBox x:Name="CodeBox" MaxLength="128" AutomationProperties.Name="Pro 兑换码"/>
+                            </DockPanel>
+                            <TextBlock x:Name="PlanStatus" Style="{StaticResource KoKHintText}" Margin="0,10,0,0"
+                                       AutomationProperties.LiveSetting="Polite"/>
                         </StackPanel>
                     </Border>
-                </StackPanel>
-            </TabItem>
-
-            <!-- 提示词 -->
-            <TabItem Header="提示词" Tag="&#xE70F;" Style="{StaticResource NavTabItem}">
-                <StackPanel Margin="0,4,0,8">
-                    <Border Style="{StaticResource KoKCard}" Padding="20">
-                        <StackPanel>
-                            <TextBlock Text="翻译提示词" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
-                                       Text="留空使用内置默认值。支持 {{TARGET_LANG}} 和 {{SOURCE_LANG}}。"/>
-                            <TextBox x:Name="TranslationPromptBox" AcceptsReturn="True"
-                                     TextWrapping="Wrap" Height="190"
-                                     VerticalScrollBarVisibility="Auto"/>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
-                        <StackPanel>
-                            <TextBlock Text="提问提示词" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,10"
-                                       Text="留空使用内置默认值。"/>
-                            <TextBox x:Name="ChatPromptBox" AcceptsReturn="True"
-                                     TextWrapping="Wrap" Height="170"
-                                     VerticalScrollBarVisibility="Auto"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </TabItem>
-
-            <!-- 快捷键 -->
-            <TabItem Header="快捷键与启动" Tag="&#xE765;" Style="{StaticResource NavTabItem}">
-                <StackPanel Margin="0,4,0,8">
-                    <Border Style="{StaticResource KoKCard}" Padding="20">
-                        <StackPanel>
-                            <TextBlock Text="全局快捷键" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,5,0,14"
-                                       Text="点击输入框后按下组合键，或输入名称。支持 Ctrl / Alt / Shift / Win + 字母、数字或 F1-F12。"/>
-
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="翻译选中文字" Style="{StaticResource FieldLabel}"
-                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="TranslateHotkeyBox" Grid.Column="1" Width="240"/>
-                            </Grid>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="打开提问（会带入选区）" Style="{StaticResource FieldLabel}"
-                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="AskHotkeyBox" Grid.Column="1" Width="240"/>
-                            </Grid>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="语音输入（按一次开始，再按一次结束并插入光标）"
-                                           Style="{StaticResource FieldLabel}"
-                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="VoiceInputHotkeyBox" Grid.Column="1" Width="240"/>
-                            </Grid>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="语音提问（按一次开始，再按一次结束）"
-                                           Style="{StaticResource FieldLabel}"
-                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="VoiceAskHotkeyBox" Grid.Column="1" Width="240"/>
-                            </Grid>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="截图 / 长截图 / 图片文字翻译" Style="{StaticResource FieldLabel}"
-                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="ScreenshotHotkeyBox" Grid.Column="1" Width="240"/>
-                            </Grid>
-
-                            <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,4,0,12"/>
-                            <TextBlock Style="{StaticResource KoKHintText}"
-                                       Text="保存时会立即重新注册快捷键；如果某个组合已被其他程序占用，会提示并保留原来的组合。"/>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource KoKCard}" Padding="20" Margin="0,14,0,0">
-                        <StackPanel>
-                            <TextBlock Text="启动" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
-                            <CheckBox x:Name="LaunchAtLoginBox" Content="开机时自动启动 KoK（当前用户）"
-                                      Margin="0,12,0,0"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </TabItem>
-
-            <TabItem x:Name="VoiceSection" Header="语音与听写" Tag="&#xE720;" Style="{StaticResource NavTabItem}">
-                <StackPanel Margin="0,4,0,8">
-                    <Border Style="{StaticResource KoKCard}" Padding="20">
-                        <StackPanel>
-                            <TextBlock Text="语音输入与识别" Style="{StaticResource KoKSectionTitle}" FontSize="15"/>
-                            <CheckBox x:Name="AutoSendBox" Content="语音提问结束后自动发送" Margin="0,12,0,0"/>
-                            <CheckBox x:Name="KeepDictationsBox"
-                                      Content="在本机保留最近 100 条听写文字（不含提问和动作口述）" Margin="0,10,0,0"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="26,3,0,0"
-                                       Text="默认关闭。关闭后不再新增，已有记录可在「翻译与听写历史 → 听写」中清空。"/>
-
-                            <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,14,0,14"/>
-                            <TextBlock Text="语音识别引擎" Style="{StaticResource FieldLabel}"/>
-                            <ComboBox x:Name="VoiceRecognitionEngineBox" Width="320" HorizontalAlignment="Left"
-                                      DisplayMemberPath="Display"
-                                      SelectionChanged="VoiceRecognitionEngineBox_SelectionChanged"/>
-                            <TextBlock x:Name="VoiceRecognitionEngineHint" Style="{StaticResource KoKHintText}"
-                                       Margin="0,6,0,0"/>
-
-                            <TextBlock Text="个人热词（混元识别，可选）" Style="{StaticResource FieldLabel}"
-                                       Margin="0,14,0,5"/>
-                            <TextBox x:Name="VoiceTermsBox" AcceptsReturn="True" Height="76" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"/>
-                            <TextBlock Style="{StaticResource KoKHintText}" Margin="0,6,0,0"
-                                       Text="每行一词，最多 128 词。使用混元时热词会发送至腾讯云，内置模式还会发给 KoK 签名服务。请勿填写敏感信息。系统识别不使用此词表。"/>
-
-                            <StackPanel x:Name="TencentAsrCredentialsPanel" Margin="0,12,0,0">
-                                <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,0,0,12"/>
-                                <TextBlock Style="{StaticResource KoKHintText}"
-                                           Text="使用自己的腾讯云凭证：需要开通 Hy-ASR 并给子账号授予 QcloudASRFullAccess；大模型 2.0 按量计费。凭证只保存在本机设置文件。"/>
-                                <TextBlock Text="腾讯云 AppID" Style="{StaticResource FieldLabel}" Margin="0,12,0,5"/>
-                                <TextBox x:Name="TencentAsrAppIdBox" Width="320" HorizontalAlignment="Left"/>
-                                <TextBlock Text="SecretID" Style="{StaticResource FieldLabel}" Margin="0,10,0,5"/>
-                                <TextBox x:Name="TencentAsrSecretIdBox" Width="320" HorizontalAlignment="Left"/>
-                                <TextBlock Text="SecretKey" Style="{StaticResource FieldLabel}" Margin="0,10,0,5"/>
-                                <TextBox x:Name="TencentAsrSecretKeyBox" Width="320" HorizontalAlignment="Left"/>
-                            </StackPanel>
-
-                            <StackPanel x:Name="VoiceLanguagePanel" Margin="0,14,0,0">
-                                <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,0,0,12"/>
-                                <TextBlock Text="语音识别语言" Style="{StaticResource FieldLabel}"/>
-                                <ComboBox x:Name="VoiceLanguageBox" Width="320" HorizontalAlignment="Left"
-                                          DisplayMemberPath="DisplayName"/>
-                                <TextBlock x:Name="VoiceLanguageHint" Style="{StaticResource KoKHintText}"
-                                           Margin="0,6,0,0"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
                 </StackPanel>
             </TabItem>
 
@@ -373,7 +483,7 @@
                                 <Image Source="/Resources/kok.ico" Width="48" Height="48" Margin="0,0,14,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock x:Name="AboutVersionText" Style="{StaticResource KoKSectionTitle}" FontSize="19"/>
-                                    <TextBlock Text="与 macOS 版共享内置服务、服务商协议、提示词变量和流式输出约定。" Style="{StaticResource KoKHintText}" Margin="0,4,0,0"/>
+                                    <TextBlock Text="AI where you work · 选中内容，说出要求，在原处继续工作。" Style="{StaticResource KoKHintText}" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </DockPanel>
                             <Border Height="1" Background="{StaticResource KoKHairlineBrush}"/>

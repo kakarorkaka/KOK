@@ -45,6 +45,7 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
     };
     private static readonly float[] LineWidths = { 2, 4, 6 };
 
+    private readonly bool _attachOnly;
     private readonly Drawing.Bitmap _screenshot;
     private readonly Drawing.Rectangle _screenBounds;
     private readonly List<ScreenshotAnnotation> _annotations = [];
@@ -79,8 +80,9 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
 
     public ScreenshotOutcome? Outcome { get; private set; }
 
-    public ScreenshotOverlayForm(Drawing.Bitmap screenshot, Drawing.Rectangle screenBounds)
+    public ScreenshotOverlayForm(Drawing.Bitmap screenshot, Drawing.Rectangle screenBounds, bool attachOnly = false)
     {
+        _attachOnly = attachOnly;
         _screenshot = screenshot;
         _screenBounds = screenBounds;
 
@@ -96,7 +98,7 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
         ControlBox = false;
         KeyPreview = true;
         Cursor = Forms.Cursors.Cross;
-        Text = "KoK 截图";
+        Text = _attachOnly ? "KoK 框选补图" : "KoK 截图";
         SetStyle(
             Forms.ControlStyles.UserPaint
             | Forms.ControlStyles.AllPaintingInWmPaint
@@ -201,7 +203,7 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
         if (e.KeyCode == Forms.Keys.Enter && _hasSelection && !_draggingAnnotation)
         {
             e.Handled = true;
-            CompleteAction(ScreenshotAction.Copy);
+            CompleteAction(_attachOnly ? ScreenshotAction.Ask : ScreenshotAction.Copy);
             return;
         }
         if (e.Control && e.KeyCode == Forms.Keys.Z)
@@ -315,6 +317,11 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
             _hasSelection = _selection.Width >= 8 && _selection.Height >= 8;
             if (_hasSelection)
             {
+                if (_attachOnly)
+                {
+                    CompleteAction(ScreenshotAction.Ask);
+                    return;
+                }
                 ShowBars();
             }
             UpdateToolFeedback();
@@ -331,6 +338,14 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
         FinalizeDraft(draft);
         _brushPoints = null;
         Invalidate();
+    }
+
+    // Exercises both mouse paths without submitting system input or touching the clipboard.
+    internal void ExerciseDraftSelection(bool cancel)
+    {
+        Overlay_MouseDown(this, new Forms.MouseEventArgs(Forms.MouseButtons.Left, 1, 10, 10, 0));
+        if (cancel) Overlay_KeyDown(this, new Forms.KeyEventArgs(Forms.Keys.Escape));
+        else Overlay_MouseUp(this, new Forms.MouseEventArgs(Forms.MouseButtons.Left, 1, 76, 48, 0));
     }
 
     private void BeginSelection(Drawing.Point location)
@@ -698,9 +713,9 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
         }
         else
         {
-            DrawHint(graphics, _draggingSelection
-                ? "松开鼠标完成选区"
-                : "拖动鼠标框选截图区域 · Esc 取消");
+            DrawHint(graphics, _attachOnly
+                ? (_draggingSelection ? "松开添加到草稿 · Esc 取消" : "拖动框选，松开添加到草稿 · Esc 取消")
+                : (_draggingSelection ? "松开鼠标完成选区" : "拖动鼠标框选截图区域 · Esc 取消"));
         }
 
         if (_barsVisible)
@@ -839,7 +854,7 @@ public sealed partial class ScreenshotOverlayForm : Forms.Form
         Drawing.Bitmap? baseImage = null;
         try
         {
-            if (action is ScreenshotAction.Copy or ScreenshotAction.Save)
+            if (action is ScreenshotAction.Copy or ScreenshotAction.Save or ScreenshotAction.Ask)
             {
                 image = ScreenshotAnnotationRenderer.RenderCropped(_screenshot, _selection, _annotations);
             }

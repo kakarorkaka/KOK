@@ -202,6 +202,34 @@ enum ScreenshotAnnotationRenderer {
         selection: CGRect,
         annotations: [ScreenshotAnnotation]
     ) -> ScreenshotRenderedImage? {
+        guard let finalImage = renderPixels(screenCGImage: screenCGImage, pixelatedImage: pixelatedImage,
+                                             screenPointSize: screenPointSize, screenScale: screenScale,
+                                             selection: selection, annotations: annotations),
+              let pngData = encode(finalImage, type: .png) else { return nil }
+        return ScreenshotRenderedImage(
+            pngData: pngData,
+            tiffData: encode(finalImage, type: .tiff),
+            pixelWidth: finalImage.width,
+            pixelHeight: finalImage.height
+        )
+    }
+
+    /// 提问只需要模型能看到的尺寸。完整分辨率保留给复制、保存和 OCR。
+    static func renderQuestion(
+        screen: ScreenshotScreen, selection: CGRect, annotations: [ScreenshotAnnotation], screenRect: CGRect?
+    ) -> SelectionProvider.Capture? {
+        let scale = min(screen.scale, ImageEncoder.maxDimension / max(selection.width, selection.height, 1))
+        guard let pixels = renderPixels(screenCGImage: screen.cgImage, pixelatedImage: screen.pixelatedImage,
+                                        screenPointSize: screen.pointSize, screenScale: scale,
+                                        selection: selection, annotations: annotations),
+              let image = ImageEncoder.encodeThumbnail(pixels) else { return nil }
+        return .init(image: image, label: "截图", screenRect: screenRect)
+    }
+
+    private static func renderPixels(
+        screenCGImage: CGImage, pixelatedImage: NSImage?, screenPointSize: CGSize, screenScale: CGFloat,
+        selection: CGRect, annotations: [ScreenshotAnnotation]
+    ) -> CGImage? {
         guard selection.width > 0, selection.height > 0, screenScale > 0 else { return nil }
 
         let pixelWidth = max(1, Int((selection.width * screenScale).rounded()))
@@ -251,14 +279,7 @@ enum ScreenshotAnnotationRenderer {
         )
         NSGraphicsContext.restoreGraphicsState()
 
-        guard let finalImage = context.makeImage() else { return nil }
-        guard let pngData = encode(finalImage, type: .png) else { return nil }
-        return ScreenshotRenderedImage(
-            pngData: pngData,
-            tiffData: encode(finalImage, type: .tiff),
-            pixelWidth: pixelWidth,
-            pixelHeight: pixelHeight
-        )
+        return context.makeImage()
     }
 
     private static func encode(_ image: CGImage, type: UTType) -> Data? {

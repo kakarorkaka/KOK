@@ -21,14 +21,24 @@ final class ScreenshotOverlaySession {
     private var isSavePanelOpen = false
     private var isFinished = false
 
-    init(screens: [ScreenshotScreen]) {
+    private let mode: ScreenshotMode
+
+    init(screens: [ScreenshotScreen], mode: ScreenshotMode = .editor) {
+        self.mode = mode
         self.screens = screens
     }
 
     func run() async throws -> ScreenshotOutcome {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            present()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                present()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.finish(.failure(ScreenshotCapture.CaptureError.cancelled))
+            }
         }
     }
 
@@ -43,8 +53,8 @@ final class ScreenshotOverlaySession {
         previousApp = NSWorkspace.shared.frontmostApplication
         ShortcutRecordingSession.shared.cancel()
         if !HotKeyManager.shared.isRecording {
-            // 选区期间所有全局快捷键（含可自定义的语音输入）都停下来。
-            VoiceShortcutManager.shared.suspendTrigger()
+            // 常规框选期间只保留提问键，取图模式仍由调用方接收。
+            VoiceShortcutManager.shared.suspendTrigger(keepingChat: mode == .editor)
             pausedHotkeys = true
         }
 
@@ -73,6 +83,7 @@ final class ScreenshotOverlaySession {
             window.tabbingMode = .disallowed
 
             let view = ScreenshotOverlayView(screen: capture, screenIndex: index)
+            view.mode = mode
             view.delegate = self
             window.contentView = view
 
@@ -128,6 +139,15 @@ final class ScreenshotOverlaySession {
         return visibleViews.first
     }
 
+    /// 必须已经完成框选，正在画标注时不能提交半成品。
+    func takeQuestionImage() -> SelectionProvider.Capture? {
+        guard !isFinished, !isSavePanelOpen, mode == .editor,
+              let view = views.first(where: { $0.window?.isVisible == true && $0.canUseSelection }),
+              let capture = view.makeQuestionCapture() else { return nil }
+        finish(.success(.questionTaken))
+        return capture
+    }
+
     // MARK: - 收尾
 
     private func finish(_ result: Result<ScreenshotOutcome, Error>) {
@@ -169,7 +189,7 @@ final class ScreenshotOverlaySession {
             pausedHotkeys = false
         }
 
-        if let previousApp,
+        if mode != .questionArea, let previousApp,
            previousApp.bundleIdentifier != Bundle.main.bundleIdentifier,
            !previousApp.isTerminated {
             previousApp.activate()
@@ -195,6 +215,14 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
 
     func overlayViewDidFinishSelection(_ view: ScreenshotOverlayView) {
         guard !isFinished else { return }
+        if mode == .questionArea {
+            guard let area = view.makeQuestionCapture() else {
+                finish(.failure(ScreenshotCapture.CaptureError.failed("无法生成图片，请重新框选。")))
+                return
+            }
+            finish(.success(.questionArea(area)))
+            return
+        }
         for window in windows where window.contentView !== view {
             window.orderOut(nil)
         }
@@ -203,7 +231,7 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
     }
 
     func overlayViewDidRequestCopy(_ view: ScreenshotOverlayView) {
-        guard !isFinished else { return }
+        guard !isFinished, mode == .editor else { return }
         guard let output = view.makeFinalOutput() else {
             finish(.failure(ScreenshotCapture.CaptureError.failed("无法生成截图")))
             return
@@ -217,7 +245,7 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
     }
 
     func overlayViewDidRequestSave(_ view: ScreenshotOverlayView) {
-        guard !isFinished, !isSavePanelOpen else { return }
+        guard !isFinished, !isSavePanelOpen, mode == .editor else { return }
         guard let window = view.window else {
             finish(.failure(ScreenshotCapture.CaptureError.failed("找不到截图窗口")))
             return
@@ -244,6 +272,7 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
                             "screenshot: 已保存  \(output.pixelWidth)×\(output.pixelHeight)"
                                 + "  \(output.pngData.count / 1024) KB  \(url.path)"
                         )
+                        PointedSelection.shared.recordScreenshot(data: output.pngData)
                         self.finish(.success(.saved(url)))
                     } catch {
                         self.finish(
@@ -262,13 +291,13 @@ extension ScreenshotOverlaySession: ScreenshotOverlayViewDelegate {
         }
     }
 
-    func overlayViewDidRequestContext(_ view: ScreenshotOverlayView) {
+    func overlayViewDidRequestContext(_ view: ScreenshotOverlayView, reference: Bool) {
         guard !isFinished else { return }
         guard let output = view.makeFinalOutput() else {
             finish(.failure(ScreenshotCapture.CaptureError.failed("无法生成截图")))
             return
         }
-        finish(.success(.context(output)))
+        finish(.success(reference ? .reference(output) : .context(output)))
     }
 
     func overlayViewDidRequestTranslate(_ view: ScreenshotOverlayView) {

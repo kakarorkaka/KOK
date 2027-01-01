@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta http-equiv='Content-Security-Policy' content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'">
+<title>KoK Hover Lab 6A71</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px -apple-system,system-ui;background:white;color:#142638;min-width:945px}
+header{position:absolute;left:36px;top:26px;display:flex;align-items:center;gap:16px}
+header img{display:block;border-radius:8px}h1{font-weight:650;letter-spacing:-.035em;margin:0;font-size:24px}
+main{position:absolute;top:144px;left:36px;display:grid;grid-template-columns:repeat(3,270px);gap:28px 34px}
+section{height:216px}
+figure{margin:0;position:relative;border-radius:12px;overflow:hidden;width:270px;height:170px;background:white}
+figure img{display:block;width:270px;height:170px}
+a{display:block}
+span{position:absolute;inset:0;cursor:pointer}
+p{line-height:1.6;color:#577088;margin:9px 0}
+aside{position:absolute;top:672px;left:36px;display:flex;gap:32px;align-items:center}
+input{padding:10px;border:1px solid #ddd;border-radius:6px}
+</style>
+<header><img src="logo.svg" alt="小标志" width="36" height="36"><h1>KoK · 悬停取图测试</h1></header>
+<p style="position:absolute;top:73px;left:36px">鼠标指向图片后点按 ⌘3，检查缩略图。浮窗开着时指向另一张图再按 ⌘3，可换图并保留问题。页面只使用本地素材。</p>
+<main>
+<section><figure><img src="scene.svg" alt="蓝色山景"></figure><p>01　普通图片</p></section>
+<section><figure><a href="#link"><img src="scene.svg" alt="链接图片" style="filter:hue-rotate(90deg)"></a></figure><p>02　链接中的图片</p></section>
+<section><figure><img src="scene.svg" alt="覆盖层下的图片" style="filter:hue-rotate(175deg)"><span></span></figure><p>03　透明覆盖层</p></section>
+<section><figure><img src="scene.svg" alt="" style="filter:hue-rotate(-55deg)"></figure><p>04　装饰图片</p></section>
+<section><figure style="background:url(scene.svg);background-size:contain;filter:hue-rotate(125deg)"></figure><p>05　背景图片</p></section>
+<section><figure style="display:grid;place-items:center;border:1px solid #d9dee2"><div style="width:36px;height:36px;background:center/contain url(logo.svg)"></div></figure><p>06　背景图标</p></section>
+</main>
+<aside><input placeholder="输入框不应带图">在这里划词测试文字优先</aside>
+</html>

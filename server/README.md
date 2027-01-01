@@ -10,7 +10,7 @@ OpenAI 兼容接口。
 |---|---|---|
 | `POST` | `/v1/chat/completions` | OpenAI 兼容对话/翻译，支持 SSE 流式 |
 | `POST` | `/v1/asr/hy/sign` | 签发混元 ASR 3.0 实时 WebSocket URL（不中转音频） |
-| `GET` | `/v1/usage` | 当前设备今日剩余额度（需 `Authorization: Bearer <安装 UUID>`） |
+| `GET` | `/v1/usage` | 当前设备的免费日额度（文字 install、语音 asrInstall）和 Pro 月额度（credits.chat、credits.asr）（需 `Authorization: Bearer <安装 UUID>`） |
 | `POST` | `/v1/redeem` | 用兑换码开通 Pro / 充值本月额度 |
 | `GET` | `/v1/models` | 公开模型 id |
 | `GET` | `/healthz` | 健康检查 |

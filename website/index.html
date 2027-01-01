@@ -3,30 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KoK Actions — 把常做的 AI 任务变成快捷键 | Mac 与 Windows</title>
-  <meta name="description" content="选中文字，一键润色、回复、翻译或提取重点。用自己的话创建 AI 动作。提供 Mac 正式版和 Windows 预览版，开源，内置每日免费额度。">
+  <title>KoK — 选中任何内容，说出你的想法。｜Mac 与 Windows</title>
+  <meta name="description" content="在手边的应用里听写、提问和处理内容。探索 KoK 的 7.0 交互预览，下载已发布的 Mac 版和 Windows 预览版。">
   <meta name="color-scheme" content="light dark">
-  <meta property="og:title" content="KoK Actions — AI where you work.">
-  <meta property="og:description" content="把常做的事，变成快捷键。选中文字，在原处使用你定义的 AI 动作。">
+  <meta property="og:title" content="KoK — AI where you work.">
+  <meta property="og:description" content="划词、复制截图或指向一张图，按住一个键，说出你想做的事。">
   <meta property="og:type" content="website">
-  <meta property="og:image" content="https://openvoice.top/assets/actions-share-60.jpg">
+  <meta property="og:image" content="https://openvoice.top/assets/share-70.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="在 Mac 上选中一段话，切换 KoK 动作，预览不同的处理结果">
+  <meta property="og:image:alt" content="KoK 的 7.0 交互预览，按住 Fn 说出对选中图片的要求">
   <meta property="og:url" content="https://openvoice.top/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://openvoice.top/">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/actions-60.css?v=win1">
+  <link rel="stylesheet" href="assets/kok-70.css">
 </head>
 <body id="top">
-  <a class="skip" href="#download">跳到下载</a>
+  <a class="skip" href="#download">跳到已发布版本</a>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0">
+    <symbol id="mac" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M16.6 1c.15 1.43-.46 2.86-1.17 3.7-.82.93-2.14 1.59-3.43 1.5-.16-1.3.46-2.68 1.22-3.51C14 1.83 15.44 1.1 16.6 1ZM20.84 17.02c-.32.96-.75 1.83-1.47 2.89-1.04 1.5-2.14 3.02-3.81 3.07-1.6.04-2-.97-3.81-.97-1.85 0-2.39.93-3.83.99-1.63.06-2.91-1.64-3.96-3.14C1.79 16.72.15 10.97 3.51 7.99 4.73 6.9 6.03 6.35 7.67 6.32c1.51-.03 3.02 1.01 3.98 1.01.91 0 2.63-1.23 4.55-1.1.8.03 3.06.32 4.44 2.34-3.69 2.24-3.32 6.77.2 8.45Z"/></symbol>
+    <symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="M10 4c0 7-2.5 10-8 10 5.5 0 8 3 8 8 0-5 2.5-8 8-8-5.5 0-8-3-8-10ZM19 2v6m-3-3h6"/></symbol>
+    <symbol id="picture" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 5-6 4 4"/></symbol>
+    <symbol id="quote" viewBox="0 0 24 24"><path d="M4 4h16M12 4v16m-3 0h6M4 4v3m16-3v3"/></symbol>
+    <symbol id="pointer" viewBox="0 0 28 34"><path stroke-width="2" stroke="white" fill="#15181d" d="M3 3v24l6-6 4.5 10 5-2-4.5-10h10Z"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M10 7.5v9l7-4.5z"/></symbol>
     <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 1 1 1h14q1 0 1-1v-4"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
     <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
     <symbol id="reply-icon" viewBox="0 0 24 24"><path d="M9 5 2 11l7 6v-4q9 0 12 6C21 12 18 9 9 9Z"/></symbol>
-    <symbol id="short-icon" viewBox="0 0 24 24"><path d="m3 3 6 6m0-6v6H3m18 12-6-6m0 6v-6h6"/></symbol>
     <symbol id="list-icon" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></symbol>
     <symbol id="pen-icon" viewBox="0 0 24 24"><path d="m4 16 12-12q2-2 4 0t0 4L8 20l-5 1Zm10-10 4 4m-5 10h8"/></symbol>
     <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6"/></symbol>
@@ -34,118 +40,217 @@
     <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
     <symbol id="keys" viewBox="0 0 24 24"><path d="M8 8H5a3 3 0 1 1 3-3v14a3 3 0 1 1-3-3h14a3 3 0 1 1-3 3V5a3 3 0 1 1 3 3H8"/></symbol>
   </svg>
-  <div class="summit">
-    <header class="wrap">
-      <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="40" height="40">KoK</a>
-      <nav aria-label="主导航">
-        <a href="#create">自定义动作</a><a href="#library">动作包</a><a href="#faq">常见问题</a>
-        <a class="external" href="https://github.com/kakarorkaka/KOK">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-      </nav>
-    </header>
-    <main class="wrap hero" id="download">
-      <div class="pitch">
-        <p class="eyebrow" lang="en"><span>KoK Actions</span><i></i>AI where you work.</p>
-        <h1>把常做的事，<br>变成<span>快捷键。</span></h1>
-        <p class="lead">选中文字，让 AI 帮你回复、润色、提取重点。<br class="wide">写下自己的要求，下次一键完成。</p>
-        <div class="cta">
-          <a class="download" href="https://api.openvoice.top/updates/downloads/KoK-6.0.dmg" download><svg aria-hidden="true"><use href="#download-icon"/></svg>下载 Mac 版</a>
-          <a class="download windows" href="https://github.com/kakarorkaka/KOK/releases/download/v6.0.0-windows-preview.2/KoK-Windows-x64.zip" download aria-describedby="win-info"><svg aria-hidden="true"><use href="#download-icon"/></svg>下载 Windows 预览版</a>
+  <main>
+    <div class="sky">
+      <header class="wrap">
+        <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="40" height="40">KoK</a>
+        <nav aria-label="主导航">
+          <a href="#how">如何使用</a><a href="#create">自定义动作</a><a href="#plans">免费与 Pro</a><a href="#faq">常见问题</a>
+        </nav>
+        <div class="tools">
+          <a href="https://github.com/kakarorkaka/KOK">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a href="#download">下载 <svg aria-hidden="true"><use href="#download-icon"/></svg></a>
         </div>
-        <p class="release">KoK 6.0 · DMG 8.6 MB · macOS 15.7 及以上 · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v6.0">Mac 备用下载</a><br><span id="win-info">Windows 10 / 11 x64 · 6.0 Preview 2 · ZIP 79.5 MB</span></p>
+      </header>
+      <div class="hero wrap">
+        <div class="pitch">
+          <p class="signature" lang="en"><i class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></i>AI where you work.</p>
+          <h1>选中任何内容，<br>说出你的想法。</h1>
+          <p class="lead">划选文字、复制截图，或指向一张图片。<br>按住 <kbd>Fn</kbd> 或 <kbd>右 Ctrl</kbd>，说出要求。</p>
+          <div class="cta">
+            <a href="#how"><svg aria-hidden="true"><use href="#play"/></svg>观看 7.0 演示</a>
+            <a href="#download"><svg aria-hidden="true"><use href="#download-icon"/></svg>下载已发布版本</a>
+          </div>
+          <p class="availability">7.0 开发预览 · 当前公开下载为 6.0 系列</p>
+        </div>
+        <fieldset class="scenes">
+          <legend class="sr">切换 Mac 预览场景。示例内容不会调用麦克风或 AI。</legend>
+          <input class="sr" type="radio" name="scene" id="respond" aria-controls="mail" checked>
+          <input class="sr" type="radio" name="scene" id="look" aria-controls="photo">
+          <input class="sr" type="radio" name="scene" id="speak" aria-controls="note">
+          <div class="stage" aria-live="polite" aria-atomic="true">
+            <div class="scene" id="mail">
+              <div class="app">
+                <div class="bar"><i aria-hidden="true"></i>项目讨论</div>
+                <div class="chat">
+                  <svg class="avatar" aria-hidden="true" viewBox="0 0 64 64"><rect width="64" height="64" fill="#efc381"/><path fill="#36434a" d="M8 61c1-17 9-17 9-24C9 20 21 8 34 8c12 0 18 8 18 24l4 21Z"/><path fill="#fbdfbf" d="M23 39q-7-7-3-9h3l-1-7q13 3 23-5l2 13q2 10-8 12l1 7H26l2-9z"/><path fill="#556e98" d="M11 64q-1-14 15-20 8 9 14 0 13 6 15 20z"/><path fill="none" stroke="#24303d" stroke-width="2.2" d="M32 28v2m10-2v2m-8 7q3 2 5-1"/></svg>
+                  <div><small>林遥<span>09:41</span></small><p><mark>这周五可以交付正式版吗？<br>我们想安排周末上线。<svg class="pointer" aria-hidden="true"><use href="#pointer"/></svg></mark></p></div>
+                </div>
+              </div>
+              <div class="reply">
+                <div class="spoken"><kbd>Fn</kbd><i class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></i>周五只能交测试版，帮我回一下。</div>
+                <div class="result"><b><svg aria-hidden="true"><use href="#spark"/></svg>KoK</b>周五可以先交付测试版。正式版的时间我确认后再同步，周末先不上线，可以吗？</div>
+              </div>
+            </div>
+            <div class="scene" id="photo">
+              <div class="app">
+                <div class="bar"><i aria-hidden="true"></i>灵感收藏</div>
+                <div class="highlight"><img src="assets/ridge.webp" width="2400" height="1520" alt="冷蓝色调的山峦，近处深，远处淡"><svg class="pointer" aria-hidden="true"><use href="#pointer"/></svg></div>
+              </div>
+              <div class="reply">
+                <div class="spoken"><kbd>Fn</kbd><i class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></i>这幅画的层次感是怎么做的？</div>
+                <div class="result"><b><svg aria-hidden="true"><use href="#spark"/></svg>KoK <span>核对图片后提问</span></b>近处的山用深蓝压住画面，远山逐层变浅，轮廓也跟着变柔，像隔着一层晨雾。</div>
+              </div>
+            </div>
+            <div class="scene" id="note">
+              <div class="app">
+                <div class="bar"><i aria-hidden="true"></i>备忘录</div>
+                <div class="memo"><b>项目进度</b><p>周五之前先跑测试，不要发布。<i></i></p></div>
+              </div>
+              <div class="reply">
+                <div class="spoken"><kbd>Fn</kbd><i class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></i>嗯，周五之前先跑测试，不要发布。</div>
+                <div class="result"><b><svg aria-hidden="true"><use href="#mic"/></svg>听写 <span>点按开始，再按结束</span></b>周五之前先跑测试，不要发布。</div>
+              </div>
+            </div>
+          </div>
+          <div class="switch">
+            <label for="respond"><svg aria-hidden="true"><use href="#quote"/></svg>划词回复</label>
+            <label for="look"><svg aria-hidden="true"><use href="#picture"/></svg>指图提问</label>
+            <label for="speak"><svg aria-hidden="true"><use href="#mic"/></svg>语音听写</label>
+          </div>
+          <p class="sr">本页为固定示例。点按 Fn 开始听写，再按结束。按住 Fn 提问，图像待核对时先确认后发送。</p>
+        </fieldset>
       </div>
-      <fieldset id="scene">
-        <legend class="sr">同一段消息，四种动作。点击下方选项切换固定示例。</legend>
-        <input class="sr" type="radio" name="mode" id="reply" checked>
-        <input class="sr" type="radio" name="mode" id="concise">
-        <input class="sr" type="radio" name="mode" id="points">
-        <input class="sr" type="radio" name="mode" id="custom">
-        <div class="source">
-          <div class="traffic" aria-hidden="true"><i></i><i></i><i></i><span>项目讨论</span></div>
-          <div class="message">
-            <div class="sender"><b aria-hidden="true">林</b> 林遥 <time>09:41</time></div>
-            <p><mark>首页的方向没问题，不过手机上下载按钮有点难找。周五前能发一版新稿吗？</mark><svg class="cursor" aria-hidden="true" viewBox="0 0 24 30"><path d="M2 2v24l6-6 4 9 5-2-4-9h9Z"/></svg></p>
-          </div>
-        </div>
-        <div class="palette">
-          <div class="panel-title"><img src="assets/icon.png" width="24" height="24" alt="">KoK <span>试试切换动作</span></div>
-          <div class="choices">
-            <label for="reply"><svg aria-hidden="true"><use href="#reply-icon"/></svg>帮我回复</label>
-            <label for="concise"><svg aria-hidden="true"><use href="#short-icon"/></svg>简短一点</label>
-            <label for="points"><svg aria-hidden="true"><use href="#list-icon"/></svg>提取重点</label>
-            <label for="custom"><svg aria-hidden="true"><use href="#pen-icon"/></svg>自定义</label>
-          </div>
-          <div class="answers" aria-live="polite" aria-atomic="true">
-            <div class="answer reply"><p>收到，我会把手机端的下载入口放得更显眼。周五前能否出稿，我确认一下排期再回复你。</p></div>
-            <div class="answer concise"><p>首页方向没问题，手机端下载按钮不够显眼。周五前能出新稿吗？</p></div>
-            <div class="answer points"><ul><li>已确认：首页方向。</li><li>待优化：手机端下载按钮的位置。</li><li>待确认：周五前能否交付新稿。</li></ul></div>
-            <div class="answer custom"><small>我的要求：改成一条设计任务，附验收标准。</small><p>优化手机端下载入口。<br>验收：在手机上打开首页，不滚动就能找到下载按钮。</p></div>
-          </div>
-          <div class="panel-note"><span>固定示例 · 不会发送任何消息</span><a href="#create">创建第一个动作 <svg aria-hidden="true"><use href="#next"/></svg></a></div>
-        </div>
-      </fieldset>
-    </main>
-    <div class="footline wrap"><span>选中文字 <i></i> 执行动作 <i></i> 回到原处</span><a href="#create" aria-label="向下阅读"><svg aria-hidden="true"><use href="#next"/></svg></a></div>
-  </div>
-  <section class="intro wrap split" id="create">
-    <div>
-      <p class="kicker">自定义动作</p>
-      <h2>只说一次。<br>以后按一下。</h2>
-      <ol class="steps">
-        <li><h3>用自己的话写要求</h3><p>进入「设置 → 动作」。从 14 个模板挑一个，或新建动作，比如「帮我回复」。</p></li>
-        <li><h3>试一句，再保存</h3><p>用示例文字试运行。想要更简洁？加一句「只写两句话，不替我承诺日期」。</p></li>
-        <li><h3>留在正在用的应用里</h3><p>选中文字，右键点 Mac 菜单栏或 Windows 系统托盘里的 KoK，打开「动作菜单」。每天都用的动作，可以单独绑一个快捷键。</p></li>
-      </ol>
-      <a class="link" href="https://github.com/kakarorkaka/KOK/blob/main/docs/actions.md">阅读动作指南 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a class="explore" href="#how">探索交互 <svg aria-hidden="true"><use href="#next"/></svg></a>
     </div>
-    <figure class="editor">
-      <picture><source media="(prefers-color-scheme: dark)" srcset="assets/editor-60-dark.webp"><img src="assets/editor-60-light.webp" alt="KoK 原生编辑器：为帮我回复填写要求，录制可选的快捷键，决定是否允许替换原文。" width="580" height="552" loading="lazy"></picture>
-      <figcaption>KoK 动作编辑器 · Mac 界面预览</figcaption>
-    </figure>
-  </section>
-  <section id="library" class="library">
-    <div class="wrap">
-      <div class="library-head">
-        <div><p class="kicker">精选动作包</p><h2>明天的工作，<br>今天先设好。</h2></div>
-        <div><p>除了应用内的模板，这里还有 6 个可以带走的动作。点开卡片看示例，喜欢就导入 KoK，改成你的版本。</p>
-          <a class="pack" href="assets/kok-starter-v1.json" download="KoK-Starter.json"><svg aria-hidden="true"><use href="#download-icon"/></svg>下载 6 个动作 <span>JSON</span></a>
+    <section class="wrap block" id="how">
+      <div class="heading">
+        <p class="kicker"><svg aria-hidden="true"><use href="#play"/></svg>7.0 交互预览</p>
+        <h2>一个键，两种用法。</h2>
+        <p>点一下，整理你说的话。按住它，处理你选的内容。</p>
+      </div>
+      <div class="platforms">
+        <span><svg aria-hidden="true"><use href="#mac"/></svg>Mac <kbd>Fn</kbd></span>
+        <span><svg aria-hidden="true"><use href="#win"/></svg>Windows <kbd>右 Ctrl</kbd></span>
+      </div>
+      <div class="films" id="demo">
+        <figure>
+          <video controls playsinline preload="none" poster="assets/dictate-70.webp" width="1280" height="800" aria-label="点按 Fn 听写，无声演示" aria-describedby="dictate-text" src="assets/dictate-70.mp4"><a href="assets/dictate-70.mp4">查看听写演示</a></video>
+          <figcaption id="dictate-text"><h3>点按听写</h3><p>把光标放在微信或文档里。点按开始说话，再按一次，整理好的文字就写回原处。</p></figcaption>
+        </figure>
+        <figure>
+          <video controls playsinline preload="none" poster="assets/point-70.webp" width="1280" height="800" aria-label="按住 Fn 带图提问，无声演示" aria-describedby="point-text" src="assets/point-70.mp4"><a href="assets/point-70.mp4">查看指图提问演示</a></video>
+          <figcaption id="point-text"><h3>按住问 AI</h3><p>指向网页中的图片，按住说「帮我回复客户」。松手核对缩略图，确认后再发给 AI。</p></figcaption>
+        </figure>
+      </div>
+      <p class="media-note">以上为 Mac 开发预览，每段 8 秒，使用示例内容制作，无声。<br>Windows 开发预览首次打开时，可点「启用右 Ctrl」使用这两种手势。</p>
+      <dl class="basics" aria-label="7.0 三项基础操作">
+        <div><dt>语音输入与指令</dt><dd>点按听写，按住说要求。</dd><dd>Mac <kbd>Fn</kbd>　Windows <kbd>右 Ctrl</kbd></dd></div>
+        <div><dt>划词翻译</dt><dd>选中一句话，原地看译文。</dd><dd>Mac <kbd>⌘2</kbd>　Windows <kbd>Ctrl+2</kbd></dd></div>
+        <div><dt>选中提问</dt><dd>带上文字或图片，打字提问。</dd><dd>Mac <kbd>⌘3</kbd>　Windows <kbd>Ctrl+3</kbd></dd></div>
+      </dl>
+    </section>
+    <section class="tint">
+      <div class="wrap block split" id="context">
+        <div class="heading">
+          <p class="kicker"><svg aria-hidden="true"><use href="#scan"/></svg>选取上下文</p>
+          <h2>选好内容，<br>接着就能问。</h2>
+          <p>微信、QQ 或系统自带的截图工具都可以。<br>提问框里有缩略图，就说明图片已带上。</p>
         </div>
+        <dl class="ways">
+          <div><dt><svg aria-hidden="true"><use href="#picture"/></svg>截图后，直接问</dt><dd>把一张截图复制到剪贴板，按提问键。KoK 会优先带入刚复制的图片，无需再粘贴。自动带入只生效一次，点 × 可移除。</dd></div>
+          <div><dt><svg aria-hidden="true"><use href="#quote"/></svg>划选文字</dt><dd>划出邮件里的一句话，按住语音键说「帮我回得委婉一点」。想先看看译文，也可以直接按翻译键。</dd></div>
+          <div><dt><svg aria-hidden="true"><use href="#pointer"/></svg>指向图片</dt><dd>把鼠标停在图上，按住语音键提问。KoK 会尝试定位图片，无需浏览器插件。松手后核对图片再发送。</dd></div>
+          <div><dt><svg aria-hidden="true"><use href="#scan"/></svg>选不中，就在提问框补图</dt><dd>图表、视频画面或网页背景选不中时，在提问框点「框选补图」，拖出需要的范围。松手回到原来的问题，核对图片后继续。</dd></div>
+        </dl>
+      </div>
+    </section>
+    <section class="wrap block split create" id="create">
+      <div class="heading">
+        <p class="kicker"><svg aria-hidden="true"><use href="#keys"/></svg>自定义动作</p>
+        <h2>常做的事，<br>交给一个快捷键。</h2>
+        <p>把经常重复的要求存成动作。在文档、邮件或聊天窗口选好内容，用自己的快捷键执行。</p>
+        <blockquote>帮我写一条得体的回复。回应对方的问题，不编造未知信息。只给出回复正文。</blockquote>
+        <a class="link" href="https://github.com/kakarorkaka/KOK/blob/main/docs/actions.md">阅读动作指南 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <figure>
+        <video controls playsinline preload="none" poster="assets/action-70.webp" width="1280" height="800" aria-label="定制一个动作，无声演示" aria-describedby="action-text" src="assets/action-70.mp4"><a href="assets/action-70.mp4">查看动作编辑演示</a></video>
+        <figcaption class="media-note" id="action-text">写下要求，选配快捷键，保存后在选区上使用。<br>Mac 预览版界面与示例内容，8 秒无声演示。</figcaption>
+      </figure>
+    </section>
+    <section id="library" class="wrap block library">
+      <div class="library-head">
+        <div><p class="kicker"><svg aria-hidden="true"><use href="#list-icon"/></svg>动作包</p><h2>从例子开始，改成你的。</h2></div>
+        <a class="pack" href="assets/kok-starter-v1.json" download="KoK-Starter.json"><svg aria-hidden="true"><use href="#download-icon"/></svg>下载 6 个动作 <span>JSON</span></a>
       </div>
       <div class="recipes">
         <details><summary><svg aria-hidden="true"><use href="#list-icon"/></svg>会议变待办</summary><p>从会议记录里分出结论、待办和待确认的事。没说清负责人或日期的地方，留给你确认。</p><blockquote>优化下载入口　/　设计组<br>截止时间　/　待确认</blockquote></details>
-        <details><summary><svg aria-hidden="true"><use href="#scan"/></svg>反馈变工单</summary><p>把一段用户反馈变成工单草稿，分开写复现步骤、实际表现和预期结果。</p><blockquote>问题：切换页面后输入消失<br>复现：输入草稿 → 切页 → 返回</blockquote></details>
+        <details><summary><svg aria-hidden="true"><use href="#scan"/></svg>反馈变工单</summary><p>把一段用户反馈变成工单草稿，分开写复现步骤、实际表现和预期结果。</p><blockquote>输入草稿 → 切页 → 返回<br>草稿意外消失</blockquote></details>
         <details><summary><svg aria-hidden="true"><use href="#reply-icon"/></svg>中英双语回复</summary><p>保留时间、条件和不确定语气，给出意思一致的中英文草稿，由你决定是否发送。</p><blockquote>我先确认一下排期。<br><span lang="en">Let me check the schedule first.</span></blockquote></details>
         <details><summary><svg aria-hidden="true"><use href="#pen-icon"/></svg>把话说得更委婉</summary><p>把生硬的催促改成清楚的请求，保留原本的边界和截止时间。</p><blockquote>今天必须给我。<br>→ 麻烦今天内发给我，谢谢。</blockquote></details>
         <details><summary><svg aria-hidden="true"><use href="#check"/></svg>检查数字与日期</summary><p>核对原文里的百分比、单位和日期，给出计算过程，指出需要人工确认的地方。</p><blockquote>从 80 增加到 100，增长 20%？<br>→ 增加了 20，增幅是 25%。</blockquote></details>
-        <details><summary><svg aria-hidden="true"><use href="#keys"/></svg>读懂技术文档</summary><p>用中文说明用途、关键术语和验证方法，把文档明确给出的信息与推测分开。</p><blockquote>Rate limit: 60 requests/min<br>→ 每分钟最多请求 60 次。</blockquote></details>
+        <details><summary><svg aria-hidden="true"><use href="#keys"/></svg>读懂技术文档</summary><p>用中文说明用途、关键术语和验证方法，把文档明确给出的信息与推测分开。</p><blockquote>60 requests/min<br>→ 每分钟最多请求 60 次。</blockquote></details>
       </div>
-      <p class="import-note">下载后，在「设置 → 动作 → 导入」选择 JSON 文件。导入的动作默认停用，不占用快捷键，检查后再启用。<a href="https://github.com/kakarorkaka/KOK/blob/main/website/assets/kok-starter-v1.json">查看完整要求 ↗</a></p>
-    </div>
-  </section>
-  <section class="wrap split together" id="how">
-    <div><p class="kicker">从今天用到的内容开始</p><h2>不必再复制一遍。</h2>
-      <div class="paths">
-        <h3><kbd>⌘2</kbd>把译文接着用</h3><p>看完译文，点浮窗里的动作图标，直接精简、改写或生成回复。</p>
-        <h3><svg aria-hidden="true"><use href="#mic"/></svg>把要求说出来</h3><p>点动作菜单里的麦克风，说「改成一封英文邮件」。转写先放进草稿，核对后再运行。</p>
-        <h3><kbd>⌥C</kbd>处理选不中的字</h3><p>截图翻译后，点「用动作处理识别文字」，把报错或表格里的文字交给动作。</p>
+      <p class="import-note">在「设置 → 动作」导入 JSON。Mac 开发预览从「设置 → 我的动作」导入。导入后默认停用、不占快捷键，检查内容后再开启。<a href="https://github.com/kakarorkaka/KOK/blob/main/website/assets/kok-starter-v1.json">查看完整要求 ↗</a></p>
+    </section>
+    <section class="tint" id="plans">
+      <div class="wrap block">
+        <div class="heading">
+          <p class="kicker"><svg aria-hidden="true"><use href="#spark"/></svg>免费与 Pro</p>
+          <h2>打开就能用，也可以接自己的模型。</h2>
+          <p>内置服务分别计算文字和语音用量。翻译、提问、听写整理共用文字额度。</p>
+        </div>
+        <div class="plans">
+          <article>
+            <h3>免费</h3>
+            <p><strong>50</strong> 次文字请求 / 天</p>
+            <p><strong>30</strong> 次语音识别 / 天</p>
+            <small>默认额度，按北京时间每日重置。还受同一网络和全站日上限约束。</small>
+          </article>
+          <article>
+            <h3>Pro <span>兑换码开通</span></h3>
+            <p><strong>3,000</strong> 次文字请求 / 月</p>
+            <p><strong>600</strong> 次语音识别 / 月</p>
+            <small>标准额度，按月重置。开通时间与实际额度以兑换结果为准。<a href="#pro-faq">怎么兑换？</a></small>
+          </article>
+          <article>
+            <h3>自带服务</h3>
+            <p>配置自己的 API Key，单独选择对话、翻译与语音服务。费用以服务商规则为准。</p>
+            <small>换了文字模型，语音识别仍按原来的设置运行。<a href="landing/your-key-your-data.html">了解数据去向 ↗</a></small>
+          </article>
+        </div>
       </div>
+    </section>
+    <section class="wrap block faq" id="faq">
+      <div class="heading">
+        <p class="kicker">FAQ</p>
+        <h2>常见问题</h2>
+        <a class="link" href="https://github.com/kakarorkaka/KOK/issues">反馈问题 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div>
+        <details><summary>现在下载，可以体验到哪些功能？</summary><p>公开下载为 6.0 系列。两端都支持选中文字提问、翻译、听写、截图和自定义动作。单键手势、悬停选图与带图提问是 Mac 和 Windows 的 7.0 开发预览功能。两个平台的 7.0 均未公开发布。</p><p>在已发布的 Mac 版，点按 Fn 听写，用 ⌘3 提问。已发布的 Windows 预览版用 Ctrl+Shift+2 听写、Ctrl+3 打字提问、Ctrl+Shift+3 语音提问。</p></details>
+        <details><summary>可以换快捷键吗？</summary><p>可以。已发布的版本可以修改快捷键，也可以从菜单栏或系统托盘打开「动作菜单」。Mac 开发预览在「设置 → 语音」切换触发方式，也可以保留原来的听写习惯。部分外接键盘不会把 Fn 传给系统，使用提问快捷键即可。Windows 的 7.0 预览可在「设置 → 交互与上下文」改用左 Ctrl 或关闭单键手势。</p></details>
+        <details><summary>截图后，为什么提问框里没有图片？</summary><p>请先打开 7.0 开发预览，再用微信、QQ 或系统截图工具，把一张截图复制到剪贴板。只保存文件或复制链接不会自动带图。每次复制只自动带入一次，再次使用时可手动粘贴。画面选不中时，在提问框点「框选补图」。</p></details>
+        <details><summary>截图和朗读的快捷键去哪了？</summary><p>7.0 新用户无需另记截图快捷键。Mac 默认不占用 ⌥C，Windows 默认不占用 Alt+C。升级保留已有设置。要单独框选，Mac 在「设置 → 高级」管理快捷键，Windows 在「设置 → 快捷键与启动 → 高级」管理。Mac 的「朗读选中文字」可从「发现」按需启用。</p></details>
+        <details><summary>指着一张图，为什么有时选不中？</summary><p>网页和看图软件提供的图片边界各不相同。Mac 7.0 预览需要辅助功能和屏幕录制权限来定位并截取可见的图片区域。Windows 预览通过系统辅助功能读取图片范围。若没出现缩略图，请复制图片后再按提问键，或点「框选补图」。带图提问需要支持图片的对话模型。</p></details>
+        <details id="privacy"><summary>什么时候会发送我的文字、图片或语音？</summary><p>移动鼠标本身不会上传屏幕。主动提问时，文字、附图和相关上下文会交给所选对话服务。7.0 开发预览中，悬停取图需要先核对。只想预览截图时，先点按提问键。开启语音提问自动发送时，已确认的材料可能随转写直接发送。独立动作快捷键可以直接提交已核实的选区。</p><p>内置语音识别会将录音直传腾讯云。开启听写整理后，转写还会发给整理服务。关闭自动发送不会关闭云端识别。动作导出文件是明文，分享前请检查内容。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">阅读隐私说明 ↗</a></p></details>
+        <details><summary>会替我发消息或覆盖原文吗？</summary><p>KoK 可以拟稿，由你发送。听写会尝试输入到光标处。动作默认先预览，允许替换时也需要确认。目标或原选区无法核实时，请复制结果。</p></details>
+        <details><summary>怎么兑换 Pro？两台电脑共享额度吗？</summary><p id="pro-faq">目前采用一次性兑换码，权益绑定到兑换时的安装实例。请在实际使用的设备上操作。Mac 开发预览在「设置 → AI 服务」点「兑换 Pro」。Windows 开发预览在「套餐与用量」输入兑换码。开通前请核对设备和使用期限。不同安装实例不会自动共享额度。</p></details>
+        <details><summary>怎么安装 Mac 版和 Windows 预览版？</summary><p>Mac 支持 Apple 芯片和 Intel，系统要求见<a href="#download">下载区</a>。打开 DMG，将 KoK 拖入「应用程序」。启动后可在菜单栏找到波形图标。按需开启辅助功能、麦克风和屏幕录制权限。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">Mac 使用指南 ↗</a></p><p>Windows 支持 64 位 Windows 10（2004 或更高版本）及 Windows 11。完整解压 ZIP，启动 KoK.exe，无需另装 .NET。预览版未签名，请在 <a href="https://github.com/kakarorkaka/KOK/releases?q=windows">GitHub 发布页</a>核对版本与 SHA-256。<a href="https://github.com/kakarorkaka/KOK/blob/main/windows/README.md">Windows 使用指南 ↗</a></p></details>
+      </div>
+    </section>
+    <section class="wrap block get" id="download">
+      <img src="assets/icon.png" width="72" height="72" alt="" loading="lazy">
+      <h2>把 KoK 带到你的桌面。</h2>
+      <p>以下是已发布的版本，暂不包含 7.0 的新交互。</p>
+      <div class="packages">
+        <div>
+          <a class="download" href="https://api.openvoice.top/updates/downloads/KoK-6.0.dmg" download><svg aria-hidden="true"><use href="#mac"/></svg>下载 Mac 版</a>
+          <p>KoK 6.0 · DMG 8.6 MB<br>macOS 15.7 及以上 · <a href="https://github.com/kakarorkaka/KOK/releases/tag/v6.0">备用下载</a></p>
+        </div>
+        <div>
+          <a class="download windows" href="https://github.com/kakarorkaka/KOK/releases/download/v6.0.0-windows-preview.2/KoK-Windows-x64.zip" download aria-describedby="win-info"><svg aria-hidden="true"><use href="#win"/></svg>下载 Windows 预览版</a>
+          <p id="win-info">6.0 Preview 2 · ZIP 79.5 MB<br>Windows 10 / 11 x64</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="assets/icon.png" width="36" height="36" alt="">KoK</a>
+      <nav aria-label="使用场景"><a href="landing/bilingual-reply.html">双语回复</a><a href="landing/error-to-fix.html">看懂报错</a><a href="landing/no-switching.html">原地工作</a><a href="landing/your-key-your-data.html">自带模型</a><a href="landing/you-might-not-need-kok.html">适合我吗？</a></nav>
+      <nav aria-label="资源"><a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">隐私说明</a><a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a></nav>
     </div>
-    <figure id="demo">
-      <video controls playsinline preload="none" poster="assets/demo-cover.jpg" width="1280" height="800" aria-label="划词翻译与追问，无声演示" aria-describedby="demo-text" src="assets/demo.mp4"><a href="assets/demo.mp4">查看翻译演示</a></video>
-      <figcaption id="demo-text">翻译与追问 · 12 秒无声示例，界面为早期版本。<span class="sr">选中英文邮件，按 ⌘2 翻译，再点追问，确认 move up 指把会议提前。</span></figcaption>
-    </figure>
-  </section>
-  <section class="wrap faq" id="faq">
-    <div><p class="kicker">常见问题</p><h2>你说了算。</h2><p>动作由你定义，结果由你确认。</p></div>
-    <div>
-      <details><summary>第一次用，必须先设快捷键吗？</summary><p>不用。打开「设置 → 动作 → 打开示例」，点「简短一点」就能体验。也可以在动作菜单里输入临时要求，试过后再点「存为动作」。翻译、提问、听写和截图的原快捷键仍然保留。</p></details>
-      <details><summary>需要购买订阅或配置 API Key 吗？</summary><p>KoK 开源，内置服务每天提供免费额度。动作和试运行使用当前提问服务，可能消耗额度。你也可以<a href="landing/your-key-your-data.html">使用自己的服务</a>，费用按照服务商的规则计算。</p></details>
-      <details id="privacy"><summary>哪些内容会离开我的 Mac？</summary><p>打开动作菜单时在本机获取选中文字。点选动作或运行临时要求时，原文和要求会发给当前提问服务。按下独立动作快捷键会直接发送已核实的选中文字和要求；想每次确认，请用菜单。</p><p>内置云端语音识别会把音频发给腾讯云。自定义动作不自动附加聊天历史或截图。动作配置保存在本机，导出是明文，请先检查敏感内容。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">阅读隐私说明</a></p></details>
-      <details><summary>会自动替我发消息或覆盖原文吗？</summary><p>不会自动发送消息。动作默认预览结果。开启「允许替换原文」后，仍要由你点「替换原处」，且原选区必须可编辑、能核实，结果必须完整。无法确认时，可以手动复制。</p></details>
-      <details><summary>快捷键被占用了怎么办？</summary><p>给动作换一个组合，或不绑定，直接从菜单运行。你也可以在「设置 → 通用」修改内置功能的快捷键。Fn 保留给听写，⌘W 和 ⌘Q 保留给关闭和退出。</p></details>
-      <details><summary>怎么安装 Windows 预览版？</summary><p>支持 64 位 Windows 10（2004 或更高版本）和 Windows 11。在<a href="#download">下载区</a>选择 Windows 预览版，完整解压 ZIP，运行 KoK.exe，无需另装 .NET。右键系统托盘里的 KoK，选择「设置 → 动作 → 打开示例」。</p><p>预览版未签名。如遇系统安全提示，请先在 <a href="https://github.com/kakarorkaka/KOK/releases?q=windows">GitHub 发布页</a>核对版本和 SHA-256。<a href="https://github.com/kakarorkaka/KOK/blob/main/windows/README.md">Windows 使用说明</a></p></details>
-      <details><summary>怎么安装 Mac 版？支持 Intel Mac 吗？</summary><p>支持 Apple 芯片和 Intel，系统要求见<a href="#download">下载区</a>。打开 DMG，将 KoK 拖到「应用程序」并启动，在菜单栏找到波形图标。处理其他应用的选区时，按提示开启辅助功能权限。<a href="https://github.com/kakarorkaka/KOK/blob/main/docs/getting-started.md">使用指南</a></p></details>
-    </div>
-  </section>
-  <footer><div class="wrap"><a class="brand" href="#top"><img src="assets/icon.png" width="32" height="32" alt="">KoK</a><nav aria-label="页脚"><a href="#download">下载 Mac / Windows 版 ↑</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/actions.md">动作指南</a><a href="https://github.com/kakarorkaka/KOK/releases">所有版本</a><a href="https://github.com/kakarorkaka/KOK/issues">反馈问题</a><a href="https://github.com/kakarorkaka/KOK/blob/main/docs/privacy.md">隐私说明</a><a href="https://beian.miit.gov.cn/">粤ICP备2026216163号-1</a></nav></div></footer>
+  </footer>
 </body>
 </html>

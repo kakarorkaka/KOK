@@ -83,6 +83,12 @@ enum ImageEncoder {
             return nil
         }
         
+        return encodeThumbnail(thumbnail)
+    }
+
+    /// 调用方已经按目标尺寸裁切时，直接编码，省去全分辨率 PNG/TIFF 往返。
+    static func encodeThumbnail(_ thumbnail: CGImage) -> ImageAttachment? {
+        guard max(thumbnail.width, thumbnail.height) <= Int(maxDimension) else { return nil }
         let rep = NSBitmapImageRep(cgImage: thumbnail)
         guard let jpeg = rep.representation(
             using: .jpeg,

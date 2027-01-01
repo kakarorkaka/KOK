@@ -35,6 +35,9 @@ struct ScreenshotPageTranslationView: View {
                         loadingView
                     case .failed(let message):
                         errorView(message)
+                        // 即使后续某段翻译失败，已完成的 OCR 和局部结果仍可取用。
+                        if !model.translatedText.isEmpty { translatedSection }
+                        if !model.sourceText.isEmpty { sourceSection }
                     case .translating, .done:
                         resultView
                     }
@@ -46,6 +49,13 @@ struct ScreenshotPageTranslationView: View {
         }
         .frame(minWidth: 520, minHeight: 380)
         .background(KOKColor.windowFallback)
+        .onDisappear { copiedResetTask?.cancel() }
+        .onChange(of: model.phase) { _, phase in
+            if phase == .recognizing {
+                copiedResetTask?.cancel()
+                copied = nil
+            }
+        }
     }
 
     private var header: some View {
@@ -71,6 +81,16 @@ struct ScreenshotPageTranslationView: View {
 
             Spacer(minLength: 12)
 
+            if case .translating(let current, let total) = model.phase {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("第 \(current) / \(total) 段")
+                        .font(KOKType.caption.monospacedDigit())
+                        .foregroundStyle(KOKColor.inkSecondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("正在翻译第 \(current) 段，共 \(total) 段")
+            }
             Button("关闭") {
                 onClose()
             }
@@ -128,45 +148,42 @@ struct ScreenshotPageTranslationView: View {
 
     private var resultView: some View {
         VStack(alignment: .leading, spacing: 0) {
+            translatedSection
+            sourceSection
+        }
+    }
+
+    private var partial: Bool {
+        if case .failed = model.phase { return true }
+        return false
+    }
+
+    private var translatedSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(
-                "译文",
-                hint: translationHint,
-                actionTitle: copied == .translation ? "已复制" : "复制",
-                actionDisabled: model.translatedText.isEmpty || model.phase != .done,
+                partial ? "部分译文" : "译文",
+                hint: partial ? "翻译中断，内容不完整" : translationHint,
+                actionTitle: copied == .translation ? "已复制" : (partial ? "复制部分译文" : "复制"),
+                actionDisabled: model.translatedText.isEmpty || (model.phase != .done && !partial),
                 action: { copy(model.translatedText, as: .translation) }
             )
             SettingsCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    if case .translating = model.phase, !model.translatedText.isEmpty {
-                        Text(model.translatedText)
-                            .font(KOKType.body)
-                            .foregroundStyle(KOKColor.ink)
-                            .lineSpacing(4)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if case .translating(let current, let total) = model.phase {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("正在翻译 \(current) / \(total) 段…")
-                                .font(KOKType.caption)
-                                .foregroundStyle(KOKColor.inkSecondary)
-                        }
-                    } else if model.phase == .done {
-                        Text(model.translatedText.isEmpty ? "没有译文" : model.translatedText)
-                            .font(KOKType.body)
-                            .foregroundStyle(KOKColor.ink)
-                            .lineSpacing(4)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
+                Text(verbatim: model.translatedText.isEmpty
+                     ? (model.phase == .done ? "没有译文" : "正在翻译…")
+                     : model.translatedText)
+                    .font(KOKType.body)
+                    .foregroundStyle(model.translatedText.isEmpty ? KOKColor.inkSecondary : KOKColor.ink)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
             }
+        }
+    }
 
+    private var sourceSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(
                 "原文（OCR）",
                 hint: "\(model.sourceText.count) 字",
@@ -185,7 +202,7 @@ struct ScreenshotPageTranslationView: View {
                     .padding(.vertical, 16)
             }
 
-            SettingsNote("OCR 在本机完成；识别出的文字会发送给当前翻译引擎。")
+            SettingsNote("OCR 在本机完成，识别出的文字会发送给当前翻译服务。")
             Button("用动作处理识别文字…") {
                 ActionPanelController.shared.offer(model.sourceText, source: "截图识别")
             }
@@ -202,10 +219,7 @@ struct ScreenshotPageTranslationView: View {
     }
 
     private func copy(_ text: String, as target: CopyTarget) {
-        guard !text.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        guard KOKClipboard.copy(text) else { return }
         // 按钮标题会变成「已复制」，但读屏不一定会读出来；补一条播报。
         KOKAccessibility.announce("已复制")
 

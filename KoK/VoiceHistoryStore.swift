@@ -63,8 +63,7 @@ final class VoiceHistoryStore: ObservableObject {
     private static func defaultFileURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base
-            .appendingPathComponent(KoKStorage.folder, isDirectory: true)
+        return KoKStorage.directory(in: base)
             .appendingPathComponent("voice-history.json")
     }
 

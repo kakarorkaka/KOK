@@ -171,12 +171,14 @@ public static class ClipboardService
     /// Temporarily puts <paramref name="text"/> on the clipboard, activates the source
     /// window, sends Ctrl+V, then restores the previous clipboard if it is unchanged.
     /// </summary>
-    public static async Task<bool> PasteTextAsync(
+    internal static async Task<bool> PasteTextAsync(
         string text,
-        IntPtr targetWindow,
+        DictationTarget target,
+        Action<uint, uint> restored,
         CancellationToken cancellationToken = default)
     {
-        if (targetWindow == IntPtr.Zero || !NativeMethods.IsWindow(targetWindow))
+        var targetWindow = target.Window;
+        if (!await target.IsCurrentAsync() || cancellationToken.IsCancellationRequested)
         {
             return false;
         }
@@ -190,21 +192,9 @@ public static class ClipboardService
 
         try
         {
-            FocusWindow(targetWindow);
-
-            var activated = false;
-            for (var attempt = 0; attempt < 24; attempt++)
-            {
-                await Task.Delay(30, cancellationToken).ConfigureAwait(true);
-                var foreground = NativeMethods.GetForegroundWindow();
-                if (foreground == targetWindow)
-                {
-                    activated = true;
-                    break;
-                }
-            }
-
-            if (!activated || NativeMethods.GetForegroundWindow() != targetWindow ||
+            if (!await target.IsCurrentAsync() || cancellationToken.IsCancellationRequested ||
+                NativeMethods.GetForegroundWindow() != targetWindow ||
+                System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None ||
                 NativeMethods.GetClipboardSequenceNumber() != writtenSequence || TryGetText() != text)
             {
                 return false;
@@ -221,7 +211,7 @@ public static class ClipboardService
         }
         finally
         {
-            snapshot?.RestoreIfUnchanged(writtenSequence);
+            if (snapshot.RestoreIfUnchanged(writtenSequence)) restored(snapshot.Sequence, NativeMethods.GetClipboardSequenceNumber());
         }
     }
 

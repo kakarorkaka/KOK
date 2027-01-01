@@ -119,11 +119,11 @@
                                        Foreground="{StaticResource KoKInkBrush}"
                                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                                        Margin="0,18,0,0"/>
-                            <TextBlock Text="直接输入问题，或把选中的内容带进来一起问。"
+                            <TextBlock Text="复制图片、选中文字或指向图片，按住语音键说出要求。"
                                        FontSize="13" Foreground="{StaticResource KoKInkSecondaryBrush}"
                                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                                        Margin="0,8,0,0"/>
-                            <TextBlock Text="附带的内容会随提问一起发送给当前引擎。"
+                            <TextBlock Text="拖动框选，松开就回到这里。图片核对后再发送。"
                                        FontSize="12" Foreground="{StaticResource KoKInkMutedBrush}"
                                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                                        Margin="0,6,0,0"/>
@@ -154,7 +154,30 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <Border x:Name="ContextPanel" Grid.Row="0" Visibility="Collapsed"
+                        <StackPanel Grid.Row="0">
+                        <TextBlock x:Name="CaptureHint" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,6"
+                                   Foreground="{StaticResource KoKInkSecondaryBrush}"/>
+                        <Border x:Name="PhotoPanel" Visibility="Collapsed" CornerRadius="8" Padding="8" Margin="0,0,0,8"
+                                Background="{StaticResource KoKAccentSoftBrush}">
+                            <DockPanel>
+                                <Button x:Name="RemovePhotoButton" DockPanel.Dock="Right" Content="移除" Click="RemovePhoto_Click"
+                                        Style="{StaticResource KoKGhostButton}" VerticalAlignment="Center"/>
+                                <Image x:Name="Photo" Width="76" Height="54" Stretch="Uniform" Margin="0,0,12,0"
+                                       ToolTipService.InitialShowDelay="150" AutomationProperties.Name="待发送图片">
+                                    <Image.ToolTip>
+                                        <ToolTip Placement="Top" Padding="6">
+                                            <Image MaxWidth="500" MaxHeight="320" Stretch="Uniform" StretchDirection="DownOnly"
+                                                   Source="{Binding PlacementTarget.Source, RelativeSource={RelativeSource AncestorType=ToolTip}}"/>
+                                        </ToolTip>
+                                    </Image.ToolTip>
+                                </Image>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="PhotoLabel" FontWeight="SemiBold"/>
+                                    <TextBlock Text="核对后发送给当前引擎，仅附在本次提问中。" Style="{StaticResource KoKHintText}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <Border x:Name="ContextPanel" Visibility="Collapsed"
                                 Background="{StaticResource KoKAccentSoftBrush}" CornerRadius="8"
                                 Padding="10,7,6,7" Margin="0,0,0,8">
                             <Grid>
@@ -178,6 +201,7 @@
                                         Margin="8,0,0,0" ToolTip="不附带这段内容"/>
                             </Grid>
                         </Border>
+                        </StackPanel>
 
                         <Grid Grid.Row="1">
                             <TextBox x:Name="InputBox" Style="{StaticResource AskInputBoxStyle}"
@@ -210,9 +234,12 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Enter 发送 · Shift+Enter 换行 · Esc 关闭"
-                                       Style="{StaticResource KoKHintText}"
-                                       VerticalAlignment="Center" Margin="2,0,12,0"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="CaptureButton" Content="框选补图" Click="Capture_Click" Style="{StaticResource KoKGhostButton}"
+                                        ToolTip="拖动框选，松开后直接回到问题草稿。Esc 取消"/>
+                                <TextBlock Text="Ctrl+V 粘贴图片 · Shift+Enter 换行" Style="{StaticResource KoKHintText}"
+                                           VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            </StackPanel>
                             <Button x:Name="SendButton" Grid.Column="1" Content="发送" MinWidth="72"
                                     Style="{StaticResource KoKPrimaryButton}"
                                     Click="SendButton_Click" VerticalAlignment="Center"/>

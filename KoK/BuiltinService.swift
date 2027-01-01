@@ -102,6 +102,7 @@ struct BuiltinServiceUsage: Decodable, Equatable {
     let day: String
     let model: String
     let install: Amount
+    var asrInstall: Amount? = nil
     let ip: Amount
     let global: Amount
     /// 下面这些是加了「credits」之后服务端才返回的；老服务端没有，所以都可选。

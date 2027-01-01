@@ -14,7 +14,7 @@ protocol ScreenshotOverlayViewDelegate: AnyObject {
     func overlayViewDidFinishSelection(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestCopy(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestSave(_ view: ScreenshotOverlayView)
-    func overlayViewDidRequestContext(_ view: ScreenshotOverlayView)
+    func overlayViewDidRequestContext(_ view: ScreenshotOverlayView, reference: Bool)
     func overlayViewDidRequestTranslate(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestLongScreenshot(_ view: ScreenshotOverlayView)
     func overlayViewDidRequestCancel(_ view: ScreenshotOverlayView)
@@ -24,6 +24,7 @@ protocol ScreenshotOverlayViewDelegate: AnyObject {
 final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
     weak var delegate: ScreenshotOverlayViewDelegate?
 
+    var mode: ScreenshotMode = .editor
     let screenIndex: Int
     private let screenCapture: ScreenshotScreen
 
@@ -73,16 +74,34 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
         super.keyDown(with: event)
     }
 
+    var selectionScreenRect: CGRect? {
+        guard let selection, let window else { return nil }
+        return window.convertToScreen(convert(selection, to: nil))
+    }
+
+    var canUseSelection: Bool {
+        selection != nil && selectionStart == nil && draft == nil && annotationStart == nil
+    }
+
     // MARK: - 供会话调用
 
     /// 把当前选区、标注和（如果正在输入的）文字合成为最终 PNG。
     func makeFinalOutput() -> ScreenshotRenderedImage? {
-        makeOutput(annotations: history.annotations)
+        commitActiveText()
+        return makeOutput(annotations: history.annotations)
+    }
+
+    func makeQuestionCapture() -> SelectionProvider.Capture? {
+        guard canUseSelection, let selection else { return nil }
+        commitActiveText()
+        return ScreenshotAnnotationRenderer.renderQuestion(screen: screenCapture, selection: selection,
+                                                           annotations: history.annotations, screenRect: selectionScreenRect)
     }
 
     /// 给「翻译整页」用的底图：忽略标注，避免画笔/马赛克挡住 OCR 文字。
     func makeBaseOutput() -> ScreenshotRenderedImage? {
-        makeOutput(annotations: [])
+        commitActiveText()
+        return makeOutput(annotations: [])
     }
 
     func makeLongScreenshotSelection() -> ScreenshotLongSelection? {
@@ -95,7 +114,6 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func makeOutput(annotations: [ScreenshotAnnotation]) -> ScreenshotRenderedImage? {
-        commitActiveText()
         guard let selection else { return nil }
         return ScreenshotAnnotationRenderer.renderFinal(
             screenCGImage: screenCapture.cgImage,
@@ -132,6 +150,8 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
             return true
         }
 
+        // 拖选过程中不允许 ⌘C、回车、⌘S 提前提交局部图片或改写剪贴板。
+        if mode == .questionArea { return true }
         guard selection != nil else { return false }
 
         if event.keyCode == 36 || event.keyCode == 76 { // Return / 小键盘 Enter
@@ -214,7 +234,7 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func drawSelectionHint() {
-        let text = "拖动选择截图区域 · Esc 取消"
+        let text = mode == .questionArea ? "拖动框选，松开带回提问框 · Esc 取消" : "拖动选择截图区域 · Esc 取消"
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
             .foregroundColor: NSColor.white,
@@ -244,7 +264,12 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
             .foregroundColor: NSColor.white,
         ]
-        let attributed = NSAttributedString(string: "\(width) × \(height)", attributes: attributes)
+        var sizeLabel = "\(width) × \(height)"
+        if canUseSelection, mode == .editor {
+            if VoiceShortcutManager.shared.smartFn { sizeLabel += "   ·   按住 Fn 问 AI" }
+            if let key = HotKeyManager.shared.questionKeyLabel { sizeLabel += "   ·   \(key) 提问" }
+        }
+        let attributed = NSAttributedString(string: sizeLabel, attributes: attributes)
         let textSize = attributed.size()
         let padding = NSSize(width: 8, height: 4)
         let pillSize = NSSize(
@@ -252,19 +277,32 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
             height: ceil(textSize.height) + padding.height * 2
         )
 
-        var origin = NSPoint(x: rect.minX, y: rect.maxY + 6)
-        if origin.y + pillSize.height > bounds.height - 4 {
-            origin.y = rect.maxY - pillSize.height - 6
-        }
-        origin.x = min(max(origin.x, 4), bounds.width - pillSize.width - 4)
-        origin.y = min(max(origin.y, 4), bounds.height - pillSize.height - 4)
-
+        guard let labelRect = Self.sizeLabelFrame(selection: rect, size: pillSize,
+                                                  bounds: bounds, toolbar: toolbarHost?.frame) else { return }
         drawPill(
-            rect: NSRect(origin: origin, size: pillSize),
+            rect: labelRect,
             attributed: attributed,
             textSize: textSize,
             padding: padding
         )
+    }
+
+    /// 在屏幕内寻找不遮挡工具条的位置。优先放在选区外，最后才覆盖选区边缘。
+    static func sizeLabelFrame(selection: CGRect, size: CGSize, bounds: CGRect, toolbar: CGRect?) -> CGRect? {
+        let safe = bounds.insetBy(dx: 4, dy: 4)
+        guard size.width <= safe.width, size.height <= safe.height else { return nil }
+        let avoid = toolbar?.insetBy(dx: -4, dy: -4)
+        let x = min(max(selection.minX, safe.minX), safe.maxX - size.width)
+        var positions = [selection.maxY + 6, selection.minY - size.height - 6,
+                         selection.maxY - size.height - 6, selection.minY + 6]
+        if let avoid {
+            positions.append(contentsOf: [avoid.maxY, avoid.minY - size.height])
+        }
+        for y in positions {
+            let candidate = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            if safe.contains(candidate), avoid?.intersects(candidate) != true { return candidate }
+        }
+        return nil
     }
 
     private func drawPill(
@@ -307,7 +345,7 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
             return
         }
 
-        guard let selection, selection.contains(point) else { return }
+        guard mode != .questionArea, let selection, selection.contains(point) else { return }
         beginAnnotation(at: point)
     }
 
@@ -327,7 +365,9 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if selectionStart != nil {
+        if let start = selectionStart {
+            let end = clampedToBounds(convert(event.locationInWindow, from: nil))
+            selection = rect(from: start, to: end)
             selectionStart = nil
             finishSelection()
             return
@@ -357,6 +397,7 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
 
         self.selection = snapped
         delegate?.overlayViewDidFinishSelection(self)
+        guard mode != .questionArea else { return }
         presentToolbar()
         window?.makeFirstResponder(self)
         window?.invalidateCursorRects(for: self)
@@ -387,6 +428,8 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
         guard toolbarHost == nil else { return }
 
         let model = ScreenshotToolbarModel()
+        model.forReference = mode == .reference
+        model.onReference = { [weak self] in self?.requestContext(reference: true) }
         model.selectedTool = activeTool
         model.selectedInk = activeInk
         model.selectedLineWidth = activeLineWidth
@@ -421,7 +464,7 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
         model.onTranslatePage = { [weak self] in self?.requestTranslate() }
         model.onLongScreenshot = { [weak self] in self?.requestLongScreenshot() }
 
-        let host = ScreenshotToolbarHostView(model: model)
+        let host = ScreenshotToolbarHostView(model: model, maxWidth: bounds.width - 20)
         addSubview(host)
         toolbarModel = model
         toolbarHost = host
@@ -472,6 +515,7 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
         case .mosaic:
             draft = .mosaic(rect: .zero)
         case .text:
+            annotationStart = nil
             beginTextEditing(at: start)
         }
         needsDisplay = true
@@ -672,18 +716,20 @@ final class ScreenshotOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func requestSave() {
+        guard mode == .editor else { return }
         commitActiveText()
         delegate?.overlayViewDidRequestSave(self)
     }
 
     private func requestConfirm() {
+        if mode == .reference { requestContext(reference: true); return }
         commitActiveText()
         delegate?.overlayViewDidRequestCopy(self)
     }
 
-    private func requestContext() {
+    private func requestContext(reference: Bool = false) {
         commitActiveText()
-        delegate?.overlayViewDidRequestContext(self)
+        delegate?.overlayViewDidRequestContext(self, reference: reference)
     }
 
     private func requestTranslate() {

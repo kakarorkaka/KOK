@@ -29,12 +29,22 @@ struct ScreenshotLongSelection {
     let scale: CGFloat
 }
 
+/// 独立截图与动作参考图保留标注编辑器。提问面板取图只接受一次拖选。
+enum ScreenshotMode {
+    case editor
+    case reference
+    case questionArea
+}
+
 /// 截图浮层完成后的结果。
 enum ScreenshotOutcome {
     case copied(ScreenshotCapture.CopyResult)
+    case questionTaken
+    case questionArea(SelectionProvider.Capture)
     case saved(URL)
     /// 不写剪贴板，直接把这张图带回提问面板作为上下文。
     case context(ScreenshotRenderedImage)
+    case reference(ScreenshotRenderedImage)
     /// 对当前选区做 OCR 并翻译整页文字。
     case translate(ScreenshotRenderedImage)
     /// 对当前选区进行手动滚动的长截图。
@@ -89,12 +99,26 @@ enum ScreenshotCapture {
     private static var activeSession: ScreenshotOverlaySession?
     private static var isStartingCapture = false
 
+    static func takeQuestionImage() -> SelectionProvider.Capture? { activeSession?.takeQuestionImage() }
+
     static var isActive: Bool {
         activeSession != nil || isStartingCapture
     }
 
     /// 新的截图流程：冻结屏幕 → 自绘选区和标注浮层 → 确认复制 / 保存 / 取消。
-    static func captureWithEditor() async throws -> ScreenshotOutcome {
+    static func captureWithEditor(forReference: Bool = false) async throws -> ScreenshotOutcome {
+        try await capture(mode: forReference ? .reference : .editor)
+    }
+
+    /// 提问面板只需要模型可读的压缩图。原图不写到剪贴板，也不进入标注流程。
+    static func captureQuestionArea() async throws -> SelectionProvider.Capture {
+        guard case .questionArea(let selection) = try await capture(mode: .questionArea) else {
+            throw CaptureError.failed("没有取到图片，请重新框选。")
+        }
+        return selection
+    }
+
+    private static func capture(mode: ScreenshotMode) async throws -> ScreenshotOutcome {
         guard hasPermission else {
             requestPermission()
             throw CaptureError.permissionDenied
@@ -103,11 +127,20 @@ enum ScreenshotCapture {
             throw CaptureError.busy
         }
 
+        if mode != .questionArea {
+            PointedSelection.shared.clear()
+            RecentImageCopy.shared.discard()
+        }
         isStartingCapture = true
         defer { isStartingCapture = false }
-        let screens = try await captureScreens()
+        if mode == .questionArea {
+            // 先占用本次会话，再等待窗口服务器移除提问面板和描边。
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        let screens = try await captureScreens(includePixelation: mode != .questionArea)
+        try Task.checkCancellation()
 
-        let session = ScreenshotOverlaySession(screens: screens)
+        let session = ScreenshotOverlaySession(screens: screens, mode: mode)
         activeSession = session
         defer {
             if activeSession === session {
@@ -141,7 +174,7 @@ enum ScreenshotCapture {
 
         // 记下这张图是 KoK 自己写的：之后按住 ⌘3 时只认这一张
         // （用户很久以前复制的图片不会被当成这次的上下文）。
-        ClipboardImageProvenance.noteWrite(to: pasteboard, label: label)
+        ClipboardImageProvenance.noteWrite(to: pasteboard, label: label, isScreenshot: true)
 
         Diagnostics.log("screenshot: 已复制到剪贴板（\(label)）  \(output.pixelWidth)×\(output.pixelHeight)")
         return CopyResult(
@@ -155,7 +188,7 @@ enum ScreenshotCapture {
 
     // MARK: - 冻结屏幕
 
-    private static func captureScreens() async throws -> [ScreenshotScreen] {
+    private static func captureScreens(includePixelation: Bool) async throws -> [ScreenshotScreen] {
         let screens = NSScreen.screens
         guard !screens.isEmpty else {
             throw CaptureError.failed("没有可用的显示器")
@@ -170,6 +203,7 @@ enum ScreenshotCapture {
         for (index, screen) in screens.enumerated() {
             let path = directory.appendingPathComponent("display-\(index + 1).png")
             try await runScreencapture(displayIndex: index + 1, path: path.path)
+            try Task.checkCancellation()
 
             guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
                   let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -178,7 +212,7 @@ enum ScreenshotCapture {
 
             let pointSize = screen.frame.size
             let scale = pointSize.width > 0 ? CGFloat(cgImage.width) / pointSize.width : 1
-            let pixelated = ScreenshotImageUtilities.pixelatedImage(from: cgImage, scale: scale)
+            let pixelated = includePixelation ? ScreenshotImageUtilities.pixelatedImage(from: cgImage, scale: scale) : nil
             result.append(
                 ScreenshotScreen(
                     screen: screen,

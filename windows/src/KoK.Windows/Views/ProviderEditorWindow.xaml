@@ -29,7 +29,7 @@
             <TextBlock x:Name="HeadingText" Text="添加服务商"
                        Style="{StaticResource KoKSectionTitle}" FontSize="20"/>
             <TextBlock Style="{StaticResource KoKHintText}" FontSize="12" Margin="0,6,0,0"
-                       Text="API Key 只保存在本机的 KoK 设置文件里。接口地址和密钥应来自你信任的服务商。"/>
+                       Text="API Key 由当前 Windows 账户加密保存在本机。接口地址和密钥应来自你信任的服务商。"/>
         </StackPanel>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
@@ -56,7 +56,7 @@
                                  HorizontalScrollBarVisibility="Auto"/>
 
                         <TextBlock Text="API Key" Style="{StaticResource FieldLabel}" Margin="0,14,0,5"/>
-                        <TextBox x:Name="KeyBox"/>
+                        <PasswordBox x:Name="KeyBox" AutomationProperties.Name="API Key"/>
                     </StackPanel>
                 </Border>
 

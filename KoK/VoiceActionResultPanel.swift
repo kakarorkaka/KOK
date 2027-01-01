@@ -13,24 +13,32 @@ final class VoiceActionResultPanel: PanelController {
         panel?.isMovableByWindowBackground = true
         installContent(
             VStack(alignment: .leading, spacing: 14) {
-                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Label(title, systemImage: needsAccessibility ? "accessibility" : "text.alignleft")
+                    .font(KOKType.title).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 ScrollView {
-                    Text(text).font(.body).lineSpacing(4).textSelection(.enabled)
+                    Text(verbatim: text).font(KOKType.body).lineSpacing(5).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
                     Button("关闭") { [weak self] in self?.hideWindow() }
+                        .buttonStyle(KOKLinkButtonStyle())
                     if needsAccessibility {
                         Button("去授权") { Permissions.grantAccessibility() }
+                            .buttonStyle(KOKSubtleButtonStyle())
                     }
                     Spacer()
                     Button("复制") { [weak self] in
-                        NSPasteboard.general.clearContents()
-                        if NSPasteboard.general.setString(text, forType: .string) { self?.hideWindow() }
+                        guard KOKClipboard.copy(text) else { return }
+                        KOKAccessibility.announce("已复制")
+                        self?.hideWindow()
                     }.buttonStyle(KOKPrimaryButtonStyle(height: 28))
                 }
             }
-            .padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(18)
+            .foregroundStyle(KOKColor.ink)
+            .background(KOKChatPanelBackground(cornerRadius: KOKRadius.window))
+            .overlay(RoundedRectangle(cornerRadius: KOKRadius.window).strokeBorder(KOKColor.hairline))
         )
         showWindow()
     }

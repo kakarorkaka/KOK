@@ -1,6 +1,6 @@
 # KoK 静态站
 
-在仓库根目录预览：
+## 在仓库根目录预览
 
 ```sh
 python3 scripts/release_info.py
@@ -9,33 +9,34 @@ python3 scripts/build-landing.py --check
 python3 -m http.server 8000 --directory website --bind 127.0.0.1
 ```
 
-打开 <http://127.0.0.1:8000/>。检查小屏和桌面、深浅外观、键盘焦点顺序、方向键切换四种动作、动作包下载、问答展开及视频播放和暂停。原生播放器不自动播放。线上 CSP 禁止脚本；首页仅用 HTML 与 CSS，不依赖第三方字体或分析服务。
+打开 <http://127.0.0.1:8000/>。用 Tab 聚焦首屏示例，方向键切换「划词回复」「指图提问」和「语音听写」。检查窄屏、桌面、深浅外观、减少动态效果、动作包下载、问答展开及视频播放和暂停。
 
-## 页面内容
+## 内容和版本
 
-- 首页、仓库首页与入门指南共用[已发布版本信息](../docs/appcast.xml)。不要把开发版版本号当成稳定下载，详见[发布手册](../docs/release.md)。
-- 首屏项目消息为固定情境示意，不请求 AI 服务或麦克风。`assets/actions-60.css` 控制四个模式，`assets/dawn-60*.webp` 是原创山景，`assets/actions-share-60.jpg` 用于社交预览。`assets/editor-60-*.webp` 使用应用的合成示例数据渲染。`assets/kok-starter-v1.json` 是 6 个可导入动作，保留停用、无快捷键的默认值。
-- 视频 `assets/demo.mp4` 为 1280 × 800、12 秒、静音。示例不使用真实用户文档或账号内容。
-- 首页的 Mac 按钮与[专题页](landing/README.md)下载入口直链正式版 DMG。Mac 发布后运行 `python3 scripts/release_info.py --write` 同步。首页 Windows 预览版按钮独立直链已发布的 GitHub Release x64 ZIP，更新时手动核对标签、大小和系统要求，再运行上述三项检查。
+- 首页介绍 Mac 和 Windows 的 7.0 开发预览，演示界面取自 Mac。基础操作为语音输入与指令、划词翻译、选中提问。截图作为提问材料，优先展示微信、QQ 或系统工具复制一张截图后直接提问的用法。首屏是固定示例，不调用麦克风、剪贴板或 AI 服务。页面只用 HTML 和 CSS，兼容禁用脚本的 CSP，不加载第三方字体或分析服务。
+- [下载区](index.html#download)与[专题页](landing/README.md)的 Mac 下载地址来自[正式版更新源](../docs/appcast.xml)。按[发布手册](../docs/release.md)发布后运行 `python3 scripts/release_info.py --write` 同步，并核对首屏、问答和下载区对预览版及已发布版本的描述。Windows 预览版独立直链 GitHub Release 中的 x64 ZIP，更新时手动核对标签、大小和系统要求。
+- `assets/kok-70.css` 控制布局和首屏示例，`dawn-60*.webp`、`ridge.webp` 为原有山景插画。`assets/kok-starter-v1.json` 含 6 个可导入的动作，默认停用、不占快捷键。保留旧的 `demo.mp4` 供其他文档引用。
 
-## 重新生成演示
+## 重新生成 7.0 演示
 
-在配备 Xcode 26、Retina 显示器和 FFmpeg（libx264）的 Mac 上，从仓库根目录运行。测试使用本地响应替身，输出的图片来自实际 SwiftUI 视图。脚本根据这些画面制作静音分步演示，不是屏幕录像。先检查临时目录里的成品，再同步到网站。
+使用有 Xcode 26、苹方字体、Python 3、Pillow 和 FFmpeg（libx264）的 Mac。在仓库根目录运行两个合成数据测试，再把 SwiftUI 画面与示例文档、指针和字幕合成为三段 8 秒、1280 × 800 的无声分步演示。脚本还会更新对应的 WebP 封面和社交预览图 `share-70.jpg`。整个流程无需录屏。
 
 ```sh
 mkdir -p build/showcase
 TEST_RUNNER_KOK_PREVIEW_DIR="$PWD/build/showcase" xcodebuild -scheme KoK -project KoK.xcodeproj \
   -configuration Debug -destination platform=macOS -derivedDataPath build/dd \
-  CODE_SIGNING_ALLOWED=NO -only-testing:KoKTests/ProductDemoTests test
-swift scripts/render-demo.swift build/showcase
-ffmpeg -y -f concat -safe 1 -i build/showcase/demo.ffconcat -vf 'fps=24,format=yuv420p' \
-  -c:v libx264 -crf 16 -preset fast -movflags +faststart -t 12 -an build/showcase/demo.mp4
-cp build/showcase/{translation.png,ask.png,demo.mp4} website/assets/
+  CODE_SIGNING_ALLOWED=NO \
+  -only-testing:KoKTests/DesignContrastTests/testFlowPreviewsWithSyntheticContent \
+  -only-testing:KoKTests/DesignContrastTests/testActionSurfacesWithSyntheticText test
+python3 -m pip install Pillow
+python3 website/render-70.py build/showcase
 python3 scripts/check-public-pages.py
 ```
 
+如需指定 FFmpeg，可追加 `--ffmpeg /path/to/ffmpeg`。渲染仅使用上述两个测试生成的指定文件。发布前逐段检查字幕、动作编辑框位置和示例信息，避免引入真实用户文档、账号或设置页。
+
 ## 静态部署
 
-仅上传 `index.html`、`assets/` 和需要保留的 `landing/<id>.html` 成品。保留相对路径，不同步维护文档、模板、配置和源数据。让服务器以 `video/mp4` 和 `image/png` 提供媒体，视频支持字节分段请求。若更新同名素材，发布时一并刷新缓存。
+仅上传 `index.html`、`assets/` 和需要保留的 `landing/<id>.html` 成品。保留相对路径，跳过维护文档、渲染脚本、模板、配置和测试数据。服务器需要为 MP4 支持字节分段请求，并以 `video/mp4`、`image/webp` 和 `image/jpeg` 提供对应媒体。若更新同名素材，发布时一并刷新缓存。
 
-切换前保留上一份站点。在临时目录确认本地引用检查、下载链接、GitHub 备用入口与默认版本一致后再切换。切换后检查首页、视频可播放、安装包大小和专题页回链；有问题先还原上一份站点。官网与更新源独立部署，不用网站部署覆盖更新源。
+切换前保留上一份站点。先在临时目录确认本地引用、下载链接和 GitHub 备用入口。切换后检查首页、视频、安装包大小和专题页回链，有问题先还原上一份站点。官网和更新源应独立部署。

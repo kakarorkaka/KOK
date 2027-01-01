@@ -67,7 +67,12 @@ final class ChatPanelController: PanelController {
     private static let slowTapGrace: TimeInterval = 0.5
     
     private var holdTask: Task<Void, Never>?
-    var hasPendingChatPress: Bool { holdTask != nil }
+    private let selectionOutline = SelectionOutline()
+    private let selections: PointedSelection?
+    private var tapTask: Task<Void, Never>?
+    private var questionAreaTask: Task<Void, Never>?
+    private var holdingFn = false
+    var hasPendingChatPress: Bool { holdingFn || holdTask != nil || tapTask != nil }
     private var isHolding = false
 
     /// 截图复制成功后，恢复原剪贴板的入口只在状态栏菜单里临时保留，不弹提示。
@@ -84,11 +89,12 @@ final class ChatPanelController: PanelController {
 
     /// 语音进行期间临时装的全局 Esc 监听（此时面板不抢焦点，本地监听收不到 Esc）
     private let voiceEscapeMonitor: VoiceEscapeMonitor
-    /// ⌥L 抓选区进行中时忽略重复触发，避免同一段文字被连读两遍。
+    /// 朗读快捷键抓选区进行中时忽略重复触发，避免同一段文字被连读两遍。
     private var isCapturingPronunciation = false
     
     override init() {
         self.viewModel = ChatViewModel()
+        self.selections = .shared
         self.voiceEscapeMonitor = VoiceEscapeMonitor()
         super.init()
         setupPanel()
@@ -96,7 +102,8 @@ final class ChatPanelController: PanelController {
     
     /// 测试用：注入假语音 / 假全局 Esc 监听，只装控制器对 viewModel 的接线。
     /// 不创建真实面板、不显示窗口，也不安装任何系统全局监听。
-    init(viewModel: ChatViewModel, voiceEscapeMonitor: VoiceEscapeMonitor) {
+    init(viewModel: ChatViewModel, voiceEscapeMonitor: VoiceEscapeMonitor, selections: PointedSelection? = nil) {
+        self.selections = selections
         self.viewModel = viewModel
         self.voiceEscapeMonitor = voiceEscapeMonitor
         super.init()
@@ -148,6 +155,14 @@ final class ChatPanelController: PanelController {
             self?.hideWindow()
         }
         
+        if panel != nil {
+            viewModel.$context.map { $0?.screenRect }.removeDuplicates()
+                .sink { [weak self] area in self?.selectionOutline.show(area) }
+                .store(in: &cancellables)
+        }
+
+        viewModel.onSelectArea = { [weak self] in self?.addSelectedArea() }
+
         viewModel.onOpenSettings = { [weak self] tab in
             self?.onOpenSettings?(tab)
         }
@@ -222,8 +237,8 @@ final class ChatPanelController: PanelController {
         // 注意：@Published 在 willSet 阶段发值，sink 里如果再去读 viewModel 的属性
         // 拿到的还是旧值。这里必须直接用发布者发出来的「新值」判断。
         viewModel.$isListening
-            .combineLatest(viewModel.$isTranscribing)
-            .map { $0.0 || $0.1 }
+            .combineLatest(viewModel.$isTranscribing, viewModel.$checkingSelection)
+            .map { $0.0 || $0.1 || $0.2 }
             .removeDuplicates()
             .sink { [weak self] active in self?.syncVoiceEscapeMonitor(active: active) }
             .store(in: &cancellables)
@@ -250,8 +265,11 @@ final class ChatPanelController: PanelController {
     /// - 待确认的一轮语音：清掉这一轮的转写 / 上下文 chip / 顶部提示
     /// 用户自己打的字、从翻译卡片「追问」带进来的上下文不受影响。
     override func hideWindow() {
+        questionAreaTask?.cancel()
         cancelChatPress()
+        selectionOutline.hide()
         viewModel.cancelVoiceSession()
+        viewModel.resetShortcutSelection()
         // 面板收起后不再出声；这句话由本地朗读按钮 / 全局快捷键触发。
         viewModel.stopPronunciation()
         super.hideWindow()
@@ -332,6 +350,10 @@ final class ChatPanelController: PanelController {
         else { return false }
         
         switch event.keyCode {
+        case 9: // 明确按 ⌘V 允许重新带入已过期的图片，普通文字交给原生输入框。
+            guard viewModel.activeAction == .chat, !viewModel.isListening, !viewModel.isTranscribing,
+                  !viewModel.checkingSelection, viewModel.previewImage == nil else { return false }
+            return viewModel.pasteQuestionImage()
         case 36, 76: // Return / Enter
             // ⌘↩ 永远是「把结果送回原处」，由 viewModel 决定送哪一条：
             // 翻译卡替换原文，可写回的回答插回光标，都不行就给一句提示。
@@ -383,7 +405,7 @@ final class ChatPanelController: PanelController {
         viewModel.beginTransform()
     }
     
-    // MARK: - 入口三：⌥L（朗读选中文字）
+    // MARK: - 朗读选中文字（可选快捷键）
 
     /// 全局快捷键「朗读选中文字」。
     ///
@@ -470,8 +492,7 @@ final class ChatPanelController: PanelController {
     /// 否则「按住问完 → 点按追问」会变成把面板关了。
     func openChat() {
         guard !ActionPanelController.shared.recordingSpeech else { return }
-        // 点按打开不做抓取：来源 App 里有没有选区是未知的，
-        // 上一轮留下的「没有选区」结论不能带进这一轮。
+        // 从菜单显式打开时不抓取，也不继承上轮写回权限。
         viewModel.noteRoundWithoutCapture()
         viewModel.activeAction = .chat
         resizeForConversation()
@@ -513,53 +534,133 @@ final class ChatPanelController: PanelController {
         return draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
     }
 
-    /// 按下：面板先以不抢焦点的方式弹出（按住时要模拟 ⌘C，焦点必须留在原 App），
-    /// 同时启动判别计时器。
+    private var canStartQuestion: Bool {
+        questionAreaTask == nil && !hasPendingChatPress && !ActionPanelController.shared.recordingSpeech &&
+            !VoiceTypingController.shared.isActive && !LongScreenshotController.shared.isActive &&
+            !viewModel.isListening && !viewModel.isTranscribing
+    }
+
+    /// 在激活浮窗之前锁定来源。⌘3 与 Fn 各走一次同样的取材，不嵌套长按计时。
+    private func prepareQuestion(at pointer: CGPoint? = nil) -> Bool {
+        if ScreenshotCapture.isActive {
+            guard let image = ScreenshotCapture.takeQuestionImage() else { return false }
+            viewModel.startShortcutSelection { image }
+        } else if let (context, draft) = ActionPanelController.shared.questionDraft {
+            var prepared = context
+            if context.isEmpty, let image = selections?.takePreparedImage() { prepared = image }
+            viewModel.startShortcutSelection { prepared }
+            if !draft.isEmpty { viewModel.input = Self.appendingDictation(draft, to: viewModel.input) }
+        } else if ActionPanelController.shared.isVisible {
+            return false
+        } else if let selections {
+            if panel?.isKeyWindow == true || panel == nil {
+                // 在已打开的提问框内，明确附加的材料优先于新的指向。
+                if pointer != nil, !viewModel.canRetargetQuestion { return true }
+                if let image = selections.takePreparedImage() {
+                    viewModel.attachPreparedImage(image)
+                } else if panel != nil, let source = NSWorkspace.shared.frontmostApplication,
+                          viewModel.canRetargetQuestion {
+                    // 浮窗还在时，指向另一张图片可直接按原键重取，保留问题草稿。
+                    let request = selections.request(for: source, at: pointer)
+                    if request.pointer != nil {
+                        viewModel.startShortcutSelection(keepingDraft: true) {
+                            await selections.capture(from: source, forAction: false, request: request, imageOnly: true)
+                        }
+                    }
+                }
+            } else if let source = NSWorkspace.shared.frontmostApplication {
+                let request = selections.request(for: source, at: pointer)
+                viewModel.startShortcutSelection {
+                    await selections.capture(from: source, forAction: false, request: request)
+                }
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    func beginFnCommand(at pointer: CGPoint) -> Bool {
+        let followUp = panel?.isKeyWindow == true && viewModel.activeAction == .chat
+        guard canStartQuestion, prepareQuestion(at: pointer) else { return false }
+        holdingFn = true
+        viewModel.activeAction = .chat
+        viewModel.beginVoice(captureSelection: false, command: followUp ? .followUp : .newTask)
+        resizeForVoice()
+        showWindow(activate: false, makeKey: false)
+        return true
+    }
+
+    func endFnCommand(cancelled: Bool) {
+        guard holdingFn else { return }
+        holdingFn = false
+        if cancelled {
+            hideWindow()
+        } else if viewModel.isListening {
+            // transcript 在下一轮识别启动前可能仍是上轮的最终文本。
+            guard viewModel.voice.isRecording else {
+                // 还在等授权或连接识别服务。松手必须停止，不能在下一句话开始时才开录。
+                viewModel.cancelVoice()
+                viewModel.voiceError = "录音还没开始。按住 Fn，看到「正在听指令」再说话。"
+                focusAfterSelection()
+                return
+            }
+            viewModel.endVoiceAndSend()
+        }
+    }
+
     func chatKeyDown() {
-        guard holdTask == nil, !ActionPanelController.shared.recordingSpeech, !VoiceTypingController.shared.isActive,
-              !ScreenshotCapture.isActive, !LongScreenshotController.shared.isActive else { return }
-        
+        guard !FunctionKeyMonitor.shared.physicalFnDown, canStartQuestion, prepareQuestion() else { return }
         resizeForConversation()
         showWindow(activate: false, makeKey: false)
-        
+
         holdTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.holdThreshold * 1_000_000_000))
             guard !Task.isCancelled, self?.isVisible == true else { return }
             self?.isHolding = true
             self?.viewModel.activeAction = .chat
-            // 先让 activeAction 的展开跑完，再把面板收成聆听 HUD
             self?.resizeForVoice()
-            self?.viewModel.beginVoice(captureSelection: true)
+            self?.viewModel.beginVoice(captureSelection: false)
         }
     }
-    
-    /// 松开：按住了就结束录音发送；没按住就是点按，补上焦点。
+
     func chatKeyUp() {
         guard let press = holdTask else { return }
         holdTask = nil
         press.cancel()
         if isHolding {
             isHolding = false
-            
-            // 刚过阈值就松手、又没识别到内容：其实是慢速点按，别弹「没听清」
+            if viewModel.isTranscribing { return }
             if viewModel.voice.transcript.isEmpty
                 && (!viewModel.voice.isRecording || viewModel.voice.recordingDuration < Self.slowTapGrace) {
                 viewModel.cancelVoice()
-                focusPanel()
             } else {
                 viewModel.endVoiceAndSend()
+                return
             }
-        } else {
+        }
+        focusAfterSelection()
+    }
+
+    private func focusAfterSelection() {
+        // 模拟复制期间不能抢焦点。读取完成后再让输入框接收键盘事件。
+        tapTask = Task { [weak self] in
+            guard let self else { return }
+            await viewModel.finishShortcutTap()
+            guard !Task.isCancelled else { return }
+            tapTask = nil
             focusPanel()
         }
     }
 
     private func cancelChatPress() {
+        holdingFn = false
         holdTask?.cancel()
         holdTask = nil
+        tapTask?.cancel()
+        tapTask = nil
         isHolding = false
     }
-    
+
     private func focusPanel() {
         viewModel.noteRoundWithoutCapture()
         viewModel.activeAction = .chat
@@ -568,27 +669,69 @@ final class ChatPanelController: PanelController {
         NSApp.activate()
         viewModel.requestFocus()
     }
-    
+
+    /// 面板临时让位，拖完直接回到原来的位置。不会执行 hideWindow 里的草稿清理。
+    private func addSelectedArea() {
+        guard questionAreaTask == nil, viewModel.canChooseQuestionArea, !hasPendingChatPress,
+              !ScreenshotCapture.isActive, !LongScreenshotController.shared.isActive,
+              !ActionPanelController.shared.recordingSpeech, !VoiceTypingController.shared.isActive,
+              let panel, isVisible else { return }
+        guard ScreenshotCapture.hasPermission else {
+            ScreenshotCapture.requestPermission()
+            showScreenshotPermissionHint()
+            viewModel.showNotice("请在系统设置中允许 KoK 录制屏幕，授权后重新打开应用。", seconds: 5)
+            return
+        }
+
+        selectionOutline.hide()
+        stopMonitors()
+        panel.orderOut(nil)
+        questionAreaTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                questionAreaTask = nil
+                if !Task.isCancelled, self.panel === panel {
+                    panel.makeKeyAndOrderFront(nil)
+                    NSApp.activate()
+                    startMonitors()
+                    viewModel.requestFocus()
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                try await viewModel.chooseQuestionArea { try await ScreenshotCapture.captureQuestionArea() }
+            } catch ScreenshotCapture.CaptureError.cancelled, is CancellationError {
+                // Esc 只退出这一层，旧图片及问题原样保留。
+            } catch {
+                if !Task.isCancelled { viewModel.showNotice(error.localizedDescription, seconds: 4) }
+            }
+        }
+    }
+
     // MARK: - 截图
     
     /// 独立截图：框选后进入 KoK 自己的标注浮层，确认复制或保存。
     func captureScreenshot() {
-        guard holdTask == nil, !ActionPanelController.shared.recordingSpeech, !ScreenshotCapture.isActive,
+        guard !hasPendingChatPress, !ActionPanelController.shared.recordingSpeech, !ScreenshotCapture.isActive,
               !LongScreenshotController.shared.isActive,
               !VoiceTypingController.shared.isActive,
               !viewModel.isListening,
               !viewModel.isTranscribing else {
             return
         }
+        selectionOutline.hide()
         Task { @MainActor in
             do {
                 let outcome = try await ScreenshotCapture.captureWithEditor()
                 UsageMetricsStore.shared.record(.screenshotCaptured)
                 switch outcome {
+                case .questionTaken, .questionArea: break
                 case .copied(let result):
                     handleScreenshotCopied(result)
                 case .saved(let url):
                     showScreenshotSaved(url)
+                case .reference(let output):
+                    ActionPanelController.shared.offerScreenshot(output)
                 case .context(let output):
                     attachScreenshotContext(output)
                 case .translate(let output):
@@ -634,6 +777,7 @@ final class ChatPanelController: PanelController {
         StatusToast.shared.flashStatusIcon()
         guard NSPasteboard.general.changeCount == result.changeCount,
               let ticket = ClipboardImageProvenance.ticket(on: .general) else { return }
+        PointedSelection.shared.recordScreenshot(ticket: ticket)
         pendingScreenshotClipboardRestore = PendingScreenshotClipboardRestore(
             snapshot: result.snapshot,
             ticket: ticket,

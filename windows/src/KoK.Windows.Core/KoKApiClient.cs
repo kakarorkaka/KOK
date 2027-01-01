@@ -345,6 +345,28 @@ public sealed class KoKApiClient : IDisposable
         }
     }
 
+    public async Task<BuiltinServiceUsage> RedeemAsync(string installId, string code, CancellationToken token = default)
+    {
+        if (!Guid.TryParse(installId, out _) || string.IsNullOrWhiteSpace(code) || code.Trim().Length is < 8 or > 128)
+            throw new ArgumentException("请检查兑换码是否完整");
+        using var request = new HttpRequestMessage(HttpMethod.Post, KoKBuiltinService.RedeemEndpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", installId);
+        request.Content = new StringContent(JsonSerializer.Serialize(new { code = code.Trim() }), Encoding.UTF8, "application/json");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        using var response = await _httpClient.SendAsync(request, deadline.Token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException((int)response.StatusCode switch
+            {
+                404 or 400 => "兑换码无效，请检查是否完整",
+                409 => "这枚兑换码已使用，请刷新额度",
+                _ => "兑换未确认，请先刷新额度"
+            });
+        var body = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
+        return KoKJson.Deserialize<BuiltinServiceUsage>(body) is { IsPro: true } usage
+            ? usage : throw new InvalidOperationException("未收到 Pro 权益，请刷新额度");
+    }
+
     private HttpRequestMessage BuildRequest(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
@@ -374,7 +396,10 @@ public sealed class KoKApiClient : IDisposable
             ["messages"] = messages.Select(message => new Dictionary<string, object?>
             {
                 ["role"] = message.RoleName,
-                ["content"] = message.Content
+                ["content"] = message.ImageJpeg is { Length: > 0 } photo && message.Role == ChatRole.User
+                    ? new object[] { new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + photo } },
+                                     new { type = "text", text = message.Content } }
+                    : message.Content
             }).ToArray()
         };
         if (stream)
@@ -427,6 +452,8 @@ public sealed class KoKApiClient : IDisposable
                     parts.Add(new Dictionary<string, object?> { ["text"] = systemText });
                     systemText = null;
                 }
+                if (message.ImageJpeg is { Length: > 0 } photo)
+                    parts.Add(new { inline_data = new { mime_type = "image/jpeg", data = photo } });
                 parts.Add(new Dictionary<string, object?> { ["text"] = message.Content });
                 contents.Add(new Dictionary<string, object?> { ["role"] = "user", ["parts"] = parts });
             }

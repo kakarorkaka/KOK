@@ -13,6 +13,7 @@ public interface IVoiceRecognitionSession : IDisposable
 {
     bool IsListening { get; }
     string Transcript { get; }
+    bool Finalized { get; }
     event Action<string>? TranscriptChanged;
     event Action<string>? ErrorOccurred;
     void Start(string? preferredCulture);
@@ -34,6 +35,7 @@ public sealed class VoiceRecognitionService : IVoiceRecognitionSession
     private bool _disposed;
 
     public bool IsListening { get; private set; }
+    public bool Finalized { get; private set; }
 
     public event Action<string>? TranscriptChanged;
     public event Action<string>? ErrorOccurred;
@@ -133,7 +135,7 @@ public sealed class VoiceRecognitionService : IVoiceRecognitionSession
         }
 
         var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        EventHandler<RecognizeCompletedEventArgs> handler = (_, _) => completed.TrySetResult(true);
+        EventHandler<RecognizeCompletedEventArgs> handler = (_, e) => completed.TrySetResult(!e.Cancelled && e.Error == null);
         engine.RecognizeCompleted += handler;
         try
         {
@@ -146,6 +148,7 @@ public sealed class VoiceRecognitionService : IVoiceRecognitionSession
                 completed.TrySetResult(true);
             }
             await Task.WhenAny(completed.Task, Task.Delay(TimeSpan.FromMilliseconds(1200))).ConfigureAwait(false);
+            Finalized = completed.Task.IsCompletedSuccessfully && completed.Task.Result;
         }
         finally
         {

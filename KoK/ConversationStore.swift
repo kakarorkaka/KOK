@@ -79,7 +79,7 @@ final class ConversationStore {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support")
-        self.init(directory: base.appendingPathComponent(KoKStorage.folder, isDirectory: true))
+        self.init(directory: KoKStorage.directory(in: base))
     }
     
     /// 指定目录。单元测试用它指向临时目录，不会碰到用户真实保存的对话。

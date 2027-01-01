@@ -25,6 +25,8 @@ public sealed partial class AppHost : IDisposable
     public TrayIconManager Tray { get; }
     public VoiceInputController VoiceController { get; }
     public ScreenshotController Screenshots { get; }
+    internal QuestionCapture Capture { get; }
+    private readonly VoiceTriggerMonitor _voiceKey;
 
     public AppSettings Settings => SettingsStore.Settings;
 
@@ -37,6 +39,7 @@ public sealed partial class AppHost : IDisposable
 
     private int _translateCaptureBusy;
     private int _askCaptureBusy;
+    internal bool PreparingQuestion => _askCaptureBusy != 0;
     private bool _disposed;
 
     public AppHost(string? dataDirectory = null)
@@ -64,12 +67,16 @@ public sealed partial class AppHost : IDisposable
         Hotkeys.VoiceAskPressed += VoiceController.ToggleAsk;
         Hotkeys.EscapeCancelPressed += VoiceController.Cancel;
         Screenshots = new ScreenshotController(this);
+        Capture = new QuestionCapture(Settings);
+        _voiceKey = new VoiceTriggerMonitor(this);
         Hotkeys.ScreenshotPressed += Screenshots.Start;
     }
 
     public void Start()
     {
         Tray.Install();
+        _voiceKey.Refresh();
+        if (!Settings.VoiceTriggerConfirmed) new WelcomeWindow(this).Show();
         if (!Hotkeys.Start(
                 Settings.TranslateHotkey,
                 Settings.AskHotkey,
@@ -78,6 +85,16 @@ public sealed partial class AppHost : IDisposable
                 Settings.ScreenshotHotkey,
                 out var error))
         {
+            // An old optional shortcut may now be owned by another application.
+            // Keep its persisted value visible, but let the primary shortcuts work.
+            if (!string.IsNullOrWhiteSpace(Settings.ScreenshotHotkey) &&
+                Hotkeys.Start(Settings.TranslateHotkey, Settings.AskHotkey, Settings.VoiceInputHotkey,
+                    Settings.VoiceAskHotkey, "", out _))
+            {
+                RefreshActionKeys();
+                Tray.ShowError("未启用原截图快捷键", "其他快捷键可正常使用。可在「快捷键与启动 → 高级」更改或清除。");
+                return;
+            }
             AppLog.Error("hotkey start: " + error);
             Tray.ShowError("快捷键没有注册成功", error ?? "请在设置里换一组快捷键。");
         }
@@ -101,7 +118,7 @@ public sealed partial class AppHost : IDisposable
     /// <summary>Ctrl+2: translate only verified text; otherwise offer manual entry.</summary>
     public async Task TriggerTranslateAsync()
     {
-        if (IsShuttingDown || Interlocked.CompareExchange(ref _translateCaptureBusy, 1, 0) != 0)
+        if (IsShuttingDown || Screenshots.Busy || Interlocked.CompareExchange(ref _translateCaptureBusy, 1, 0) != 0)
         {
             return;
         }
@@ -131,29 +148,33 @@ public sealed partial class AppHost : IDisposable
     /// <summary>Ctrl+3: optionally carry the current selection as context, then open the ask panel.</summary>
     public async Task TriggerAskAsync()
     {
-        if (IsShuttingDown || Interlocked.CompareExchange(ref _askCaptureBusy, 1, 0) != 0)
+        if (IsShuttingDown || Screenshots.Busy || VoiceController.Busy || Interlocked.CompareExchange(ref _askCaptureBusy, 1, 0) != 0)
         {
             return;
         }
         try
         {
-            var context = (await VerifiedSelection.CaptureAsync())?.Text;
+            var context = await Capture.CaptureAsync(ContextOrigin.Current());
             if (IsShuttingDown) return;
-            if (context is not null)
-            {
-                AppLog.Info($"ask: captured context {context.Length} chars");
-            }
-            OpenAsk(context);
+            OpenQuestion(context);
         }
         catch (Exception error)
         {
             AppLog.Error("ask: context capture failed", error);
-            OpenAsk();
+            OpenQuestion(new QuestionContext(Warning: "未能带入内容，请重新提问或框选补图。", ClearAttachments: true));
         }
         finally
         {
             Interlocked.Exchange(ref _askCaptureBusy, 0);
         }
+    }
+
+    internal void OpenQuestion(QuestionContext? context, string? spoken = null, bool command = false)
+    {
+        if (IsShuttingDown) return;
+        var window = GetOrCreateAskWindow();
+        window.Stage(Capture.PrepareForReview(context), spoken, command);
+        window.ShowAndFocus();
     }
 
     public void OpenAsk(string? context = null)
@@ -176,8 +197,10 @@ public sealed partial class AppHost : IDisposable
         {
             return;
         }
-        if (SettingsWindow is { IsVisible: true })
+        if (SettingsWindow != null)
         {
+            if (!SettingsWindow.IsVisible) SettingsWindow.Show();
+            if (SettingsWindow.WindowState == WindowState.Minimized) SettingsWindow.WindowState = WindowState.Normal;
             SettingsWindow.Activate();
             return;
         }
@@ -209,6 +232,8 @@ public sealed partial class AppHost : IDisposable
     public void NotifySettingsChanged()
     {
         SettingsStore.Save();
+        Capture.SettingsChanged();
+        _voiceKey.Refresh();
         TranslationWindow?.ReloadEngines();
         AskWindow?.ReloadEngines();
         HistoryWindow?.RefreshRecords();
@@ -244,12 +269,12 @@ public sealed partial class AppHost : IDisposable
         HotkeyGesture.TryParse(askText, out var ask);
         HotkeyGesture.TryParse(voiceInputText, out var voiceInput);
         HotkeyGesture.TryParse(voiceAskText, out var voiceAsk);
-        HotkeyGesture.TryParse(screenshotText, out var screenshot);
+        HotkeyGesture.TryParseOptional(screenshotText, out var screenshot);
         Settings.TranslateHotkey = translate!.ToString();
         Settings.AskHotkey = ask!.ToString();
         Settings.VoiceInputHotkey = voiceInput!.ToString();
         Settings.VoiceAskHotkey = voiceAsk!.ToString();
-        Settings.ScreenshotHotkey = screenshot!.ToString();
+        Settings.ScreenshotHotkey = screenshot?.ToString() ?? "";
         Settings.ActionMenuHotkey = actionMenuText.Trim();
         SettingsStore.Save();
         return true;
@@ -324,6 +349,7 @@ public sealed partial class AppHost : IDisposable
         {
             // Windowing can already be shutting down.
         }
+        _voiceKey.Dispose();
         Screenshots.Dispose();
         VoiceController.Dispose();
         Hotkeys.Dispose();

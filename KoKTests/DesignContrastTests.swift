@@ -434,7 +434,7 @@ final class DesignContrastTests: XCTestCase {
         XCTAssertFalse(try measured(sentence, width: 660))
     }
 
-    func testFlowPreviewsWithSyntheticContent() throws {
+    func testFlowPreviewsWithSyntheticContent() async throws {
         func snapshot<V: View>(_ view: V, _ name: String, _ width: Int, _ height: Int) throws {
             let rep = try XCTUnwrap(renderHosted(view, size: CGSize(width: width, height: height)))
             if let folder = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
@@ -448,6 +448,49 @@ final class DesignContrastTests: XCTestCase {
             transformSource: "When a request times out, retry it with the same idempotency key. The server uses this key to detect duplicate requests. If the first request succeeded, the operation will not be processed again.", transformActionId: ChatAction.translate.rawValue)]
         model.adoptLatestTransformCardAsCurrent()
         try snapshot(ChatView(viewModel: model).environment(\.colorScheme, .light), "long", 408, 320)
+        let suite = "KoK-Flow-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = EngineManager(credentials: SecureCredentials(store: InMemoryCredentialStore(), defaults: defaults),
+                                    defaults: defaults)
+        let demo = ProviderModel(id: UUID(), name: "示例服务", modelName: "fixture", isEnabled: true)
+        manager.providers = [.init(id: UUID(), name: "示例服务", type: .openAICompatible,
+            apiURL: "https://example.invalid", apiKey: "", isEnabled: true, models: [demo])]
+        manager.chatEngineId = demo.id
+        let prompt = ChatViewModel(services: manager)
+        XCTAssertFalse(prompt.needsEngineSetup)
+        let sample = try ActionImage.sample(.readText)
+        let image = try XCTUnwrap(ImageEncoder.encode(NSImage(cgImage: sample, size: .zero)))
+        prompt.messages = []
+        prompt.startShortcutSelection { .init(image: image, label: "复制的图片") }
+        await prompt.finishShortcutTap()
+        try snapshot(SelectionBorder(compact: false).background(Color.gray.opacity(0.2)), "selection-border", 340, 180)
+        prompt.input = "这次设计评审是几点？"
+        try snapshot(ChatView(viewModel: prompt).environment(\.colorScheme, .light), "pointed", 460, 420)
+        prompt.isListening = true
+        prompt.accessibilityTrustCheck = { true }
+        try snapshot(ChatView(viewModel: prompt).environment(\.colorScheme, .dark), "pointed-hold", 420, 320)
+        prompt.isListening = false
+        prompt.startShortcutSelection { .init(image: image, label: "悬停图片", needsImageReview: true) }
+        await prompt.finishShortcutTap()
+        prompt.input = "帮我回复客户，周五可以交测试版，不要承诺上线日期。"
+        try snapshot(ChatView(viewModel: prompt).environment(\.colorScheme, .light), "hover-preview", 412, 484)
+        let fake = VoiceFlowTests.FakeVoice()
+        fake.audioLevel = 0.56
+        fake.transcript = "帮我回复客户，周五可以交测试版，不要承诺上线日期。"
+        let fn = ChatViewModel(voice: fake)
+        fn.voicePermissionCheck = { false }
+        fn.accessibilityTrustCheck = { true }
+        fn.startShortcutSelection { .init(image: image, label: "悬停图片", needsImageReview: true) }
+        await fn.finishShortcutTap()
+        fn.beginVoice(captureSelection: false, command: .newTask)
+        await Task.yield()
+        try snapshot(ChatView(viewModel: fn).environment(\.colorScheme, .light), "fn-command", 460, 320)
+        try snapshot(ChatView(viewModel: fn).environment(\.colorScheme, .dark), "fn-small", 360, 320)
+        fn.cancelVoice()
+        prompt.startShortcutSelection { .init(failure: .unreadableImage) }
+        await prompt.finishShortcutTap()
+        try snapshot(ChatView(viewModel: prompt).environment(\.colorScheme, .light), "pointed-missed", 360, 380)
         for phase in [VoiceTypingPhase.listening, .polishing, .failed, .done] {
             let hud = VoiceTypingHUDModel()
             hud.phase = phase
@@ -510,13 +553,16 @@ final class DesignContrastTests: XCTestCase {
         let action = try XCTUnwrap(ActionStore.templates.first { $0.name == "帮我回复" })
         try store.save(action)
         let config = EngineConfig(id: UUID(), name: "示例服务", type: .openAICompatible, apiURL: "", apiKey: "", modelName: "demo", isEnabled: true)
-        let run = ActionRun { _, _ in
-            AsyncThrowingStream { continuation in
-                continuation.yield("理解，预算确实需要仔细考虑。方便说说您最在意的功能吗？我可以帮您看看有没有更合适的方案。")
+        let run = ActionRun { messages, _ in
+            let hasImage = messages.contains(where: \.hasImage)
+            return AsyncThrowingStream { continuation in
+                continuation.yield(hasImage
+                    ? "设计评审从周四下午 3 点改到了周五上午 10:30。新邀请没有列出参会人，无法确认名单是否有变化。"
+                    : "理解，预算确实需要仔细考虑。方便说说您最在意的功能吗？我可以帮您看看有没有更合适的方案。")
                 continuation.finish()
             }
         }
-        let model = ActionWorkspace(store: store, run: run, engine: { config })
+        let model = ActionWorkspace(store: store, run: run, suggestions: GuidedAction.featured.map(\.template), engine: { config })
         func snapshot<V: View>(_ view: V, _ name: String, _ width: Int, _ height: Int) throws {
             for appearance in [ColorScheme.light, .dark] {
                 let rep = try XCTUnwrap(renderHosted(view.environment(\.colorScheme, appearance), size: .init(width: width, height: height)))
@@ -536,6 +582,22 @@ final class DesignContrastTests: XCTestCase {
         for _ in 0..<50 where run.busy { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(run.complete)
         try snapshot(workspace, "result", 480, 456)
+        let sample = NSBitmapImageRep(cgImage: try ActionImage.sample(.readText))
+        let reference = try ActionReference(data: XCTUnwrap(sample.representation(using: .png, properties: [:])))
+        model.prepare(input: .init(reference: reference), action: nil, hint: nil)
+        try snapshot(workspace, "reference", 480, 456)
+        model.setText("会议原定周四下午三点，参会人不变。")
+        model.question = "对照新的邀请，哪些信息有变化？"
+        try snapshot(workspace, "combined", 480, 500)
+        model.ask()
+        for _ in 0..<50 where run.busy { try await Task.sleep(for: .milliseconds(10)) }
+        try snapshot(workspace, "answer", 480, 500)
+        model.prepare(input: .init(reference: reference), action: nil, hint: nil)
+        model.select(GuidedAction.reply.template, adHoc: true)
+        model.intent = "告诉对方周五上午可以，问一下会议室。"
+        try snapshot(workspace, "reference-reply", 480, 456)
+        try snapshot(DiscoverTextPreview(action: GuidedAction.screenshot.template, shared: false, saved: {}), "ask", 560, 565)
+        try snapshot(DiscoverTextPreview(action: GuidedAction.reply.template, shared: false, saved: {}), "reply", 560, 565)
     }
 
     func testSettingsTabsRenderWithoutCrashing() throws {
@@ -556,10 +618,16 @@ final class DesignContrastTests: XCTestCase {
                     to: URL(fileURLWithPath: directory).appendingPathComponent("settings-\(task.rawValue).png"))
             }
         }
+        let daily = BuiltinServiceUsage.Amount(limit: 50, used: 3, remaining: 47)
+        let usage = BuiltinServiceUsage(
+            day: "2027-01-01", model: "kok-flash", install: daily, ip: daily, global: daily,
+            month: "2027-01", plan: "pro", proUntil: "2027-01-31",
+            credits: .init(chat: .init(limit: 3000, remaining: 2701), asr: .init(limit: 600, remaining: 470))
+        )
         let tabs: [(String, AnyView)] = [
             (SettingsTab.general.title, AnyView(GeneralSettingsPage())),
             (SettingsTab.permissions.title, AnyView(PermissionsPage())),
-            (SettingsTab.models.title, AnyView(ModelConfigPage())),
+            (SettingsTab.models.title, AnyView(ModelConfigPage(usagePreview: usage))),
             (SettingsTab.personal.title, AnyView(PersonalDataPage())),
             (SettingsTab.advanced.title, AnyView(AdvancedSettingsTab())),
             (SettingsTask.translation.title, AnyView(TranslationSettingsPage())),
@@ -572,8 +640,8 @@ final class DesignContrastTests: XCTestCase {
                 let size = scheme == .light ? CGSize(width: 896, height: 720) : CGSize(width: 776, height: 590)
                 let rep = try XCTUnwrap(renderHosted(view.environment(\.colorScheme, scheme), size: size), "\(name) 页渲染失败")
                 XCTAssertEqual(rep.size, size)
-                if let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"],
-                   ["通用", "权限", "翻译", "语音输入", "我的动作", "发现", "服务"].contains(name) {
+                if name != SettingsTab.personal.title, name != SettingsTab.advanced.title,
+                   let directory = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] {
                     let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("settings-\(name)-\(scheme).png"))
                 }

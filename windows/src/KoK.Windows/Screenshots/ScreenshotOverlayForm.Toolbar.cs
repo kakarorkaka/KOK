@@ -269,6 +269,7 @@ public sealed partial class ScreenshotOverlayForm
 
         var items = new List<BarItem>
         {
+            Secondary("问 AI", () => CompleteAction(ScreenshotAction.Ask)),
             Secondary("翻译整页", () => CompleteAction(ScreenshotAction.OcrTranslate)),
             Secondary("长截图", () => CompleteAction(ScreenshotAction.LongScreenshot)),
             Secondary("保存 PNG", () => CompleteAction(ScreenshotAction.Save)),

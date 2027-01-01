@@ -11,6 +11,8 @@ import SwiftUI
 struct AdvancedSettingsTab: View {
     var body: some View {
         SettingsPage("高级") {
+            SettingsSectionHeader("可选快捷键")
+            SettingsCard { OptionalShortcutRow(action: .screenshot) }
             VoicePerformanceSection()
 
             UsageMetricsSection()

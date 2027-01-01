@@ -190,6 +190,80 @@ public class KoKApiClientTests
         Assert.Equal(2000, usage.Global!.Limit);
     }
 
+    [Theory]
+    [InlineData(EngineType.OpenAICompatible)]
+    [InlineData(EngineType.Gemini)]
+    public async Task ImageIncludedOnlyOnUserTurnAndNeverInHistoryJson(EngineType type)
+    {
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(JsonResponse(
+            """{"choices":[{"message":{"content":"ok"}}],"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""")));
+        using var client = new KoKApiClient(new HttpClient(handler));
+        var user = new ChatMessage { Role = ChatRole.User, Content = "question", ImageJpeg = "cGhvdG8=" };
+        var system = new ChatMessage { Role = ChatRole.System, Content = "rules", ImageJpeg = "bmV2ZXI=" };
+        var engine = new EngineConfig { Type = type, Name = "local", ApiKey = "test", ApiUrl = "https://example.invalid", ModelName = "test" };
+        Assert.Equal("ok", await client.CompleteAsync([system, user], engine));
+        var request = Assert.Single(handler.Requests);
+        Assert.DoesNotContain(user.ImageJpeg, KoKJson.Serialize(user));
+        Assert.DoesNotContain(system.ImageJpeg, request.Body);
+        using var parsed = JsonDocument.Parse(request.Body);
+        if (type == EngineType.Gemini)
+        {
+            var parts = parsed.RootElement.GetProperty("contents")[0].GetProperty("parts");
+            Assert.Equal("image/jpeg", parts[1].GetProperty("inline_data").GetProperty("mime_type").GetString());
+            Assert.Equal(user.ImageJpeg, parts[1].GetProperty("inline_data").GetProperty("data").GetString());
+            Assert.Equal("question", parts[2].GetProperty("text").GetString());
+        }
+        else
+        {
+            var parts = parsed.RootElement.GetProperty("messages")[1].GetProperty("content");
+            Assert.Equal("data:image/jpeg;base64," + user.ImageJpeg, parts[0].GetProperty("image_url").GetProperty("url").GetString());
+            Assert.Equal("question", parts[1].GetProperty("text").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task RedeemUsesOfficialEndpointAndMonthlyBalances()
+    {
+        var id = Guid.NewGuid().ToString();
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(JsonResponse(
+            """{"ok":true,"plan":"pro","proUntil":"2027-01-31","credits":{"chat":{"remaining":90,"limit":100},"asr":{"remaining":33,"limit":50}}}""")));
+        using var client = new KoKApiClient(new HttpClient(handler));
+        var usage = await client.RedeemAsync(id, "  local-test  ");
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("POST", request.Method);
+        Assert.Equal(KoKBuiltinService.RedeemEndpoint, request.Uri);
+        Assert.Equal(id, request.AuthorizationParameter);
+        Assert.Equal("""{"code":"local-test"}""", request.Body);
+        Assert.Equal(90, usage.TextBalance!.Remaining);
+        Assert.Equal(33, usage.SpeechBalance!.Remaining);
+        Assert.Equal("2027-01-31", usage.ProUntil);
+    }
+
+    [Fact]
+    public void FreePlanUsesInstallQuotaEvenWithZeroMonthlyCredits()
+    {
+        var usage = KoKJson.Deserialize<BuiltinServiceUsage>(
+            """{"plan":"free","install":{"remaining":8,"limit":10},"asrInstall":{"remaining":5,"limit":7},"credits":{"chat":{"remaining":0},"asr":{"remaining":0}}}""")!;
+        Assert.Equal(8, usage.TextBalance!.Remaining);
+        Assert.Equal(5, usage.SpeechBalance!.Remaining);
+        Assert.Equal("暂时无法获取", BuiltinServiceUsage.Format(null));
+        Assert.Equal("不限次数", BuiltinServiceUsage.Format(new()));
+    }
+
+    [Fact]
+    public async Task RedeemErrorNeverEchoesCodeOrReplays()
+    {
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.Conflict) { Content = new StringContent("local-test") }));
+        using var client = new KoKApiClient(new HttpClient(handler));
+        var id = Guid.NewGuid().ToString();
+        await Assert.ThrowsAsync<ArgumentException>(() => client.RedeemAsync(id, "short"));
+        Assert.Empty(handler.Requests);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.RedeemAsync(id, "local-test"));
+        Assert.Single(handler.Requests);
+        Assert.DoesNotContain("local-test", error.Message);
+    }
+
     private static HttpResponseMessage SseResponse(string body) =>
         new(HttpStatusCode.OK)
         {

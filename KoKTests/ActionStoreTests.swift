@@ -38,6 +38,29 @@ final class ActionStoreTests: XCTestCase {
         return store
     }
 
+    func testManualOrderSurvivesRelaunchAndKeepsPinAndUsageSemantics() async throws {
+        let store = ActionStore(defaults: defaults)
+        let a = KoKAction(name: "A", instruction: "A")
+        let b = KoKAction(name: "B", instruction: "B")
+        let c = KoKAction(name: "C", instruction: "C")
+        var pinned = KoKAction(name: "P", instruction: "P")
+        pinned.isPinned = true
+        for item in [a, b, c, pinned] { try store.save(item) }
+        XCTAssertFalse(try store.move(a.id, to: pinned.id))
+        XCTAssertFalse(try store.move(UUID(), to: b.id))
+        XCTAssertTrue(try store.move(a.id, to: c.id))
+        store.recordUse(id: b.id)
+        let reopened = ActionStore(defaults: defaults)
+        XCTAssertEqual(reopened.settingsOrder.map(\.name), ["P", "A", "C", "B"])
+        XCTAssertEqual(reopened.matching("").map(\.name), ["P", "A", "C", "B"])
+        XCTAssertFalse(String(decoding: try reopened.exportData(), as: UTF8.self).contains("manualOrder"))
+        try reopened.remove(id: c.id)
+        XCTAssertFalse(try XCTUnwrap(reopened.manualOrder).contains(c.id))
+        try reopened.restoreAutomaticOrder()
+        XCTAssertEqual(reopened.matching("").map(\.name), ["P", "B", "A"])
+        XCTAssertNil(ActionStore(defaults: defaults).manualOrder)
+    }
+
     func testCreateRunSaveAndShareLocalRecipe() async throws {
         let store = makeStore()
         try store.save(KoKAction(name: "去空行、去重、加序号", instruction: "不应执行同名 AI 动作"))

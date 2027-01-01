@@ -51,8 +51,28 @@ final class HotKeyConflictTests: XCTestCase {
     /// 让实例活到进程结束（同 HotKeyRegistrationTests）。
     private static var retainedManagers: [HotKeyManager] = []
 
+    private let domain = "KoKTests-hotkey-conflict-\(UUID().uuidString)"
+    private lazy var preferences = UserDefaults(suiteName: domain)!
+
+    override func tearDown() async throws {
+        preferences.removePersistentDomain(forName: domain)
+        try await super.tearDown()
+    }
+
+    func testDeclinesOccupiedOptionalShortcutWithoutSavingIt() {
+        let system = FakeSystem()
+        system.usableCombos = [FakeSystem.id(key: .two, modifiers: .command),
+                               FakeSystem.id(key: .three, modifiers: .command)]
+        let manager = makeManager(system)
+        guard case .rejected = manager.assignShortcut(.screenshot, key: .c, modifiers: .option)
+        else { return XCTFail("不可抢用已有截图工具的按键") }
+        XCTAssertEqual(system.made.count, 2)
+        XCTAssertNil(manager.shortcut(for: .screenshot))
+        XCTAssertNil(preferences.object(forKey: "shortcut_screenshot_keycode"))
+    }
+
     private func makeManager(_ system: FakeSystem) -> HotKeyManager {
-        let manager = HotKeyManager(system: system)
+        let manager = HotKeyManager(system: system, defaults: preferences)
         Self.retainedManagers.append(manager)
         return manager
     }

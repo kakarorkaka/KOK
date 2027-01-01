@@ -23,12 +23,24 @@ private nonisolated final class ActionFixtureProtocol: URLProtocol, @unchecked S
         }
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let messages = body["messages"] as? [[String: Any]], messages.count == 2,
-              messages.first?["role"] as? String == "system", messages.last?["role"] as? String == "user",
-              let text = messages.last?["content"] as? String, text == "合成的客户消息" || text == "收到，谢谢！" else {
+              messages.first?["role"] as? String == "system", messages.last?["role"] as? String == "user" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse)); return
+        }
+        if url.path == "/reference" {
+            guard let parts = messages.last?["content"] as? [[String: Any]], parts.count == 2,
+                  parts[0]["text"] as? String == "合成的客户消息",
+                  parts[1]["type"] as? String == "image_url",
+                  let image = parts[1]["image_url"] as? [String: String],
+                  image["url"]?.hasPrefix("data:image/jpeg;base64,") == true else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse)); return
+            }
+        } else if let text = messages.last?["content"] as? String, ["合成的客户消息", "收到，谢谢！"].contains(text) {
+            // 文本分支沿用纯字符串协议。
+        } else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse)); return
         }
         let part = #"data: {"choices":[{"index":0,"delta":{"content":"收到，谢谢！"}}]}"#
-        let end = url.path == "/complete" ? "data: [DONE]\n\n" : ""
+        let end = url.path != "/truncated" ? "data: [DONE]\n\n" : ""
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"text/event-stream"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data((part + "\n\n" + end).utf8))
@@ -64,6 +76,20 @@ final class ActionPipelineTests: XCTestCase {
         XCTAssertNil(model.input.origin)
         XCTAssertNil(model.chosen)
         XCTAssertEqual(model.input.text, "收到，谢谢！")
+        config.apiURL = "https://fixture.invalid/reference"
+        let sample = NSBitmapImageRep(cgImage: try ActionImage.sample(.readText))
+        let data = try XCTUnwrap(sample.representation(using: .png, properties: [:]))
+        var input = ActionInput(text: "合成的客户消息")
+        input.reference = try ActionReference(data: data)
+        model.prepare(input: input, action: nil, hint: nil)
+        model.chooseHighlighted()
+        XCTAssertEqual(run.phase, .idle, "选中参考图后必须等用户确认")
+        model.execute(try XCTUnwrap(model.chosen))
+        for _ in 0..<100 where run.busy { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(run.phase, .complete)
+        XCTAssertEqual(run.output, "收到，谢谢！")
+        model.continueWithResult()
+        XCTAssertNil(model.input.reference)
         config.apiURL = "https://fixture.invalid/truncated"
         model.query = "把语气变得更正式"
         model.chooseHighlighted()

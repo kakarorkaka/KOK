@@ -4,4 +4,7 @@
     <RootNamespace>KoK.Windows.Core</RootNamespace>
     <AssemblyName>KoK.Windows.Core</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
 </Project>

@@ -318,6 +318,23 @@ test('Pro 的请求失败也会退还 credits', async () => {
   assert.equal((await usage(id)).credits.chat.remaining, 1);
 });
 
+test('免费语音和文字分开计数，拒绝的请求不扣费', async () => {
+  const id = crypto.randomUUID();
+  const initial = await usage(id);
+  assert.deepEqual(initial.asrInstall, { limit: 1, used: 0, remaining: 1 });
+  for (const expected of [200, 429]) {
+    const response = await fetch(base() + '/v1/asr/hy/sign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + id },
+      body: JSON.stringify({ voice_id: id }),
+    });
+    assert.equal(response.status, expected);
+    const current = await usage(id);
+    assert.deepEqual(current.asrInstall, { limit: 1, used: 1, remaining: 0 });
+    assert.deepEqual(current.install, initial.install);
+  }
+});
+
 test('Pro 的语音识别额度：签一次名扣一次', async () => {
   const id = '66666666-6666-4666-8666-666666666666';
   const code = 'KOK-PRO-TEST-0004';
@@ -335,6 +352,10 @@ test('Pro 的语音识别额度：签一次名扣一次', async () => {
   assert.equal((await sign()).status, 200);
   assert.equal((await sign()).status, 200);
   assert.equal((await sign()).status, 429);
+  const current = await usage(id);
+  assert.equal(current.credits.asr.remaining, 0);
+  assert.equal(current.credits.chat.remaining, 2);
+  assert.equal(current.asrInstall.used, 0);
 });
 
 test('内置余额、凭据和超时错误不回显上游详情，失败退还额度', async () => {

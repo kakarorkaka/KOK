@@ -112,6 +112,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             screenRecording: Permissions.screenRecordingGranted
         )
 
+        PointedSelection.shared.start()
+
         // 2. 注册全局快捷键（每个动作一个）
         //   ⌘2 = 抓取选中内容 → 按当前动作立即处理
         //   ⌘3 = 点按打开面板问答 / 按住说话
@@ -128,14 +130,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         HotKeyManager.shared.handlers[.screenshot] = {
             ChatPanelController.shared.captureScreenshot()
         }
-        // ⌥L = 朗读选中文字。与 ⌘2 共用同一套选区抓取（模拟 ⌘C），
+        // 可选的朗读快捷键。与 ⌘2 共用同一套选区抓取（模拟 ⌘C），
         // 不打开面板、不调用模型；再按一次停止。
         HotKeyManager.shared.handlers[.speak] = {
             ChatPanelController.shared.pronounceSelection()
         }
 
         // Fn 是单独监听的（Carbon 不能注册纯 Fn 键）。默认开启，可在设置里关。
-        // 这个监听只负责按下/松开；录音启停与 ⌘3 语音提问的互斥在 VoiceTypingController 里。
+        // VoiceShortcutManager 统一分发点按听写与长按指令，复用提问面板的选区和录音流程。
         VoiceShortcutManager.shared.start()
         let actionKeys = ActionHotKeys.shared
         HotKeyManager.shared.actionShortcutOwner = { actionKeys.owner(of: $0) }
@@ -143,6 +145,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         actionKeys.voiceDown = { VoiceTypingController.shared.actionDown($0) }
         actionKeys.voiceUp = { VoiceTypingController.shared.actionUp($0) }
         actionKeys.voiceCancel = { VoiceTypingController.shared.cancelAction($0) }
+        actionKeys.beginContextHold = { id in ActionPanelController.shared.invoke(id: id, holding: true) }
+        actionKeys.endContextHold = { cancelled in ActionPanelController.shared.releaseHold(cancelled: cancelled) }
         actionKeys.start { id in ActionPanelController.shared.invoke(id: id) }
         ActionPanelController.shared.openSettings = { [weak self] draft in
             if let draft { SettingsRouter.shared.actionDraft = draft }
@@ -167,7 +171,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         setupStatusBar()
         VoiceInputService.prewarmVoiceModel(localeIdentifier: EngineManager.shared.voiceLocale)
         StatusToast.shared.anchor = { [weak self] in self?.statusItem?.button }
-        if isActionPreview {
+        if Bundle.main.bundleIdentifier == KoKStorage.creatorPreviewID {
+            openActionsSettings()
+        } else if isActionPreview {
             openActionsSettings()
         } else {
             showOnboardingIfNeeded()
@@ -226,6 +232,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     }
     
     func applicationWillTerminate(_ notification: Notification) {
+        PointedSelection.shared.stop()
         // 退出时把还在撤销窗口里的清空落地，否则那批图片文件会永久残留
         ResultStore.shared.finalizePendingClear()
         updaterObservers.forEach(NotificationCenter.default.removeObserver)
@@ -267,9 +274,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             
             let chatItem = NSMenuItem(title: "打开提问", action: #selector(openChat), keyEquivalent: "")
             menu.addItem(chatItem)
-            
-            let shotItem = NSMenuItem(title: "截图", action: #selector(captureScreenshot), keyEquivalent: "")
-            menu.addItem(shotItem)
             
             if ChatPanelController.shared.hasScreenshotClipboardRestore {
                 let restoreItem = NSMenuItem(
@@ -374,10 +378,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         ChatPanelController.shared.openChat()
     }
     
-    @objc func captureScreenshot() {
-        ChatPanelController.shared.captureScreenshot()
-    }
-
     @objc func restoreScreenshotClipboard() {
         ChatPanelController.shared.restoreScreenshotClipboard()
     }

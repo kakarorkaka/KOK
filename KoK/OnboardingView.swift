@@ -34,66 +34,46 @@ struct OnboardingView: View {
         let plan = OnboardingCopy.plan(hasService: serviceOverride ?? (engines.selectedEngine != nil))
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                KOKBrandMark(size: 36).accessibilityHidden(true)
+                KOKBrandMark(size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("KoK Actions").font(KOKType.title).accessibilityAddTraits(.isHeader)
-                    Text("把常做的事变成快捷键。先试试润色、精简或回复。")
-                        .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                    Text("选中内容，说出你的想法")
+                        .font(KOKType.display)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("KoK  ·  AI where you work")
+                        .font(KOKType.label)
+                        .foregroundStyle(KOKColor.inkSecondary)
                 }
                 Spacer(minLength: 4)
                 if let onActions {
-                    Button("探索动作", action: onActions).buttonStyle(KOKPrimaryButtonStyle())
+                    Button("探索动作", action: onActions).buttonStyle(KOKSubtleButtonStyle())
                 }
             }
-            if !trusted {
-                Text("要处理其他应用的选中文字，请在「辅助功能」里允许 KoK 取词和粘贴。也可以先手动输入。")
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("打开系统设置") {
-                        waiting = true
-                        Permissions.grantAccessibility()
-                    }.buttonStyle(KOKSubtleButtonStyle())
-                    if waiting { Text("正在检查授权…").foregroundStyle(KOKColor.inkSecondary) }
-                }
-            } else {
-                Label("已允许读取选区和粘贴", systemImage: "checkmark.circle.fill").foregroundStyle(KOKColor.success)
-            }
-            usageNote
-            shortcutRemediation
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别（可选）" : "麦克风（可选）").bold()
-                    Text("语音交给所选识别服务，整理文字时会使用所选模型。")
-                        .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
-                }
-                Spacer()
-                if voiceReady { Text("已开启").foregroundStyle(KOKColor.success) }
-                else {
-                    Button(Permissions.voiceSettingsRequired ? "打开系统设置" : "开启") {
-                        requestingVoice = true
-                        Task {
-                            await Permissions.grantVoice()
-                            requestingVoice = false
-                            refresh()
-                        }
-                    }.buttonStyle(KOKSubtleButtonStyle()).disabled(requestingVoice)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    usageNote
+                    shortcutRemediation
+                    permissions
                 }
             }
-            Spacer(minLength: 0)
+            .scrollBounceBehavior(.basedOnSize)
+
             Divider()
-            Text(plan.title).bold()
-            Text(plan.detail).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button(trusted ? "完成" : "跳过", action: onDismiss)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(plan.title).font(KOKType.control)
+                Text(plan.detail).foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                Button(trusted ? "完成" : "稍后设置", action: onDismiss)
                     .buttonStyle(KOKLinkButtonStyle()).keyboardShortcut(.cancelAction)
-                Text(OnboardingCopy.permissionNote).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
                 Spacer()
-                if trusted { sampleButton(plan).buttonStyle(KOKPrimaryButtonStyle()) }
-                else { sampleButton(plan).buttonStyle(KOKSubtleButtonStyle()) }
+                sampleButton(plan).buttonStyle(KOKPrimaryButtonStyle())
             }
         }
-        .font(KOKType.label).foregroundStyle(KOKColor.ink)
-        .padding(24)
+        .font(KOKType.label)
+        .foregroundStyle(KOKColor.ink)
+        .padding(22)
         .frame(width: OnboardingCopy.windowSize.width, height: OnboardingCopy.windowSize.height)
         .background(KOKColor.surface)
         .onChange(of: conflict, initial: true) { _, blocked in
@@ -129,33 +109,91 @@ struct OnboardingView: View {
     }
 
     private var usageNote: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(OnboardingCopy.usageHeading)
-                .font(KOKType.label.weight(.semibold))
-            Text(usageHint)
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 9) {
+            if voiceShortcuts.smartFn {
+                gesture("点按", key: "Fn", action: "听写", detail: "在输入框里说话，再按一次结束。")
+                gesture("按住", key: "Fn", action: "问 AI", detail: "划词或指向图片，说出要求后松开。")
+            } else if voiceShortcuts.shortcut.isEnabled {
+                gesture("使用", key: voiceShortcuts.shortcut.displayString,
+                        action: "听写", detail: "在输入框里说话，整理后写回光标处。")
+            } else {
+                Text(OnboardingCopy.dictationHint(shortcut: "", enabled: false))
+                    .foregroundStyle(KOKColor.inkSecondary)
+            }
+            if let key = hotKeys.questionKeyLabel {
+                gesture("点按", key: key, action: "打字提问", detail: "确认带入的文字或图片，回车发送。")
+            }
+            if let key = hotKeys.shortcut(for: .translate)?.displayString, !conflict,
+               !hotKeys.disabledActions.contains(.translate) {
+                gesture("点按", key: key, action: "翻译", detail: "选中文字，看到译文后可继续追问。")
+            }
         }
-        .padding(10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            KOKColor.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: KOKRadius.control, style: .continuous)
-        )
-        .accessibilityElement(children: .combine)
+        .background(KOKColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: KOKRadius.card))
     }
 
-    private var usageHint: String {
-        let translation = OnboardingCopy.translateHint(
-            shortcut: hotKeys.shortcut(for: .translate)?.displayString,
-            conflicted: conflict
-        )
-        let dictation = OnboardingCopy.dictationHint(
-            shortcut: voiceShortcuts.shortcut.displayString,
-            enabled: voiceShortcuts.shortcut.isEnabled
-        )
-        return OnboardingCopy.usageHint(translation: translation, dictation: dictation)
+    private func gesture(_ press: String, key: String, action: String, detail: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Text(press).foregroundStyle(KOKColor.inkSecondary)
+                KOKShortcutKeys(shortcut: key)
+            }
+            .frame(minWidth: 83, alignment: .leading)
+            Text(action).font(KOKType.control).frame(width: 68, alignment: .leading)
+            Text(detail).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(press) \(key) \(action)，\(detail)")
+    }
+
+    private var permissions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("使用权限").font(KOKType.control)
+                Text(OnboardingCopy.permissionNote).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+            }
+            permission("辅助功能", icon: "accessibility", detail: "读取选中文字，把结果写回原来的应用。",
+                       granted: trusted, button: waiting ? "重新打开设置" : "打开系统设置") {
+                waiting = true
+                Permissions.grantAccessibility()
+            }
+            permission(VoiceInputService.requiresSpeechPermission ? "麦克风与语音识别" : "麦克风",
+                       icon: "mic", detail: "语音交给所选识别服务，文字由所选模型整理。",
+                       granted: voiceReady, button: Permissions.voiceSettingsRequired ? "打开系统设置" : "开启") {
+                requestingVoice = true
+                Task {
+                    await Permissions.grantVoice()
+                    requestingVoice = false
+                    refresh()
+                }
+            }
+            .disabled(requestingVoice)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func permission(_ title: String, icon: String, detail: String, granted: Bool,
+                            button: String, request: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(KOKType.title).frame(width: 20)
+                .foregroundStyle(KOKColor.inkSecondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(KOKType.control)
+                Text(detail).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if granted {
+                Label("已开启", systemImage: "checkmark.circle.fill").foregroundStyle(KOKColor.success)
+            } else {
+                Button(button, action: request).buttonStyle(KOKSubtleButtonStyle())
+                    .accessibilityLabel("\(title)，\(button)")
+            }
+        }
+        .kokAnimation(KOKMotion.state, value: granted)
     }
 
     /// 正常路径不展示修复控件；只有快捷键被占用或缺失时才出现一条补救入口。
@@ -170,7 +208,7 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(KOKLinkButtonStyle())
             }
-        } else if conflict || hotKeys.shortcut(for: .translate) == nil {
+        } else if conflict || hotKeys.disabledActions.contains(.translate) || hotKeys.shortcut(for: .translate) == nil {
             HStack(spacing: 6) {
                 Text(conflict ? OnboardingCopy.occupiedShortcutHint : OnboardingCopy.missingShortcutHint)
                     .font(KOKType.caption)
@@ -230,10 +268,11 @@ enum OnboardingCopy {
         return "选中文字按 \(shortcut) 翻译"
     }
 
-    static func dictationHint(shortcut: String, enabled: Bool) -> String {
+    static func dictationHint(shortcut: String, enabled: Bool, smartFn: Bool = false) -> String {
         guard enabled, !shortcut.isEmpty, shortcut != "未设置" else {
             return "听写快捷键未启用，可在设置中开启"
         }
+        if smartFn { return "点按 Fn 听写，按住 Fn 问 AI" }
         return "按 \(shortcut) 听写"
     }
 

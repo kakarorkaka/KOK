@@ -13,6 +13,7 @@ public static class KoKBuiltinService
     public const string ModelDisplayName = "KoK 闪速";
     public const string ModelName = "kok-flash";
     public const string Endpoint = "https://api.openvoice.top/v1/chat/completions";
+    public const string RedeemEndpoint = "https://api.openvoice.top/v1/redeem";
     public const string UsageEndpoint = "https://api.openvoice.top/v1/usage";
     public const string AsrSignEndpoint = "https://api.openvoice.top/v1/asr/hy/sign";
 
@@ -52,6 +53,27 @@ public sealed class BuiltinServiceUsage
     public string Day { get; set; } = "";
     public string Model { get; set; } = "";
     public Amount? Install { get; set; }
+    public sealed class MonthlyCredits
+    {
+        public Amount? Chat { get; set; }
+        public Amount? Asr { get; set; }
+    }
+
+    public string? Plan { get; set; }
+    public string? ProUntil { get; set; }
+    public MonthlyCredits? Credits { get; set; }
+    public bool IsPro => Plan == "pro";
+    public Amount? AsrInstall { get; set; }
+    public Amount? TextBalance => IsPro ? Credits?.Chat : Install;
+    public Amount? SpeechBalance => IsPro ? Credits?.Asr : AsrInstall;
+    public static string Format(Amount? value) => value switch
+    {
+        null => "暂时无法获取",
+        { Limit: 0, Remaining: null } => "不限次数",
+        { Remaining: int count } => $"{count:N0} / {value.Limit:N0} 次",
+        _ => "暂时无法获取"
+    };
+
     public Amount? Ip { get; set; }
     public Amount? Global { get; set; }
 }

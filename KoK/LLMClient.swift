@@ -60,6 +60,8 @@ struct ChatMessage: Identifiable, Equatable {
     
     /// 不渲染在时间线里（「变换卡片」的原文——它已经显示在卡片里了）
     var hidden: Bool = false
+    /// 仅本机本轮使用。指令整理规则随重试生效，不写入用户正文。
+    var isVoiceCommand = false
     /// 非空表示这是一张「变换卡片」：原文在上、结果在下，带复制 / 替换
     var transformSource: String?
     /// 变换用的动作（ChatAction 的 rawValue），决定卡片上显示什么操作

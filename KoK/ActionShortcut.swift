@@ -39,7 +39,7 @@ struct ActionProblem: LocalizedError {
 @MainActor
 final class ActionHotKeys: ObservableObject {
     static let shared = ActionHotKeys(store: .shared, system: LiveHotKeySystem(), voiceStore: .shared) {
-        var result = HotKeyManager.shared.shortcuts.map { ($0.value, $0.key.title) }
+        var result = HotKeyManager.shared.activeShortcuts.map { ($0.value, $0.key.title) }
         if let voice = VoiceShortcutManager.shared.hotKeyShortcut { result.append((voice, "语音输入")) }
         return result
     }
@@ -47,6 +47,66 @@ final class ActionHotKeys: ObservableObject {
     @Published private(set) var paletteIssue: String?
     private let voiceStore: VoiceActionStore?
     private var held: VoiceActionBinding?
+    // 普通 AI 动作和动作菜单可区分点按与长按。本机工具和专用语音动作沿用各自的行为。
+    private struct ContextPress {
+        let token = UUID()
+        let action: KoKAction?
+        let shortcut: ActionShortcut
+        let owner: NSRunningApplication?
+        var listening = false
+    }
+    private var contextPress: ContextPress?
+    private var thresholdTask: Task<Void, Never>?
+    var holdThreshold: Duration = .milliseconds(320)
+    var beginContextHold: ((UUID?) -> Void)?
+    var endContextHold: ((_ cancelled: Bool) -> Void)?
+
+    private func valid(_ press: ContextPress) -> Bool {
+        if let action = press.action { return store.actions.contains(action) }
+        return store.paletteShortcut == press.shortcut
+    }
+
+    private func contextDown(id: UUID?, key: ActionShortcut) {
+        guard contextPress == nil, held == nil else { return }
+        let action = store.actions.first { $0.id == id }
+        guard beginContextHold != nil, action?.isLocal != true, action?.guidance != .screenshot else {
+            handler?(id)
+            return
+        }
+        let press = ContextPress(action: action, shortcut: key, owner: NSWorkspace.shared.frontmostApplication)
+        contextPress = press
+        thresholdTask = Task { [weak self, holdThreshold] in
+            do { try await Task.sleep(for: holdThreshold) } catch { return }
+            guard let self, self.contextPress?.token == press.token else { return }
+            guard !self.paused, self.valid(press), NSWorkspace.shared.frontmostApplication == press.owner else {
+                self.cancelContextPress()
+                return
+            }
+            self.contextPress?.listening = true
+            self.beginContextHold?(id)
+        }
+    }
+
+    private func contextUp(key: ActionShortcut) {
+        guard let press = contextPress, press.shortcut == key else { return }
+        thresholdTask?.cancel()
+        thresholdTask = nil
+        contextPress = nil
+        if press.listening {
+            endContextHold?(!valid(press))
+        } else if valid(press), NSWorkspace.shared.frontmostApplication == press.owner {
+            handler?(press.action?.id)
+        }
+    }
+
+    private func cancelContextPress() {
+        thresholdTask?.cancel()
+        thresholdTask = nil
+        let cancel = contextPress?.listening == true
+        contextPress = nil
+        if cancel { endContextHold?(true) }
+    }
+
     var voiceDown: ((VoiceActionBinding) -> Void)?
     var voiceUp: ((UUID) -> Void)?
     var voiceCancel: ((UUID?) -> Void)?
@@ -89,6 +149,7 @@ final class ActionHotKeys: ObservableObject {
         guard paused != value else { return }
         paused = value
         if value {
+            cancelContextPress()
             held = nil
             voiceCancel?(nil)
         } else { refresh() }
@@ -106,7 +167,7 @@ final class ActionHotKeys: ObservableObject {
         if let message = shortcut.validationError { throw ActionProblem(message) }
         guard let combo = shortcut.shortcut else { throw ActionProblem("请重新录制快捷键") }
         if let owner = existing().first(where: { $0.0.isSame(as: combo) }) {
-            throw ActionProblem("\(shortcut.displayString) 已用于「\(owner.1)」。可先在「通用」修改原快捷键。")
+            throw ActionProblem("\(shortcut.displayString) 已用于「\(owner.1)」。请先修改原快捷键。")
         }
         if id != nil && store.paletteShortcut == shortcut { throw ActionProblem("这个组合已用于动作菜单") }
         if let other = store.actions.first(where: { $0.id != id && $0.isEnabled && $0.shortcut == shortcut }) {
@@ -125,6 +186,7 @@ final class ActionHotKeys: ObservableObject {
     func refresh() {
         guard handler != nil else { return }
         guard !paused else { return }
+        if let press = contextPress, !valid(press) { cancelContextPress() }
         var desired: [UUID?: ActionShortcut] = [:]
         desired[nil] = store.paletteShortcut
         for action in store.actions where action.isEnabled { desired[action.id] = action.shortcut }
@@ -147,23 +209,26 @@ final class ActionHotKeys: ObservableObject {
                           self.registrations[id]?.1 === handle else { return }
                     if let id {
                         if let action = self.voiceStore?.items.first(where: { $0.id == id && $0.enabled && $0.shortcut == key }) {
-                            guard self.held == nil else { return }
+                            guard self.held == nil, self.contextPress == nil else { return }
                             self.held = action
                             self.voiceDown?(action)
                             return
                         }
                         guard self.store.actions.contains(where: { $0.isEnabled && $0.id == id && $0.shortcut == key }) else { return }
                     } else if self.store.paletteShortcut != key { return }
-                    self.handler?(id)
+                    self.contextDown(id: id, key: key)
                 }
                 handle.keyUpHandler = { [weak self, weak handle] in
-                    guard let self, let handle, let id, !self.paused, !handle.isPaused,
-                          self.registrations[id]?.1 === handle, self.held?.id == id else { return }
+                    guard let self, let handle, !self.paused, !handle.isPaused,
+                          self.registrations[id]?.1 === handle else { return }
+                    self.contextUp(key: key)
+                    guard let id, self.held?.id == id else { return }
                     self.held = nil
                     self.voiceUp?(id)
                 }
                 registrations[id] = (key, handle)
             } catch {
+                if contextPress?.shortcut == key { cancelContextPress() }
                 if let (_, old) = registrations.removeValue(forKey: id) {
                     old.keyDownHandler = nil
                     old.keyUpHandler = nil

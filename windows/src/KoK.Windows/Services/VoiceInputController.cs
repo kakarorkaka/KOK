@@ -18,6 +18,7 @@ public sealed class VoiceInputController : IDisposable
         None,
         Input,
         Ask,
+        Command,
         Draft
     }
 
@@ -26,7 +27,30 @@ public sealed class VoiceInputController : IDisposable
     private VoiceHudWindow? _hud;
     private DispatcherTimer? _maxDurationTimer;
     private VoiceMode _mode;
-    private IntPtr _targetWindow;
+    private Task<DictationTarget?>? _target;
+    private Task<QuestionContext>? _context;
+    private CancellationTokenSource? _captureLifetime;
+    private ContextOrigin? _origin;
+    private readonly CancellationTokenSource _shutdown = new();
+    public bool Dictating => _mode == VoiceMode.Input;
+
+    internal bool BeginCommand(ContextOrigin origin)
+    {
+        if (_disposed || Busy || _host.Screenshots.Busy || _host.PreparingQuestion) return false;
+        Start(VoiceMode.Command, origin);
+        return _mode == VoiceMode.Command;
+    }
+
+    internal void EndCommand()
+    {
+        if (_mode == VoiceMode.Command) _ = FinishAsync();
+    }
+
+    internal void CancelCommand()
+    {
+        if (_mode == VoiceMode.Command) Cancel();
+    }
+
     private int _session;
     private bool _finishing;
     private bool _disposed;
@@ -80,7 +104,7 @@ public sealed class VoiceInputController : IDisposable
         }
     }
 
-    private void Start(VoiceMode mode)
+    private void Start(VoiceMode mode, ContextOrigin? origin = null)
     {
         if (_host.Screenshots.Busy) return;
         IVoiceRecognitionSession service = _host.Settings.VoiceRecognitionEngine switch
@@ -90,24 +114,40 @@ public sealed class VoiceInputController : IDisposable
         };
         try
         {
-            _targetWindow = mode == VoiceMode.Input
-                ? NativeMethods.GetForegroundWindow()
-                : IntPtr.Zero;
-            service.Start(_host.Settings.VoiceLanguage);
-
-            _session++;
+            _origin = origin;
+            _target = mode == VoiceMode.Input
+                ? DictationTarget.ReadAsync(NativeMethods.GetForegroundWindow()) : null;
+            var session = ++_session;
             _service = service;
             _mode = mode;
-            service.TranscriptChanged += OnTranscriptChanged;
-            service.ErrorOccurred += OnRecognitionError;
+            service.TranscriptChanged += text => OnTranscriptChanged(session, text);
+            service.ErrorOccurred += message => OnRecognitionError(session, message);
+            service.Start(_host.Settings.VoiceLanguage);
 
             var hud = new VoiceHudWindow();
             hud.CancelRequested += Cancel;
             _hud = hud;
             var escapeAvailable = _host.Hotkeys.TryEnableEscapeCancel();
-            hud.SetStatus("正在听…", ListeningHint(mode, escapeAvailable), canCancel: true);
+            var title = mode switch
+            {
+                VoiceMode.Command => "正在听指令",
+                VoiceMode.Input => "正在听写",
+                VoiceMode.Draft => "正在起草",
+                _ => "正在听问题"
+            };
+            hud.SetStatus(title, ListeningHint(mode, escapeAvailable), canCancel: true);
             hud.SetTranscript(service.Transcript);
             hud.ShowWithoutActivation();
+            if (mode == VoiceMode.Command && origin != null)
+            {
+                // The microphone must already be live before the clipboard or
+                // image encoder can occupy the dispatcher. Use the press origin,
+                // never whichever image happens to be present after the hold.
+                _captureLifetime = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+                _context = _host.Capture.CaptureAsync(origin.Value, _captureLifetime.Token,
+                    clipboardOnly: _host.AskWindow?.IsActive == true);
+                _ = ShowContextAsync(_context, _session, escapeAvailable);
+            }
 
             _maxDurationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
             _maxDurationTimer.Tick += OnMaxDurationReached;
@@ -121,9 +161,21 @@ public sealed class VoiceInputController : IDisposable
             CloseHud();
             _service = null;
             _mode = VoiceMode.None;
+            ReleaseCapture();
             AppLog.Error("voice: start failed", error);
             _host.Tray.ShowError("语音没有开始", error.Message);
         }
+    }
+
+    private async Task ShowContextAsync(Task<QuestionContext> task, int session, bool escape)
+    {
+        var value = await task;
+        if (_session != session || _mode != VoiceMode.Command) return;
+        var source = value.Text != null ? $"选中 {value.Text.Length} 字" :
+            value.ImageJpeg != null ? value.Label + " · 发送前核对" :
+            value.Warning != null ? "未带入内容 · 发送前核对" :
+            _host.AskWindow?.IsActive == true ? "当前对话" : "未带入选区";
+        _hud?.SetStatus("正在听指令", $"{source} · " + ListeningHint(_mode, escape), true);
     }
 
     private string ListeningHint(VoiceMode mode, bool escapeAvailable)
@@ -135,13 +187,15 @@ public sealed class VoiceInputController : IDisposable
         var cloud = _host.Settings.VoiceRecognitionEngine.SendsAudioToCloud()
             ? "录音会发到腾讯云 · "
             : "";
+        if (mode == VoiceMode.Command) return $"{cloud}松开结束 · {(escapeAvailable ? "Esc 取消" : "点取消停止")}";
+        if (mode == VoiceMode.Input && _host.Settings.VoiceTriggerConfirmed && _host.Settings.VoiceTrigger != VoiceTrigger.Disabled)
+            shortcut = VoiceInteraction.KeyName(_host.Settings.VoiceTrigger) + " 或 " + shortcut;
         if (mode == VoiceMode.Draft) return $"{cloud}点「结束听写」填入草稿 · 不自动执行 · 最长 60 秒";
         return $"{cloud}再次按 {shortcut} {action} · {(escapeAvailable ? "Esc 取消" : "点「取消」停止")} · 最长 60 秒";
     }
 
-    private void OnTranscriptChanged(string text)
+    private void OnTranscriptChanged(int session, string text)
     {
-        var session = _session;
         var dispatcher = Application.Current?.Dispatcher;
         dispatcher?.BeginInvoke(new Action(() =>
         {
@@ -152,9 +206,8 @@ public sealed class VoiceInputController : IDisposable
         }));
     }
 
-    private void OnRecognitionError(string message)
+    private void OnRecognitionError(int session, string message)
     {
-        var session = _session;
         var dispatcher = Application.Current?.Dispatcher;
         dispatcher?.BeginInvoke(new Action(() =>
         {
@@ -162,7 +215,7 @@ public sealed class VoiceInputController : IDisposable
             {
                 return;
             }
-            AppLog.Error("voice: " + message);
+            AppLog.Error("voice: recognition interrupted");
             _host.Tray.ShowError("语音识别出错", message);
             Cancel();
         }));
@@ -185,7 +238,12 @@ public sealed class VoiceInputController : IDisposable
         _host.Hotkeys.DisableEscapeCancel();
         var mode = _mode;
         var service = _service;
-        var targetWindow = _targetWindow;
+        var targetTask = _target;
+        var contextTask = _context;
+        var origin = _origin;
+        _target = null;
+        _context = null;
+        _origin = null;
         _mode = VoiceMode.None;
         _service = null;
         _session++;
@@ -199,8 +257,35 @@ public sealed class VoiceInputController : IDisposable
             var text = service is null
                 ? ""
                 : (await service.StopAsync()).Trim();
+            var finalized = service?.Finalized == true;
+            var connectionProblem = (service as TencentHyASRRecognitionService)?.LastError;
             service?.Dispose();
             service = null;
+            if (_disposed) return;
+            if (!finalized && mode != VoiceMode.Draft)
+            {
+                if (text.Length != 0)
+                {
+                    var incomplete = contextTask == null ? new QuestionContext() : await contextTask;
+                    _host.OpenQuestion(incomplete with { Warning = "识别中断，请核对草稿后再使用。" }, text, mode == VoiceMode.Command);
+                }
+                else _host.Tray.ShowError("语音未完成", connectionProblem ?? "识别未完成，请检查网络或麦克风后重试。");
+                return;
+            }
+            if (mode == VoiceMode.Input && text.Length > 0 && _host.Settings.VoicePolish &&
+                _host.SettingsStore.ChatEngine is { } engine)
+            {
+                _hud?.SetStatus("正在整理听写", "保留原意与数字，超时使用原文。", false);
+                try
+                {
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+                    limit.CancelAfter(TimeSpan.FromSeconds(5));
+                    var cleaned = await _host.ApiClient.CompleteAsync(
+                        VoiceInteraction.PolishRequest(text, _host.Settings.VoicePolishStrength), engine, limit.Token);
+                    text = VoiceInteraction.CheckedPolish(text, cleaned);
+                }
+                catch (Exception) { /* The transcript remains available offline. */ }
+            }
             CloseHud();
 
             if (text.Length == 0)
@@ -218,25 +303,24 @@ public sealed class VoiceInputController : IDisposable
                     try { _host.Dictations.Add(new TranslationRecord { Kind = "dictation", EngineName = "听写", OutputText = text }); }
                     catch (Exception) { _host.Tray.ShowError("未保存听写记录", "请检查本地存储空间和访问权限。"); }
                 }
-                var inserted = await ClipboardService.PasteTextAsync(text, targetWindow);
+                var target = targetTask == null ? null : await targetTask;
+                var inserted = target != null && !_disposed && await ClipboardService.PasteTextAsync(text, target, _host.Capture.RememberRestoredClipboard, _shutdown.Token);
+                if (_disposed) return;
                 if (inserted)
                 {
                     _host.Tray.ShowInfo("已插入", "语音文字已插入当前光标处。");
                 }
                 else
                 {
-                    _host.OpenAsk();
-                    _host.AskWindow?.SetDraftText(text);
-                    _host.Tray.ShowError(
-                        "没有插入成功",
-                        "语音文字已放进提问输入框，可以复制或重新发送。");
+                    _host.OpenQuestion(new QuestionContext(Warning: "无法确认原输入位置，已保留听写。可复制到目标应用。"), text);
                 }
             }
             else
             {
-                _host.OpenAsk();
-                if (_host.Settings.VoiceAskAutoSend) _host.AskWindow?.AskWithTranscript(text);
-                else _host.AskWindow?.SetDraftText(text);
+                var context = contextTask == null ? null : await contextTask;
+                if (origin is { Active: false })
+                    context = new QuestionContext(Warning: "窗口已切换，请核对后发送。", ClearAttachments: true);
+                if (!_disposed) _host.OpenQuestion(context, text, mode == VoiceMode.Command);
             }
         }
         catch (Exception error)
@@ -248,6 +332,7 @@ public sealed class VoiceInputController : IDisposable
         }
         finally
         {
+            ReleaseCapture();
             DeliverDraft(null);
             CloseHud();
             _finishing = false;
@@ -275,10 +360,21 @@ public sealed class VoiceInputController : IDisposable
         }
         finally
         {
+            ReleaseCapture();
             DeliverDraft(null);
             CloseHud();
             _finishing = false;
         }
+    }
+
+    private void ReleaseCapture()
+    {
+        _captureLifetime?.Cancel();
+        _captureLifetime?.Dispose();
+        _captureLifetime = null;
+        _target = null;
+        _context = null;
+        _origin = null;
     }
 
     private void CloseHud()
@@ -311,6 +407,7 @@ public sealed class VoiceInputController : IDisposable
             return;
         }
         _disposed = true;
+        _shutdown.Cancel();
         try
         {
             Cancel();

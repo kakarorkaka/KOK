@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace KoK.Windows.Core;
 
@@ -19,6 +21,35 @@ public sealed class SettingsStore
         Load();
     }
 
+    // Encrypt the complete document, including credentials added in future versions.
+    // Reading a legacy JSON document migrates it atomically on the next Save.
+    private const string ProtectedField = "protectedSettingsV1";
+
+    private static string Encode(AppSettings settings)
+    {
+        var json = KoKJson.Serialize(settings);
+        if (!OperatingSystem.IsWindows()) return json; // Portable core tests.
+        var input = Encoding.UTF8.GetBytes(json);
+        try
+        {
+            var encrypted = ProtectedData.Protect(input, null, DataProtectionScope.CurrentUser);
+            return JsonSerializer.Serialize(new Dictionary<string, byte[]> { [ProtectedField] = encrypted });
+        }
+        finally { CryptographicOperations.ZeroMemory(input); }
+    }
+
+    private static AppSettings? Decode(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty(ProtectedField, out var field))
+            return KoKJson.Deserialize<AppSettings>(json);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("请在原 Windows 用户账户下打开此配置。");
+        var bytes = ProtectedData.Unprotect(field.GetBytesFromBase64(), null, DataProtectionScope.CurrentUser);
+        try { return KoKJson.Deserialize<AppSettings>(Encoding.UTF8.GetString(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
     public void Load()
     {
         lock (_gate)
@@ -35,20 +66,13 @@ public sealed class SettingsStore
                 try
                 {
                     var json = File.ReadAllText(FilePath);
-                    loaded = KoKJson.Deserialize<AppSettings>(json);
+                    loaded = Decode(json);
                 }
-                catch (Exception)
+                catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
                 {
                     // Never destroy a damaged settings file: move it aside and start fresh.
                     var backup = $"{FilePath}.corrupt-{DateTimeOffset.Now:yyyyMMddHHmmss}";
-                    try
-                    {
-                        File.Move(FilePath, backup, overwrite: false);
-                    }
-                    catch
-                    {
-                        // ignore: keep trying with defaults rather than refusing to launch
-                    }
+                    File.Move(FilePath, backup, overwrite: false);
                 }
             }
 
@@ -70,7 +94,7 @@ public sealed class SettingsStore
             }
 
             var temp = FilePath + ".tmp";
-            File.WriteAllText(temp, KoKJson.Serialize(Settings));
+            File.WriteAllText(temp, Encode(Settings));
             File.Move(temp, FilePath, overwrite: true);
         }
     }

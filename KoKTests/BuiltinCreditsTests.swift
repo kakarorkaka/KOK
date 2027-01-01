@@ -25,7 +25,32 @@ final class BuiltinCreditsTests: XCTestCase {
 
         XCTAssertFalse(usage.isPro, "老服务端没有 plan 字段，按免费算")
         XCTAssertNil(usage.credits)
+        XCTAssertEqual(usage.voiceQuota, .unavailable)
+        XCTAssertFalse(usage.voiceQuota.isEmpty)
         XCTAssertEqual(usage.install.remaining, 47)
+    }
+
+    func testDailyQuotaDoesNotReuseChatNumbers() throws {
+        let json = "{\(baseJSON),\"asrInstall\":{\"limit\":12,\"used\":12,\"remaining\":0}}"
+        let usage = try JSONDecoder().decode(BuiltinServiceUsage.self, from: Data(json.utf8))
+        XCTAssertEqual(usage.textQuota, .count(remaining: 47, limit: 50))
+        XCTAssertTrue(usage.voiceQuota.isEmpty)
+        XCTAssertEqual(QuotaReading(daily: .init(limit: 0, used: 1, remaining: nil)), .unlimited)
+        XCTAssertEqual(QuotaReading(credit: .init(limit: 0, remaining: 0)), .count(remaining: 0, limit: 0))
+    }
+
+    func testVoiceRecoveryOnlyForKnownVoiceErrorsAndPreservesPreferences() throws {
+        let name = "KoK-QuotaTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(false, forKey: "voice_typing_polish")
+        XCTAssertTrue(VoiceQuotaRecovery.isExhausted("本月的内置语音识别额度已用完"))
+        XCTAssertTrue(VoiceQuotaRecovery.isExhausted("内置语音识别今日总用量已用完"))
+        XCTAssertFalse(VoiceQuotaRecovery.isExhausted("内置语音识别连不上"))
+        XCTAssertFalse(VoiceQuotaRecovery.isExhausted("今日内置额度已用完"))
+        VoiceQuotaRecovery.selectSystem(defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: VoiceRecognitionSettings.backendKey), VoiceRecognitionBackend.system.rawValue)
+        XCTAssertFalse(defaults.bool(forKey: "voice_typing_polish"))
     }
 
     func testDecodesProUsageWithMonthlyCredits() throws {
@@ -36,6 +61,8 @@ final class BuiltinCreditsTests: XCTestCase {
         XCTAssertEqual(usage.proUntil, "2027-01-27")
         XCTAssertEqual(usage.credits?.chat.remaining, 2990)
         XCTAssertEqual(usage.credits?.asr.limit, 600)
+        XCTAssertEqual(usage.textQuota, .count(remaining: 2990, limit: 3000))
+        XCTAssertEqual(usage.voiceQuota, .count(remaining: 599, limit: 600))
     }
 
     func testDecodesRedeemResult() throws {

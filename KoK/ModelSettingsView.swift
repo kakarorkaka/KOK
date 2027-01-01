@@ -84,53 +84,27 @@ struct LLMProvidersCard: View {
     @ObservedObject private var manager = EngineManager.shared
     @State private var editing: Provider?
     @State private var adding = false
-    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(
-                "服务商",
+                "服务商与密钥",
                 hint: "\(manager.providers.count) 个",
                 actionTitle: "添加服务商…"
             ) { adding = true }
-            if manager.providers.contains(where: { $0.isBuiltIn && $0.isEnabled }) {
-                BuiltinQuotaBanner { adding = true }
-            }
             SettingsCard {
-                VStack(spacing: 0) {
-                    ServiceSettingsNavigationRow(
-                        "服务商与密钥",
-                        subtitle: "接口地址、模型与 API Key",
-                        accessibilityValue: "\(manager.providers.count) 个服务商，\(expanded ? "已展开" : "已收起")",
-                        accessibilityHint: "显示或收起接口地址、模型与 API Key 设置",
-                        action: { expanded.toggle() }
-                    ) {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KOKColor.inkMuted)
-                            .rotationEffect(.degrees(expanded ? 180 : 0))
-                    }
-
-                    if expanded {
-                        ForEach(Array(manager.providers.enumerated()), id: \.element.id) { _, provider in
-                            SettingsRowDivider()
-                            ProviderStatusRow(
-                                provider: provider,
-                                engines: manager.engines.filter { engine in
-                                    provider.models.contains { $0.id == engine.id }
-                                }
-                            ) {
-                                editing = provider
-                            }
+                ForEach(Array(manager.providers.enumerated()), id: \.element.id) { index, provider in
+                    if index > 0 { SettingsRowDivider() }
+                    ProviderStatusRow(
+                        provider: provider,
+                        engines: manager.engines.filter { engine in
+                            provider.models.contains { $0.id == engine.id }
                         }
-                    }
+                    ) { editing = provider }
                 }
             }
-            if expanded {
-                SettingsNote("测试会发送固定消息，可能消耗额度。连接记录仅存于本机。")
-            }
+            SettingsNote("测试会发送固定消息，可能消耗额度。连接记录仅存于本机。")
         }
-        .kokAnimation(KOKMotion.layout, value: expanded)
         .sheet(item: $editing) { provider in
             ProviderManagerView(initialProviderID: provider.id, onClose: { editing = nil })
                 .frame(minWidth: 900, minHeight: 580)
@@ -185,7 +159,7 @@ struct VoiceModelCard: View {
 }
 
 /// 识别后端的细节：只有选中腾讯云或系统识别时才出现。
-/// 「服务」页与「语音输入」任务页共用，状态仍由现有 UserDefaults 与安全存储持有。
+/// 「AI 服务」页与「语音输入」任务页共用，状态仍由现有 UserDefaults 与安全存储持有。
 struct VoiceRecognitionConfiguration: View {
     @AppStorage(VoiceRecognitionSettings.backendKey) private var recognitionBackend = VoiceRecognitionBackend.builtinHyASR.rawValue
 
@@ -286,7 +260,7 @@ struct VoiceInputEnableRow: View {
 // MARK: - 语音输入行为
 
 struct VoiceBehaviorCard: View {
-    @AppStorage("voice_typing_fn_mode") private var voiceTypingFnMode = VoiceTypingController.FnMode.toggle.rawValue
+    @AppStorage("voice_typing_fn_mode") private var voiceTypingFnMode = VoiceTypingController.FnMode.smart.rawValue
     @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
     @AppStorage("voice_typing_app_tone") private var voiceTypingAppTone = true
     @AppStorage("voice_typing_disable_thinking") private var disableThinking = true
@@ -299,27 +273,41 @@ struct VoiceBehaviorCard: View {
             VStack(spacing: 0) {
                 VoiceInputEnableRow()
                 SettingsRowDivider()
-                VoiceInputShortcutRow(title: "快捷键")
+                SettingsRow("快捷键") { VoiceShortcutRecorder() }
 
                 if voiceShortcuts.shortcut.isEnabled {
                     SettingsRowDivider()
                     SettingsRow("触发方式") {
-                        Picker("", selection: $voiceTypingFnMode) {
-                            ForEach(VoiceTypingController.FnMode.allCases) { mode in
-                                Text(mode.title).tag(mode.rawValue)
+                        Picker("触发方式", selection: Binding(
+                            get: { VoiceTypingController.FnMode.resolve(voiceTypingFnMode, for: voiceShortcuts.shortcut) },
+                            set: { mode in
+                                voiceShortcuts.interruptFunction(whileStopping: true)
+                                voiceTypingFnMode = mode.rawValue
+                            }
+                        )) {
+                            ForEach(VoiceTypingController.FnMode.allCases.filter {
+                                $0 != .smart || voiceShortcuts.shortcut == .functionKey
+                            }) { mode in
+                                Text(mode.title).tag(mode)
                             }
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 225)
+                        .pickerStyle(.menu)
+                        .fixedSize()
                         .accessibilityLabel("语音输入触发方式")
                     }
+                    .help("若 Fn 同时弹出表情或切换输入法，可在 macOS「键盘」中将地球键设为「不执行任何操作」。")
+
                 }
 
-                SettingsRowDivider()
+            }
+        }
+        SettingsSectionHeader("听写整理")
+        SettingsCard {
+            VStack(spacing: 0) {
                 SettingsToggleRow(
                     "自动整理",
-                    subtitle: "关闭后直接输入识别结果",
+                    subtitle: "只整理听写内容，关闭后输入原始转写",
                     isOn: $voiceTypingPolish
                 )
 
@@ -370,7 +358,7 @@ struct VoiceChatCard: View {
         SettingsCard {
             SettingsToggleRow(
                 "识别后直接发送",
-                subtitle: "关闭后需确认发送",
+                subtitle: "悬停取图或已有草稿时仍会先核对。关闭后，每次都需确认发送。",
                 isOn: $voiceChatAutoSend
             )
         }
@@ -439,7 +427,7 @@ private struct TextCapabilitySection: View {
                     needsReview: item.service != currentService
                 )
             }
-        var builtins = [HotKeyAction.translate, .chat].compactMap { action -> CapabilityActionUsage? in
+        var builtins = HotKeyAction.primary.compactMap { action -> CapabilityActionUsage? in
             guard !keys.disabledActions.contains(action) else { return nil }
             return CapabilityActionUsage(id: action.rawValue, name: action == .translate ? "划词翻译" : "选中提问",
                 kind: action == .translate ? "翻译服务" : "提问服务",
@@ -647,48 +635,35 @@ private struct CapabilityActionList: View {
 // MARK: - 服务
 
 struct ModelConfigPage: View {
-    @State private var advancedExpanded = false
-
+    var usagePreview: BuiltinServiceUsage? = nil
     var body: some View {
         SettingsPage(SettingsTab.models.title) {
-            SettingsSectionHeader("KoK AI")
-            ModelUsageCard()
+            UsageSummaryCard(preview: usagePreview).padding(.top, KOKSettings.firstGroupInset)
+            SettingsSectionHeader("默认服务")
+            SettingsCard {
+                ChatServiceRow()
+                SettingsRowDivider()
+                TranslationServiceRow()
+                SettingsRowDivider()
+                VoiceCleanupServiceRow()
+                SettingsRowDivider()
+                VoiceRecognitionSelectionRow()
+            }
+            VoiceRecognitionConfiguration()
             SettingsNote(KoKCapabilityCopy.relayNote)
 
+            LLMProvidersCard()
             SettingsSectionHeader("本机能力")
             SettingsCard {
                 SettingsRow("屏幕文字识别", subtitle: "从截图中提取文字") { Text("macOS").foregroundStyle(.secondary) }
                 SettingsRowDivider()
                 SettingsRow("朗读选中文字") { Text("系统语音").foregroundStyle(.secondary) }
             }
-            SettingsSectionHeader("更多")
-            SettingsCard {
-                ServiceSettingsNavigationRow(
-                    "服务商、账号与高级选项",
-                    subtitle: "接口地址、模型与 API Key，以及语音提问和自定义提示词",
-                    accessibilityValue: advancedExpanded ? "已展开" : "已收起",
-                    accessibilityHint: "显示或收起服务商、账号与高级选项",
-                    action: { advancedExpanded.toggle() }
-                ) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(KOKColor.inkMuted)
-                        .rotationEffect(.degrees(advancedExpanded ? 180 : 0))
-                }
-            }
-            .kokAnimation(KOKMotion.layout, value: advancedExpanded)
 
-            if advancedExpanded {
-                LLMProvidersCard()
-                SettingsSectionHeader("语音提问")
-                VoiceChatCard()
-                DisclosureGroup("自定义提示词") {
-                    PromptSettingsContent()
-                }
-                .font(KOKType.control)
-                .padding(.horizontal, KOKSettings.rowPaddingH)
-                .padding(.top, 18)
-            }
+            DisclosureGroup("查看动作使用的服务") { ModelUsageCard().padding(.top, 8) }
+                .font(KOKType.control).padding(.top, 18)
+            DisclosureGroup("自定义提示词") { PromptSettingsContent() }
+                .font(KOKType.control).padding(.vertical, 14)
         }
         .keepsVoiceInputShortcutRunning()
     }

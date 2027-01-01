@@ -190,7 +190,8 @@ class PanelController: NSObject, NSWindowDelegate {
     
     // MARK: - 事件监听
     
-    private func startMonitors() {
+    /// 截图等临时覆盖界面结束后，也可在原位置重新接管键盘和外部点击。
+    func startMonitors() {
         stopMonitors()
         
         // 点击面板外部关闭

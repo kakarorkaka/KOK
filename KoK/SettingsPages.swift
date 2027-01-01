@@ -3,6 +3,7 @@ import SwiftUI
 struct GeneralSettingsPage: View {
     var body: some View {
         SettingsPage(SettingsTab.general.title) {
+            SettingsSectionHeader("外观与入门")
             SettingsCard {
                 VStack(spacing: 0) {
                     AppearanceSettingsRow()
@@ -14,11 +15,9 @@ struct GeneralSettingsPage: View {
                     .buttonStyle(KOKSubtleButtonStyle())
                 }
             }
-            .padding(.top, KOKSettings.firstGroupInset)
-            DisclosureGroup("所有内置快捷键") { ShortcutSettingsSection() }
-                .padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 18)
             SettingsSectionHeader("启动")
             SettingsCard { LaunchAtLoginRow() }
+            ShortcutSettingsSection()
         }
         .keepsVoiceInputShortcutRunning()
     }
@@ -27,7 +26,7 @@ struct GeneralSettingsPage: View {
 // MARK: - 快捷任务
 
 /// 「翻译」任务页：最常改的翻译快捷键与翻译服务放在一起。
-/// 提示词、服务商接口等技术配置仍在「服务」与「通用」里，旧入口照常可达。
+/// 提示词、服务商接口等技术配置仍在「AI 服务」与「通用」里，旧入口照常可达。
 struct TranslationSettingsPage: View {
     var body: some View {
         SettingsPage(SettingsTask.translation.title) {
@@ -70,12 +69,48 @@ private struct TranslationDirectionRow: View {
 struct VoiceInputSettingsPage: View {
     @AppStorage("voice_typing_polish") private var polish = true
 
-    var body: some View {
-        SettingsPage(SettingsTask.voiceInput.title) {
-            BackToActions()
-            VoiceBehaviorCard()
-                .padding(.top, KOKSettings.firstGroupInset)
+    @State private var sample = ""
+    @State private var practiceID = UUID()
+    @FocusState private var practicing: Bool
+    @ObservedObject private var shortcuts = VoiceShortcutManager.shared
+    @AppStorage("voice_typing_fn_mode") private var fnMode = VoiceTypingController.FnMode.smart.rawValue
 
+    var body: some View {
+        SettingsPage(SettingsTask.voiceInput.title,
+                     subtitle: shortcuts.shortcut.isEnabled
+                        ? VoiceTypingController.FnMode.resolve(fnMode, for: shortcuts.shortcut).detail
+                        : "开启语音输入后，可以在当前应用里听写或发出指令。") {
+            if shortcuts.shortcut.isEnabled {
+                SettingsSectionHeader("试试听写", actionTitle: sample.isEmpty ? nil : "清空") { sample = "" }
+                SettingsCard {
+                    TextField("点这里，再用 \(shortcuts.shortcut.displayString) 听写一句话", text: $sample, axis: .vertical)
+                        .focused($practicing)
+                        .onChange(of: practicing) { _, focused in
+                            if focused {
+                                practiceID = UUID()
+                                VoicePractice.shared.focus(practiceID) { sample = $0 }
+                            } else {
+                                VoicePractice.shared.blur(practiceID)
+                            }
+                        }
+                        .onDisappear { VoicePractice.shared.blur(practiceID) }
+                        .lineLimit(2...4).textFieldStyle(.plain).font(KOKType.control)
+                        .padding(14).accessibilityLabel("听写练习区")
+                }
+                SettingsNote("练习不写入历史或剪贴板。" + (polish ? "识别结果会发送给整理服务。" : "") + "云端识别需发送音频。")
+            }
+            SettingsSectionHeader("按键与指令")
+            VoiceBehaviorCard()
+
+            SettingsSectionHeader("语音提问")
+            VoiceChatCard()
+            if shortcuts.shortcut == .functionKey {
+                DisclosureGroup("Fn 同时弹出表情或切换输入法？") {
+                    Text("在 macOS「系统设置 → 键盘」中，将「按下地球键时」设为「不执行任何操作」。")
+                        .font(KOKType.control).foregroundStyle(KOKColor.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                }.font(KOKType.control).padding(.top, 12)
+            }
             SettingsSectionHeader("识别服务", actionTitle: "管理服务商…") {
                 SettingsRouter.shared.tab = .models
             }
@@ -96,6 +131,20 @@ struct PermissionsPage: View {
     var body: some View {
         SettingsPage(SettingsTab.permissions.title) {
             PermissionSettingsSection()
+            SettingsSectionHeader("上下文与隐私")
+            SettingsCard {
+                SettingsRow("选区与图片", subtitle: "发起指令时，KoK 会尝试带入选中的文字或指向的图片。发送前可以移除预览中的材料。") {
+                    Image(systemName: "selection.pin.in.out").accessibilityHidden(true)
+                }
+                SettingsRowDivider()
+                SettingsRow("语音与模型", subtitle: "使用云端识别时，音频会发给识别服务。自动整理和 AI 提问使用各自选定的服务。") {
+                    Button("查看服务") { SettingsRouter.shared.tab = .models }.buttonStyle(KOKLinkButtonStyle())
+                }
+                SettingsRowDivider()
+                SettingsRow("本机记录", subtitle: "管理已保存的历史、常用词和术语。") {
+                    Button("管理记录") { SettingsRouter.shared.tab = .personal }.buttonStyle(KOKLinkButtonStyle())
+                }
+            }
         }
     }
 }

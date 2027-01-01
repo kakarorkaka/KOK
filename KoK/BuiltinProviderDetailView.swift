@@ -14,28 +14,11 @@ struct BuiltinProviderDetailView: View {
     @ObservedObject var manager = EngineManager.shared
 
     @State private var testState: TestState = .idle
-    @State private var usageState: UsageState = .loading
-    @State private var redeemCode = ""
-    @State private var redeemState: RedeemState = .idle
-
-    private enum RedeemState: Equatable {
-        case idle
-        case running
-        case success(String)
-        case failed(String)
-    }
-
     private enum TestState: Equatable {
         case idle
         case running
         case ok(String)
         case failed(String)
-    }
-
-    private enum UsageState: Equatable {
-        case loading
-        case loaded(BuiltinServiceUsage)
-        case failed
     }
 
     private var model: ProviderModel? {
@@ -44,21 +27,10 @@ struct BuiltinProviderDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("内置服务")
+            UsageSummaryCard()
+            SettingsSectionHeader("连接")
             SettingsCard {
                 VStack(spacing: 0) {
-                    SettingsRow(quotaRowTitle) {
-                        usageView
-                    }
-
-                    SettingsRowDivider()
-
-                    SettingsRawRow {
-                        redeemRow
-                    }
-
-                    SettingsRowDivider()
-
                     SettingsRow("每次测试消耗 1 次额度") {
                         Button("测试连接") { runTest() }
                             .buttonStyle(KOKSubtleButtonStyle())
@@ -92,167 +64,6 @@ struct BuiltinProviderDetailView: View {
             }
 
         }
-        .onAppear { refreshUsage() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshUsage()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            refreshUsage()
-        }
-    }
-
-    // MARK: - 额度和测试状态
-
-    /// Pro 走「本月额度」，免费走「今日额度」——标题要跟着变，不能让人以为还是每天重置。
-    private var quotaRowTitle: String {
-        if case .loaded(let usage) = usageState, usage.isPro { return "本月额度" }
-        return "今日额度"
-    }
-
-    /// 兑换码：现阶段不接支付，用人工发的码开通 Pro。
-    private var redeemRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                TextField("兑换码", text: $redeemCode)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(redeemState == .running)
-                Button("兑换") { redeem() }
-                    .buttonStyle(KOKSubtleButtonStyle())
-                    .disabled(
-                        redeemCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || redeemState == .running
-                    )
-            }
-            switch redeemState {
-            case .idle:
-                EmptyView()
-            case .running:
-                Text("正在兑换…")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            case .success(let message):
-                Label(message, systemImage: "checkmark.circle.fill")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.success)
-            case .failed(let message):
-                Text(message)
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func redeem() {
-        let code = redeemCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, redeemState != .running else { return }
-        redeemState = .running
-        Task {
-            do {
-                let result = try await BuiltinServiceClient.redeem(code: code)
-                if let proUntil = result.proUntil, !proUntil.isEmpty {
-                    redeemState = .success("已开通 Pro，有效期到 \(proUntil)")
-                } else {
-                    redeemState = .success("已开通 Pro")
-                }
-                redeemCode = ""
-                refreshUsage()
-            } catch {
-                redeemState = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var usageView: some View {
-        switch usageState {
-        case .loading:
-            HStack(spacing: 6) {
-                ProgressView()
-                    .scaleEffect(0.5)
-                Text("读取中…")
-                    .font(KOKType.caption)
-                    .foregroundStyle(KOKColor.inkSecondary)
-            }
-        case .loaded(let usage):
-            VStack(alignment: .trailing, spacing: 3) {
-                if usage.isPro, let credits = usage.credits {
-                    quotaCount(remaining: credits.chat.remaining, limit: credits.chat.limit)
-                    if let until = usage.proUntil, !until.isEmpty {
-                        Text("Pro · 到 \(until)")
-                            .font(KOKType.caption)
-                            .foregroundStyle(KOKColor.inkMuted)
-                    }
-                } else {
-                    quotaText(usage.install)
-                        .help("每天按北京时间重置")
-                }
-                if let warning = quotaWarning(usage) {
-                    Text(warning)
-                        .font(KOKType.caption)
-                        .foregroundStyle(usage.isPro && creditsExhausted(usage) ? KOKColor.danger : KOKColor.warning)
-                }
-            }
-        case .failed:
-            Text("无法读取额度")
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkMuted)
-        }
-    }
-
-    /// 额度紧张 / 用完时说一句能照做的话。
-    private func quotaWarning(_ usage: BuiltinServiceUsage) -> String? {
-        if usage.isPro, let credits = usage.credits {
-            if credits.chat.remaining <= 0 { return "已用完，下月 1 日重置" }
-            if credits.chat.limit > 0, Double(credits.chat.remaining) / Double(credits.chat.limit) < 0.1 {
-                return "额度即将用完"
-            }
-            return nil
-        }
-        if let remaining = usage.install.remaining {
-            if remaining <= 0 { return "已用完，明天重置" }
-            if usage.install.limit > 0, Double(remaining) / Double(usage.install.limit) < 0.2 {
-                return "额度即将用完"
-            }
-        }
-        return nil
-    }
-
-    private func creditsExhausted(_ usage: BuiltinServiceUsage) -> Bool {
-        (usage.credits?.chat.remaining ?? 1) <= 0
-    }
-
-    @ViewBuilder
-    private func quotaCount(remaining: Int, limit: Int) -> some View {
-        if limit <= 0 {
-            Text("不限")
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-        } else {
-            Text("剩余 \(remaining) / \(limit) 次")
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(remaining <= 0 ? KOKColor.danger : KOKColor.ink)
-        }
-    }
-
-    @ViewBuilder
-    private func quotaText(_ amount: BuiltinServiceUsage.Amount) -> some View {
-        if amount.limit <= 0 {
-            Text("不限")
-                .font(KOKType.caption)
-                .foregroundStyle(KOKColor.inkSecondary)
-        } else if let remaining = amount.remaining {
-            Text("剩余 \(remaining) / \(amount.limit) 次")
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(remaining == 0 ? KOKColor.danger : KOKColor.ink)
-        } else {
-            Text("已用 \(amount.used) 次")
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(KOKColor.inkSecondary)
-        }
     }
 
     @ViewBuilder
@@ -281,17 +92,6 @@ struct BuiltinProviderDetailView: View {
         }
     }
 
-    private func refreshUsage() {
-        Task {
-            do {
-                let usage = try await BuiltinServiceClient.fetchUsage()
-                usageState = .loaded(usage)
-            } catch {
-                usageState = .failed
-            }
-        }
-    }
-
     private func runTest() {
         guard let model else { return }
         testState = .running
@@ -306,7 +106,7 @@ struct BuiltinProviderDetailView: View {
                 modelDisplayName: model.name
             )
             testState = outcome.succeeded ? .ok(outcome.message) : .failed(outcome.message)
-            refreshUsage()
+            await UsageSummaryModel.shared.reload()
         }
     }
 

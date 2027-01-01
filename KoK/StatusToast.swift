@@ -115,34 +115,50 @@ private struct StatusToastView: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 Image(systemName: systemImage)
-                    .foregroundColor(tint)
-                    // 纯装饰：信息量都在下面的文字里，别让读屏多念一遍符号名。
+                    .font(KOKType.body)
+                    .foregroundStyle(tint)
+                    .frame(height: 22)
                     .accessibilityHidden(true)
                 Text(message)
-                    .font(.system(size: 12))
+                    .font(KOKType.bubble)
+                    .lineSpacing(3)
+                    .foregroundStyle(KOKColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                ForEach(actions) { action in
-                    Button(action.title) {
-                        // 先关掉这条，再执行动作：动作里可能又要弹一条新的
-                        onClose()
-                        action.perform()
-                    }
-                    .controlSize(.small)
-                }
-
+                    .padding(.top, 3)
                 Spacer(minLength: 0)
-
-                Button("知道了") { onClose() }
-                    .controlSize(.small)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KOKColor.inkSecondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("关闭提示")
+                .help("关闭提示")
+            }
+            if !actions.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { buttons }
+                    VStack(alignment: .leading, spacing: 6) { buttons }
+                }
+                .padding(.leading, 22)
             }
         }
         .padding(12)
         .frame(width: 280, alignment: .leading)
+    }
+
+    private var buttons: some View {
+        ForEach(actions) { action in
+            Button(action.title) {
+                // 先关闭，后续动作可能再次显示提示。
+                onClose()
+                action.perform()
+            }
+            .buttonStyle(KOKSubtleButtonStyle())
+        }
     }
 }

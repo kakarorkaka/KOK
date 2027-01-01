@@ -102,15 +102,18 @@ final class VoiceShortcutManager: ObservableObject {
     }
 
     /// 试听或录制时暂时停掉当前语音触发，结束后按新状态恢复。
-    func suspendTrigger() {
+    func suspendTrigger(keepingChat: Bool = false) {
         if hotKey != nil { VoiceTypingController.shared.functionKeyMonitorStopped() }
         temporarilySuspended = true
         hotKey = nil
-        FunctionKeyMonitor.shared.setEnabled(false)
-        HotKeyManager.shared.pause()
+        interruptFunction(whileStopping: true)
+        screenshotCommands = keepingChat && smartFn
+        FunctionKeyMonitor.shared.setEnabled(screenshotCommands)
+        HotKeyManager.shared.pause(keepingChat: keepingChat)
     }
 
     func resumeTrigger() {
+        screenshotCommands = false
         temporarilySuspended = false
         HotKeyManager.shared.resume()
         applyCurrentShortcut()
@@ -140,10 +143,10 @@ final class VoiceShortcutManager: ObservableObject {
                 return .rejected("该组合已用于「\(owner)」")
             }
 
-            if let other = HotKeyManager.shared.shortcuts.first(where: {
+            if let other = HotKeyManager.shared.activeShortcuts.first(where: {
                 $0.value.isSame(as: candidate)
             })?.key {
-                if other == .screenshot { return .conflict(other) }
+                if other.isOptional { return .conflict(other) }
                 guard let previous = hotKeyShortcut,
                       Self.validationMessage(for: shortcut) == nil else {
                     return .conflict(other)
@@ -184,6 +187,63 @@ final class VoiceShortcutManager: ObservableObject {
         persist(.hotKey(key, normalized))
         shortcut = .hotKey(key, normalized)
         applyCurrentShortcut()
+    }
+
+    private let functionPress = FnPress()
+    private var legacyFnDown = false
+    private var screenshotCommands = false
+
+    var smartFn: Bool {
+        shortcut == .functionKey && VoiceTypingController.FnMode.resolve(
+            VoiceTypingController.storedModeRawValue, for: shortcut) == .smart
+    }
+
+    func functionDown() {
+        guard started, shortcut == .functionKey, !temporarilySuspended || screenshotCommands else { return }
+        guard smartFn else {
+            guard !temporarilySuspended else { return }
+            legacyFnDown = true
+            handleKeyDown()
+            return
+        }
+        let typing = VoiceTypingController.shared
+        guard typing.prepareForFnPress() else { return }
+        if typing.isActive {
+            // 连按或按住第二次均只结束本轮听写。组合键不结束听写。
+            functionPress.begin(tap: { typing.finishFnDictation() },
+                                hold: nil, finish: { _ in })
+            return
+        }
+        let chat = ChatPanelController.shared
+        guard !chat.hasPendingChatPress, !chat.viewModel.isListening, !chat.viewModel.isTranscribing,
+              !ActionPanelController.shared.recordingSpeech, !LongScreenshotController.shared.isActive,
+              let origin = FnOrigin() else { return }
+        functionPress.begin(tap: { [weak self] in
+            guard self?.smartFn == true, !origin.screenshot, origin.valid, !typing.isActive else { return }
+            typing.voiceShortcutDown()
+        }, hold: { [weak self] in
+            guard self?.smartFn == true, FunctionKeyMonitor.shared.physicalFnDown, origin.valid else { return false }
+            return chat.beginFnCommand(at: origin.mouse)
+        }, finish: { cancelled in
+            chat.endFnCommand(cancelled: cancelled)
+        })
+    }
+
+    func functionUp() {
+        if legacyFnDown {
+            legacyFnDown = false
+            handleKeyUp()
+        } else {
+            functionPress.end()
+        }
+    }
+
+    func interruptFunction(whileStopping: Bool = false) {
+        if functionPress.active { functionPress.end(cancelled: true) }
+        if legacyFnDown || whileStopping {
+            legacyFnDown = false
+            VoiceTypingController.shared.functionKeyMonitorStopped()
+        }
     }
 
     func handleKeyDown() {

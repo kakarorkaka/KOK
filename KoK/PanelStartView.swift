@@ -15,16 +15,30 @@ struct PanelStartView: View {
     var onTranslate: ((String) -> Void)? = nil
     var focusRequest = 0
     @State private var source = ""
+    @ObservedObject private var voice = VoiceShortcutManager.shared
+    @State private var showingHelp = false
     @FocusState private var sourceFocused: Bool
 
     private var copy: PanelStartCopy {
-        PanelStartCopy.displayed(needsService: needsService, asking: asking, autoSend: autoSend, hint: hint)
+        PanelStartCopy.displayed(needsService: needsService, asking: asking, autoSend: autoSend,
+                                 hint: hint, smartFn: voice.smartFn, shortcutEnabled: !shortcut.isEmpty)
     }
 
     var body: some View {
         let content = copy
         let captureHint = hint?.trimmingCharacters(in: .whitespacesAndNewlines)
         let showsCaptureHint = !needsService && captureHint?.isEmpty == false
+        GeometryReader { bounds in
+            ScrollView {
+                contentBody(content, showsCaptureHint: showsCaptureHint)
+                    .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .multilineTextAlignment(.center)
+        }
+    }
+
+    private func contentBody(_ content: PanelStartCopy, showsCaptureHint: Bool) -> some View {
         VStack(spacing: 0) {
             if needsService {
                 VStack(spacing: 10) {
@@ -58,7 +72,7 @@ struct PanelStartView: View {
                             .font(KOKType.title)
                             .foregroundStyle(KOKColor.ink)
                             .accessibilityAddTraits(.isHeader)
-                        KOKShortcutKeys(shortcut: shortcut)
+                        if !shortcut.isEmpty { KOKShortcutKeys(shortcut: shortcut) }
                     }
                     if let instruction = content.instruction {
                         Text(instruction)
@@ -76,9 +90,9 @@ struct PanelStartView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(sourceFocused ? KOKColor.borderStrong : KOKColor.hairline))
                                 .onAppear { sourceFocused = true }
                                 .onChange(of: focusRequest) { _, _ in sourceFocused = true }
-                                .onSubmit { if !source.isEmpty { onTranslate(source) } }
+                                .onSubmit { if canTranslate { onTranslate(source) } }
                         }
-                        if !source.isEmpty, let onTranslate {
+                        if canTranslate, let onTranslate {
                             Button("翻译") { onTranslate(source) }.buttonStyle(KOKPrimaryButtonStyle(height: 30))
                         } else if let onPaste {
                             Button("粘贴并翻译", action: onPaste)
@@ -89,34 +103,55 @@ struct PanelStartView: View {
                 }
                 .padding(.horizontal, 28)
             } else {
-                VStack(spacing: 10) {
+                VStack(spacing: 9) {
+                    Image(systemName: asking ? "text.bubble" : "character.bubble")
+                        .font(.system(size: 25, weight: .medium))
+                        .foregroundStyle(KOKColor.inkSecondary)
+                        .accessibilityHidden(true)
                     Text(content.title)
                         .font(KOKType.title)
                         .foregroundStyle(KOKColor.ink)
                         .accessibilityAddTraits(.isHeader)
-                    KOKShortcutKeys(shortcut: shortcut)
-                    if content.instruction != nil || content.privacyNote != nil {
-                        VStack(spacing: 6) {
-                            if let instruction = content.instruction {
-                                Text(instruction)
-                                    .font(KOKType.caption)
-                                    .foregroundStyle(KOKColor.inkSecondary)
-                            }
-                            if let privacyNote = content.privacyNote {
-                                Text(privacyNote)
-                                    .font(KOKType.caption)
-                                    .foregroundStyle(KOKColor.inkMuted)
-                            }
+                    HStack(spacing: 6) {
+                        if !shortcut.isEmpty {
+                            KOKShortcutKeys(shortcut: shortcut)
                         }
+                        Text(asking
+                             ? (shortcut.isEmpty ? "点击「框选补图」或粘贴图片，回车发送" : "划词或指向图片后提问，也可以直接框选")
+                             : (shortcut.isEmpty ? "在菜单栏中选择翻译" : "选中文字后按此键翻译"))
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkSecondary)
+                    }
+                    Button {
+                        showingHelp.toggle()
+                    } label: {
+                        Label(asking ? "提问方式与数据使用" : "翻译与数据使用", systemImage: "info.circle")
+                            .font(KOKType.caption)
+                            .foregroundStyle(KOKColor.inkMuted)
+                            .padding(4)
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .popover(isPresented: $showingHelp) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if asking, let instruction = content.instruction { Text(instruction) }
+                            if let privacyNote = content.privacyNote { Text(privacyNote) }
+                        }
+                        .font(KOKType.bubble)
+                        .foregroundStyle(KOKColor.ink)
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityElement(children: .combine)
+                        .padding(14)
+                        .frame(width: 274)
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 20)
             }
         }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var canTranslate: Bool {
+        !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -126,7 +161,7 @@ struct PanelStartCopy: Equatable {
     let privacyNote: String?
     let actionTitle: String?
 
-    static func make(needsService: Bool, asking: Bool, autoSend: Bool = true) -> PanelStartCopy {
+    static func make(needsService: Bool, asking: Bool, autoSend: Bool = true, smartFn: Bool = false, shortcutEnabled: Bool = true) -> PanelStartCopy {
         if needsService {
             return PanelStartCopy(
                 title: "还没有可用的服务",
@@ -136,10 +171,13 @@ struct PanelStartCopy: Equatable {
             )
         }
         if asking {
+            let voice = smartFn ? "按住 Fn" : (shortcutEnabled ? "按住快捷键" : "点击麦克风")
+            let title = smartFn ? "输入问题，或按住 Fn 说话" : (shortcutEnabled ? "输入问题，或按住说话" : "输入问题，或点击麦克风")
+            let sending = autoSend ? "松开自动发送，悬停取图时先核对。" : "松开后可先核对再发送。"
             return PanelStartCopy(
-                title: "输入问题，或按住说话",
-                instruction: "打字后按回车发送。按住快捷键说话会带上选中文字，" + (autoSend ? "松开自动发送。" : "松开后可先核对再发送。"),
-                privacyNote: "语音交给所选识别服务，发送的文字交给当前对话服务。",
+                title: title,
+                instruction: "选中文字、复制图片或点「框选补图」。拖动框选，松开后图片会回到提问框。打字按回车发送。\(voice)说话，" + (smartFn || shortcutEnabled ? sending : "结束后可核对内容。"),
+                privacyNote: "语音交给所选识别服务，发送的文字交给当前对话服务，附图也会发送。",
                 actionTitle: nil
             )
         }
@@ -157,9 +195,11 @@ struct PanelStartCopy: Equatable {
         needsService: Bool,
         asking: Bool,
         autoSend: Bool = true,
-        hint: String?
+        hint: String?,
+        smartFn: Bool = false,
+        shortcutEnabled: Bool = true
     ) -> PanelStartCopy {
-        let base = make(needsService: needsService, asking: asking, autoSend: autoSend)
+        let base = make(needsService: needsService, asking: asking, autoSend: autoSend, smartFn: smartFn, shortcutEnabled: shortcutEnabled)
         let trimmed = hint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !needsService, !trimmed.isEmpty else { return base }
         return PanelStartCopy(

@@ -6,6 +6,7 @@ public enum ScreenshotAction
 {
     Copy,
     Save,
+    Ask,
     OcrTranslate,
     LongScreenshot
 }

@@ -1,0 +1,48 @@
+<Window x:Class="KoK.Windows.Views.WelcomeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="欢迎使用 KoK 7.0 Preview 2" Width="530" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource KoKWindowBrush}"
+        FontFamily="{StaticResource KoKFont}" UseLayoutRounding="True">
+    <StackPanel Margin="26,24">
+        <DockPanel>
+            <Image Source="/Resources/kok.ico" Width="46" Height="46" Margin="0,0,14,0"/>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="用一个键，把想法说出来" FontSize="21" FontWeight="SemiBold"/>
+                <TextBlock Text="KoK 7   /   AI where you work" Style="{StaticResource KoKCaption}" Margin="0,4,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <Border Style="{StaticResource KoKCard}" Padding="18" Margin="0,21,0,0">
+            <StackPanel>
+                <DockPanel>
+                    <Border Background="{StaticResource KoKAccentBrush}" CornerRadius="7" Width="84" Padding="0,10" VerticalAlignment="Center">
+                        <TextBlock Text="点按" Foreground="White" HorizontalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Margin="16,0,0,0">
+                        <TextBlock Text="在原处听写" Style="{StaticResource KoKSectionTitle}"/>
+                        <TextBlock Text="光标放进输入框，点按一次开始，再按一次写入。" Style="{StaticResource KoKHintText}" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <Border Height="1" Background="{StaticResource KoKHairlineBrush}" Margin="0,16"/>
+                <DockPanel>
+                    <Border Background="{StaticResource KoKAccentBrush}" CornerRadius="7" Width="84" Padding="0,10" VerticalAlignment="Center">
+                        <TextBlock Text="按住" Foreground="White" HorizontalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Margin="16,0,0,0">
+                        <TextBlock Text="让 AI 处理选中的内容" Style="{StaticResource KoKSectionTitle}"/>
+                        <TextBlock Text="复制一张图片、选中文字或指向图片。按住 0.3 秒后说出要求，松开结束，Esc 取消。" Style="{StaticResource KoKHintText}" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <TextBlock x:Name="Disclosure" Style="{StaticResource KoKHintText}" Margin="2,16,2,0"/>
+        <TextBlock x:Name="ErrorText" Visibility="Collapsed" Style="{StaticResource KoKErrorText}" Margin="2,6,2,0"/>
+        <DockPanel Margin="0,22,0,0">
+            <Button Content="稍后" Style="{StaticResource KoKGhostButton}" Click="Later_Click" IsCancel="True"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="先调整设置" Style="{StaticResource KoKSecondaryButton}" Click="Settings_Click" Margin="0,0,10,0"/>
+                <Button Content="启用右 Ctrl" Style="{StaticResource KoKPrimaryButton}" Click="Enable_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </StackPanel>
+</Window>

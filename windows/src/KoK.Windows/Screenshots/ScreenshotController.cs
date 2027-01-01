@@ -1,3 +1,4 @@
+using KoK.Windows.Platform;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 using Imaging = System.Drawing.Imaging;
@@ -20,74 +21,76 @@ public sealed class ScreenshotController : IDisposable
         _long = new LongScreenshotController(host);
     }
 
+    internal bool OpenedResult { get; private set; }
     public bool Busy => _capturing || _long.IsActive;
 
-    public void Start()
-    {
-        if (_disposed || Busy || _host.VoiceController.Busy)
-        {
-            return;
-        }
-        _ = StartAsync();
-    }
+    public void Start() => Capture(attachOnly: false);
 
-    private async Task StartAsync()
+    // A draft picker returns an attachment directly to its caller. Opening the
+    // general question flow here would replace the current selection and thread.
+    internal QuestionContext? PickImage() => Capture(attachOnly: true);
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
+    private QuestionContext? Capture(bool attachOnly)
     {
+        if (_disposed || Busy || _host.VoiceController.Busy) return null;
         _capturing = true;
+        OpenedResult = false;
+        ScreenshotOutcome? outcome = null;
         try
         {
+            // Wait for the desktop compositor to remove any just-hidden KoK panel.
+            _ = DwmFlush();
             var bounds = ScreenCapture.VirtualBounds;
-            Drawing.Bitmap screenshot;
-            try
-            {
-                screenshot = ScreenCapture.Capture(bounds);
-            }
-            catch (Exception error)
-            {
-                AppLog.Error("screenshot: capture failed", error);
-                _host.Tray.ShowError("截图没有开始", error.Message);
-                return;
-            }
-
-            var overlay = new ScreenshotOverlayForm(screenshot, bounds);
+            using var screenshot = ScreenCapture.Capture(bounds);
+            using var overlay = new ScreenshotOverlayForm(screenshot, bounds, attachOnly);
             overlay.ShowDialog();
-            var outcome = overlay.Outcome;
-            if (outcome is null)
+            outcome = overlay.Outcome;
+            if (outcome == null || _disposed || _host.IsShuttingDown) return null;
+            if (attachOnly)
             {
-                return;
+                return outcome is { Action: ScreenshotAction.Ask, Image: { } image }
+                    ? QuestionContext.FromImage(BitmapConversion.ToBitmapSource(image), "框选区域")
+                    : null;
             }
             switch (outcome.Action)
             {
+                case ScreenshotAction.Ask when outcome.Image != null:
+                    _host.OpenQuestion(QuestionContext.FromImage(
+                        BitmapConversion.ToBitmapSource(outcome.Image), "截图"));
+                    OpenedResult = true;
+                    break;
                 case ScreenshotAction.Copy:
                     CopyToClipboard(outcome);
                     break;
                 case ScreenshotAction.Save:
                     SaveToFile(outcome);
                     break;
-                case ScreenshotAction.OcrTranslate:
-                    if (outcome.BaseImage is not null)
-                    {
-                        _ocr.Show(outcome.BaseImage);
-                        outcome.BaseImage = null;
-                    }
+                case ScreenshotAction.OcrTranslate when outcome.BaseImage != null:
+                    _ocr.Show(outcome.BaseImage);
+                    OpenedResult = true;
+                    outcome.BaseImage = null;
                     break;
                 case ScreenshotAction.LongScreenshot:
                     _ = _long.RunAsync(outcome.ScreenArea);
                     break;
             }
-            outcome.Image?.Dispose();
-            outcome.BaseImage?.Dispose();
-            await Task.CompletedTask;
         }
         catch (Exception error)
         {
             AppLog.Error("screenshot: failed", error);
+            if (attachOnly) return new(Warning: "框选未完成，已保留草稿。请重新框选或按 Ctrl+V 粘贴图片。");
             _host.Tray.ShowError("截图失败", error.Message);
         }
         finally
         {
+            outcome?.Image?.Dispose();
+            outcome?.BaseImage?.Dispose();
             _capturing = false;
         }
+        return null;
     }
 
     private void CopyToClipboard(ScreenshotOutcome outcome)

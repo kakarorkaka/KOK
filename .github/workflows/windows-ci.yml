@@ -1,6 +1,6 @@
 name: Windows CI
 
-# Windows 首版（MVP）：构建 WPF 客户端、跑核心测试、做窗口 smoke test，
+# Windows 7.0 预览版包含 WPF 客户端、核心测试、窗口和安装升级检查，
 # 并产出可直接运行的 win-x64 构建。macOS 的 CI 仍由 ci.yml 单独负责。
 on:
   push:
@@ -50,13 +50,53 @@ jobs:
           -p:DebugType=None -p:DebugSymbols=false
           -o windows-dist/KoK-win-x64
 
-      - name: Zip Windows build
+      - name: Build ZIP and verify offline installation and upgrade
         shell: pwsh
-        run: Compress-Archive -Path windows-dist/KoK-win-x64/* -DestinationPath windows-dist/KoK-Windows-x64.zip
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'windows-dist/KoK-win-x64'
+          Copy-Item windows/scripts/install.cmd,windows/scripts/install.ps1 $dir
+          $zip = 'windows-dist/KoK-Windows-x64.zip'
+          Compress-Archive -Path "$dir/*" -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  KoK-Windows-x64.zip" | Set-Content -Encoding Ascii "$zip.sha256"
+          $expanded = Join-Path $env:RUNNER_TEMP 'unpack-preview'
+          Expand-Archive -Path $zip -DestinationPath $expanded
+          $installer = Join-Path $expanded 'install.ps1'
+          $target = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\KoK ZIP Preview'
+          if (!(Test-Path "$expanded/install.cmd")) { throw 'Missing offline launcher' }
+          & $installer -NoLaunch
+          if (!(Test-Path "$target/.kok-zip-install-v1")) { throw 'No install marker' }
+          'upgrade' | Set-Content "$target/upgrade-test.txt"
+          & $installer -NoLaunch
+          if (Test-Path "$target/upgrade-test.txt") { throw 'Old files survived upgrade' }
+          foreach ($name in 'KoK.exe', 'KoK.dll', 'coreclr.dll') {
+            if ((Get-FileHash "$dir/$name").Hash -ne (Get-FileHash "$target/$name").Hash) {
+              throw "Installed file mismatch: $name"
+            }
+          }
 
-      - name: Upload Windows build
+      - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
           name: KoK-Windows-x64
-          path: windows-dist/KoK-Windows-x64.zip
+          path: windows-dist/KoK-Windows-x64.zip*
+          if-no-files-found: error
+
+      - name: Build Inno Setup 6 installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $compiler) -or (Get-Item $compiler).VersionInfo.FileVersionRaw -lt [version]'6.3') {
+            choco upgrade innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to install Inno Setup' }
+          }
+          ./windows/scripts/build-installer.ps1 -PublishDir windows-dist/KoK-win-x64 -OutputDir windows-dist -Compiler $compiler
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoK-7-Preview-Setup-x64
+          path: windows-dist/KoK-7.0-Preview-Setup-x64.exe*
           if-no-files-found: error

@@ -9,6 +9,14 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct ActionDrag: Codable, Transferable {
+    let id: UUID
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "app.kok.action-position"))
+            .visibility(.ownProcess)
+    }
+}
+
 struct ActionSettingsPage: View {
     @ObservedObject private var store = ActionStore.shared
     @ObservedObject private var hotKeys = ActionHotKeys.shared
@@ -19,7 +27,7 @@ struct ActionSettingsPage: View {
     @ObservedObject private var voices = VoiceActionStore.shared
     @ObservedObject private var builtin = HotKeyManager.shared
     @ObservedObject private var dictation = VoiceShortcutManager.shared
-    @AppStorage("voice_typing_fn_mode") private var fnMode = VoiceTypingController.FnMode.toggle.rawValue
+    @AppStorage("voice_typing_fn_mode") private var fnMode = VoiceTypingController.FnMode.smart.rawValue
     @State private var voiceEditor: VoiceActionBinding?
     @State private var voiceCopy: VoiceActionBinding?
     @State private var removingVoice: VoiceActionBinding?
@@ -28,19 +36,42 @@ struct ActionSettingsPage: View {
     @State private var notice: String?
     @State private var alert: ActionPageAlert?
     @State private var search = ""
+    @State private var hovered: String?
+    @State private var dropTarget: UUID?
+
+    private func createAction() {
+        router.createAction = true
+        router.task = .discover
+    }
 
     var body: some View {
         SettingsPage("我的动作") {
             HStack {
-                Text("动作").font(KOKType.control).foregroundStyle(KOKColor.inkSecondary)
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(KOKColor.inkMuted)
+                    TextField("搜索动作或描述", text: $search).textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("清空搜索")
+                    }
+                }.padding(.horizontal, 10).frame(width: 228, height: 31).settingsCard()
                 Spacer()
-                TextField("搜索我的动作", text: $search).textFieldStyle(.roundedBorder).frame(width: 175)
+                Button(action: createAction) { Label("创建动作", systemImage: "plus") }
+                    .buttonStyle(KOKPrimaryButtonStyle(height: 31))
                 Menu {
+                    Button(expanded ? "收起动作菜单设置" : "动作菜单设置") { expanded.toggle() }
+                    if store.manualOrder != nil {
+                        Button("恢复自动排序") {
+                            do { try store.restoreAutomaticOrder() }
+                            catch { showFailure(title: "无法恢复排序", error: error) }
+                        }
+                    }
+                    Divider()
                     Button("导入动作…") { importActions() }
                     Button("导出动作…") { exportActions() }.disabled(store.actions.isEmpty)
                 } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("导入与导出")
-            }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 12).padding(.bottom, 6)
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("动作菜单设置、排序和导入导出").help("更多动作设置")
+            }.padding(.top, 11).padding(.bottom, 3)
             if let issue = store.loadIssue ?? voices.issue { ActionInlineIssue(issue) }
             if let notice {
                 HStack {
@@ -49,19 +80,14 @@ struct ActionSettingsPage: View {
                     Button { self.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("关闭提示")
                 }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.vertical, 5)
             }
-            actionsSection
-            HStack {
-                Button { router.task = .discover } label: { Label("去「发现」添加或创建动作", systemImage: "plus") }
-                    .buttonStyle(KOKLinkButtonStyle())
-                Spacer()
-                Button("动作菜单设置") { expanded.toggle() }.buttonStyle(KOKLinkButtonStyle())
-            }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 16)
             if expanded {
-                SettingsRow("动作菜单", subtitle: "复制图片或选中文字、网址后，按快捷键或右键点菜单栏的 KoK。") {
+                SettingsSectionHeader("动作菜单")
+                SettingsCard { SettingsRow("快捷键", subtitle: "点按带入选区，长按到出现听写提示后说出问题。松开转写，确认后再发送。") {
                     ActionShortcutPicker(shortcut: paletteShortcutBinding)
-                }
+                } }
                 if let issue = hotKeys.paletteIssue { ActionInlineIssue(issue) }
             }
+            actionsSection
         }
         .onAppear {
             if let message = router.actionNotice {
@@ -81,7 +107,6 @@ struct ActionSettingsPage: View {
                 ShortcutActionRow(action: action, alternative: nil, titleOverride: "快捷键")
                 HStack {
                     if action == .chat { Button("提问服务") { selectedBuiltin = nil; router.tab = .models } }
-                    if action == .screenshot { Button("屏幕录制权限") { selectedBuiltin = nil; router.tab = .permissions } }
                     Spacer()
                     Button("完成") { selectedBuiltin = nil }.keyboardShortcut(.defaultAction)
                 }
@@ -161,25 +186,63 @@ struct ActionSettingsPage: View {
     private var actionsSection: some View {
         let actions = orderedActions.filter { PersonalSearch.matches(query: search, fields: [$0.name, $0.recipe]) }
         let voiceItems = voices.items.reversed().filter { PersonalSearch.matches(query: search, fields: [$0.name, $0.plan.summary]) }
-        let builtins = [HotKeyAction.translate, .screenshot, .chat, .speak].filter {
+        let builtins = HotKeyAction.primary.filter {
             PersonalSearch.matches(query: search, fields: [$0.title, $0.hint ?? "", builtinTitle($0)])
         }
-        let showInput = PersonalSearch.matches(query: search, fields: ["语音输入", "听写"])
-        return SettingsCard {
-            VStack(spacing: 0) {
-                if showInput {
-                    hubRow("语音输入", fnMode == VoiceTypingController.FnMode.hold.rawValue ? "按住说话，松开输入文字" : "按一次开始说话，再按一次输入文字", "waveform",
-                        enabled: Binding(get: { dictation.shortcut.isEnabled }, set: toggleDictation),
-                        open: { router.task = .voiceInput }) {
-                        VoiceShortcutRecorder()
-                    } more: { Button("语音输入设置") { router.task = .voiceInput } }
+        let readingMatch = !search.isEmpty && PersonalSearch.matches(query: search, fields: ["朗读选中文字", "系统语音"])
+        let showInput = PersonalSearch.matches(query: search, fields: ["语音输入与指令", "听写", "Fn", "语音指令"])
+        return VStack(alignment: .leading, spacing: 0) {
+            if showInput || !builtins.isEmpty {
+                SettingsSectionHeader("基础操作")
+                SettingsCard {
+                    if showInput {
+                        hubRow("语音输入与指令", VoiceTypingController.FnMode.resolve(fnMode, for: dictation.shortcut).detail, "waveform",
+                            enabled: Binding(get: { dictation.shortcut.isEnabled }, set: toggleDictation),
+                            open: { router.task = .voiceInput }) {
+                            VoiceShortcutRecorder()
+                        } more: { Button("语音设置") { router.task = .voiceInput } }
+                    }
+                    ForEach(builtins) { action in
+                        if showInput || action != builtins.first { SettingsRowDivider() }
+                        builtinRow(action)
+                    }
                 }
-                ForEach(builtins) { action in builtinRow(action) }
-                ForEach(voiceItems) { item in voiceRow(item) }
-                ForEach(actions) { action in actionRow(action) }
-                if !showInput && builtins.isEmpty && voiceItems.isEmpty && actions.isEmpty {
-                    SettingsNote("没有匹配的动作，换个词试试。")
+            }
+            if readingMatch {
+                Button("去「发现」设置朗读快捷键") {
+                    router.discoveryQuery = "朗读"
+                    router.task = .discover
+                }.buttonStyle(KOKLinkButtonStyle()).padding(.top, 12)
+            }
+            if !voiceItems.isEmpty || !actions.isEmpty || search.isEmpty {
+                SettingsSectionHeader("自定义动作", hint: actions.count > 1 ? "拖动调整顺序" : nil,
+                                      actionTitle: "浏览示例") { router.task = .discover }
+                SettingsCard {
+                    ForEach(voiceItems) { item in
+                        if item.id != voiceItems.first?.id { SettingsRowDivider() }
+                        voiceRow(item)
+                    }
+                    ForEach(actions) { action in
+                        if !voiceItems.isEmpty || action.id != actions.first?.id { SettingsRowDivider() }
+                        actionRow(action)
+                            .draggable(ActionDrag(id: action.id)) { Text(action.name).padding(8).settingsCard() }
+                            .dropDestination(for: ActionDrag.self) { items, _ in
+                                guard let item = items.first else { return false }
+                                return move(item.id, to: action.id)
+                            } isTargeted: { active in
+                                if active { dropTarget = action.id } else if dropTarget == action.id { dropTarget = nil }
+                            }
+                            .background(dropTarget == action.id ? KOKColor.pressedFill : Color.clear)
+                    }
+                    if voiceItems.isEmpty && actions.isEmpty {
+                        HStack(spacing: 12) {
+                            ActionLabel(title: "把常用要求存成动作", subtitle: "例如，把选中的消息改写成一条简短、礼貌的回复。", icon: "wand.and.stars")
+                            Button("用一句话创建", action: createAction).buttonStyle(KOKSubtleButtonStyle())
+                        }.padding(15)
+                    }
                 }
+            } else if !showInput && builtins.isEmpty && !readingMatch {
+                SettingsNote("没有匹配的动作，换个词试试。")
             }
         }
     }
@@ -196,12 +259,11 @@ struct ActionSettingsPage: View {
         switch action {
         case .translate: return "划词翻译"
         case .chat: return "选中提问"
-        case .screenshot: return "截图"
-        case .speak: return "朗读选中文字"
+        case .screenshot, .speak: return action.title
         }
     }
     private func builtinRow(_ action: HotKeyAction) -> some View {
-        let icon: [HotKeyAction: String] = [.translate: "character.book.closed", .screenshot: "viewfinder", .chat: "text.bubble", .speak: "speaker.wave.2"]
+        let icon: [HotKeyAction: String] = [.translate: "character.book.closed", .chat: "text.bubble"]
         let conflict = builtin.conflictedActions.contains(action)
         let hint = conflict ? "快捷键不可用，请点击右侧重新录制" : action.hint ?? "选中文字，按快捷键查看译文"
         let open: () -> Void = {
@@ -224,7 +286,6 @@ struct ActionSettingsPage: View {
         enabled: Binding<Bool>, open: @escaping () -> Void,
         @ViewBuilder key: () -> KeyView, @ViewBuilder more: () -> Options) -> some View {
         VStack(spacing: 0) {
-            SettingsRowDivider()
             HStack(spacing: 14) {
                 Button(action: open) { ActionLabel(title: title, subtitle: subtitle, icon: icon) }
                     .buttonStyle(.plain).opacity(enabled.wrappedValue ? 1 : 0.65)
@@ -232,8 +293,11 @@ struct ActionSettingsPage: View {
                 Toggle("启用「\(title)」", isOn: enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 Menu { more() } label: { Image(systemName: "ellipsis").frame(width: 24, height: 26) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多操作：\(title)")
-            }.padding(.horizontal, KOKSettings.rowPaddingH).frame(minHeight: 65)
+            }.padding(.horizontal, KOKSettings.rowPaddingH).frame(minHeight: 61)
         }
+        .background(hovered == title ? KOKColor.hoverFill : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+        .onHover { if $0 { hovered = title } else if hovered == title { hovered = nil } }
+        .help(subtitle)
     }
 
     private func voiceRow(_ item: VoiceActionBinding) -> some View {
@@ -259,15 +323,27 @@ struct ActionSettingsPage: View {
         }
     }
 
-    private var orderedActions: [KoKAction] {
-        store.actions.enumerated()
-            .sorted { lhs, rhs in
-                if lhs.element.isPinned != rhs.element.isPinned {
-                    return lhs.element.isPinned
-                }
-                return lhs.offset > rhs.offset
-            }
-            .map(\.element)
+    private var orderedActions: [KoKAction] { store.settingsOrder }
+
+    @discardableResult
+    private func move(_ id: UUID, to target: UUID) -> Bool {
+        do {
+            let moved = try store.move(id, to: target)
+            if moved { KOKAccessibility.announce("已调整动作顺序") }
+            else if id != target { notice = "只能在同一置顶分组中调整顺序。" }
+            return moved
+        } catch {
+            showFailure(title: "无法调整顺序", error: error)
+            return false
+        }
+    }
+
+    private func neighbor(_ action: KoKAction, delta: Int) -> UUID? {
+        let ordered = orderedActions
+        guard let index = ordered.firstIndex(where: { $0.id == action.id }),
+              ordered.indices.contains(index + delta),
+              ordered[index + delta].isPinned == action.isPinned else { return nil }
+        return ordered[index + delta].id
     }
 
     private func actionRow(_ action: KoKAction) -> some View {
@@ -286,6 +362,12 @@ struct ActionSettingsPage: View {
             Button("试运行") { trial = action }
             Button("编辑") { editAction(action) }
             Button(action.isPinned ? "取消置顶" : "置顶") { togglePinned(action) }
+            if let previous = neighbor(action, delta: -1) {
+                Button("上移") { move(action.id, to: previous) }
+            }
+            if let next = neighbor(action, delta: 1) {
+                Button("下移") { move(action.id, to: next) }
+            }
             Button("制作副本") { duplicateAction(action) }
             Button("导出这个动作…") { exportActions(only: action) }
             Divider()
@@ -629,7 +711,7 @@ struct ActionEditorSheet: View {
                     .padding(.top, 1)
                     .accessibilityHidden(true)
 
-                Text(context.action.tool?.guide ?? (local ? "文字选区 → 本机处理 → 预览结果" : "文字选区 → 当前提问服务 → 预览结果"))
+                Text(context.action.tool?.guide ?? (local ? "文字选区 → 本机处理 → 预览结果" : "文字或参考图 → 当前提问服务 → 预览结果"))
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -688,8 +770,11 @@ struct ActionEditorSheet: View {
             if shortcut != nil, context.action.tool?.needsImage == true {
                 SettingsNote("按下快捷键后在本机读取剪贴板上的图片。")
                     .padding(.horizontal, 12).padding(.bottom, 10)
+            } else if shortcut != nil, let guidance = draft.guidance {
+                SettingsNote(guidance == .screenshot ? "按快捷键框选屏幕，确认问题后再发给提问服务。" : "点按预览，长按可口述补充，松开转写，确认后再发送。")
+                    .padding(.horizontal, 12).padding(.bottom, 10)
             } else if shortcut != nil {
-                SettingsNote(local ? "按下快捷键后直接在本机处理已核实的选中文字。" : "按下快捷键时，已核实的选中文字和动作要求会直接发给当前提问服务。只想手动确认？请清除快捷键，改用动作菜单。")
+                SettingsNote(local ? "按下快捷键后直接在本机处理已核实的选中文字。" : "点按会直接发送已核实的选中文字。长按可口述补充，带图或口述时均需确认。")
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }
 
@@ -757,6 +842,7 @@ struct ActionEditorSheet: View {
             allowsReplacement: allowsReplacement
         )
         action.tool = context.action.tool
+        action.guidance = local ? nil : context.action.guidance
         action.localSteps = local && action.tool == nil ? steps : nil
         return action
     }

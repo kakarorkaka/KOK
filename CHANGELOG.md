@@ -4,6 +4,7 @@
 
 ## macOS 发布说明
 
+- [7.1](docs/release-notes-7.1.md)
 - [7.0](docs/release-notes-7.0.md)
 - [6.0](docs/release-notes-6.0.md)
 - [5.38](docs/release-notes-5.38.md)

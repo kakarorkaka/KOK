@@ -13,7 +13,7 @@ python3 -m http.server 8000 --directory website --bind 127.0.0.1
 
 ## 内容和版本
 
-- 首页介绍 Mac 和 Windows 的 7.0 正式版，演示界面取自 Mac。基础操作为语音输入与指令、划词翻译、选中提问。截图作为提问材料，优先展示微信、QQ 或系统工具复制一张截图后直接提问的用法。首屏是固定示例，不调用麦克风、剪贴板或 AI 服务。页面只用 HTML 和 CSS，兼容禁用脚本的 CSP，不加载第三方字体或分析服务。
+- 首页介绍 Mac 和 Windows 的 7.1 正式版，视频沿用 7.0 的 Mac 演示。基础操作为语音输入与指令、划词翻译、选中提问。截图作为提问材料，优先展示微信、QQ 或系统工具复制一张截图后直接提问的用法。首屏是固定示例，不调用麦克风、剪贴板或 AI 服务。页面只用 HTML 和 CSS，兼容禁用脚本的 CSP，不加载第三方字体或分析服务。
 - [下载区](index.html#download)与[专题页](landing/README.md)的 Mac 下载地址来自[正式版更新源](../docs/appcast.xml)。按[发布手册](../docs/release.md)发布后运行 `python3 scripts/release_info.py --write` 同步，并核对首屏、问答和下载区的版本说明。Windows 使用同一 GitHub Release 中的 x64 安装包和 ZIP，更新时核对标签、大小、系统要求及 scripts/check-public-pages.py 中的 Windows 版本号。
 - `assets/kok-70.css` 控制布局和首屏示例，`dawn-60*.webp`、`ridge.webp` 为原有山景插画。`assets/kok-starter-v1.json` 含 6 个可导入的动作，默认停用、不占快捷键。保留旧的 `demo.mp4` 供其他文档引用。
 

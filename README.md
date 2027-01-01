@@ -2,7 +2,9 @@
 
 **AI where you work.** 在手边的应用里选中内容，说出想做的事。KoK 可以把想法写回光标处，也可以参考你选的文字或图片起草回复。
 
-[下载 KoK 7.0 · DMG 11.0 MB](https://api.openvoice.top/updates/downloads/KoK-7.0.dmg) · [GitHub 备用下载](https://github.com/kakarorkaka/KOK/releases/tag/v7.0) · [Windows 7.0 安装包](https://github.com/kakarorkaka/KOK/releases/download/v7.0/KoK-7.0-Setup-x64.exe) · [English](README.en.md)
+[下载 KoK 7.1 · DMG 11.1 MB](https://api.openvoice.top/updates/downloads/KoK-7.1.dmg) · [GitHub 备用下载](https://github.com/kakarorkaka/KOK/releases/tag/v7.1) · [Windows 7.1 安装包](https://github.com/kakarorkaka/KOK/releases/download/v7.1/KoK-7.1-Setup-x64.exe) · [English](README.en.md)
+
+**7.1 听写更新**　说「周三，不对，周五开会」，标准整理会保留改口后的日期。部分常用短句在本机完成整理。[查看发布说明](docs/release-notes-7.1.md)
 
 ## 三项基础操作
 
@@ -14,7 +16,7 @@
 
 **截图后直接提问。** 启动 KoK 后，用微信、QQ 或系统截图工具复制一张截图到剪贴板，按提问键。KoK 优先带入刚复制的图片一次，无需再粘贴。也可以把鼠标停在一张图上，按住语音键说「这张图说明了什么？」。选不中时，在提问框点「框选补图」。请核对缩略图，带图提问需要支持图片的模型。
 
-7.0 新用户默认不占用 ⌥C 或 Alt+C。升级保留已经配置的截图快捷键，可在高级设置中调整。Mac 上的朗读可从「发现」按需启用。反复使用的要求可以保存为自己的动作，再决定是否绑定快捷键。
+新安装默认不占用 ⌥C 或 Alt+C。升级保留已经配置的截图快捷键，可在高级设置中调整。Mac 上的朗读可从「发现」按需启用。反复使用的要求可以保存为自己的动作，再决定是否绑定快捷键。
 
 [听写演示](website/assets/dictate-70.mp4) · [带图提问演示](website/assets/point-70.mp4) · [自定义动作演示](website/assets/action-70.mp4) · [使用示例](docs/7.0-preview.md) · [动作指南](docs/actions.md)
 
@@ -33,7 +35,7 @@
 ## 项目
 
 - [从源码运行与贡献](CONTRIBUTING.md) · [架构](docs/architecture.md) · [发布记录](CHANGELOG.md)
-- [Windows 使用说明](windows/README.md) · [Windows 免安装 ZIP](https://github.com/kakarorkaka/KOK/releases/download/v7.0/KoK-Windows-x64.zip)
+- [Windows 使用说明](windows/README.md) · [Windows 免安装 ZIP](https://github.com/kakarorkaka/KOK/releases/download/v7.1/KoK-Windows-x64.zip)
 - [反馈问题](https://github.com/kakarorkaka/KOK/issues/new/choose) · [私下报告安全问题](SECURITY.md)
 
 [MIT License](LICENSE)

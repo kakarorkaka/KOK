@@ -14,7 +14,7 @@ from release_info import read_release
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = ('README.md', 'README.en.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
          'SECURITY.md', 'docs/getting-started.md', 'docs/privacy.md', 'docs/actions.md',
-         'docs/7.0-preview.md', 'docs/release-notes-7.0.md',
+         'docs/7.0-preview.md', 'docs/release-notes-7.0.md', 'docs/release-notes-7.1.md',
          'docs/architecture.md', 'docs/release.md', 'website/index.html',
          'website/README.md', 'website/landing/README.md') + tuple(
              file.relative_to(ROOT).as_posix() for file in sorted((ROOT / 'website/landing').glob('*.html'))
@@ -81,7 +81,7 @@ def check(name, files, download_url):
         if page.downloads != [download_url] * expected:
             yield f'{name}: expected {expected} direct downloads of {download_url}'
     if name == 'website/index.html':
-        version = '7.0'  # Windows and macOS may ship separately.
+        version = '7.1'  # Windows and macOS may ship separately.
         assets = f'https://github.com/kakarorkaka/KOK/releases/download/v{version}'
         if page.windows_downloads != [f'{assets}/KoK-{version}-Setup-x64.exe']:
             yield f'{name}: expected the Windows x64 installer for the stable release'

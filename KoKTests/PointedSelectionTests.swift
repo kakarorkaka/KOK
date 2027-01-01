@@ -297,14 +297,19 @@ final class PointedSelectionTests: XCTestCase {
         board.clearContents()
         board.setData(try picture(.red).data, forType: .png)
         let first = board.changeCount
-        let writer = Task { @MainActor in
-            try await Task.sleep(for: .milliseconds(32))
-            board.clearContents()
-            board.setString("新的文字", forType: .string)
-        }
+        // Inject the replacement at the first recheck after polling begins.
+        // An independently scheduled timer can run after the reader on a busy CI host.
+        var checks = 0
         let result = await SelectionProvider.readActionCopy(on: board, firstVersion: first,
-            deadline: Date().addingTimeInterval(0.5), valid: { true })
-        try await writer.value
+            deadline: Date().addingTimeInterval(0.5), valid: {
+                checks += 1
+                if checks == 2 {
+                    board.clearContents()
+                    XCTAssertTrue(board.setString("新的文字", forType: .string))
+                }
+                return true
+            })
+        XCTAssertGreaterThanOrEqual(checks, 2)
         XCTAssertTrue(result.isEmpty)
         XCTAssertEqual(result.failure, .clipboardChanged)
         XCTAssertFalse(snapshot.restoreIfUnchanged(expected: first, to: board))

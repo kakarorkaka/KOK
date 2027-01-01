@@ -203,7 +203,7 @@
                                 <ComboBoxItem Content="正式 · 整理成书面表达"/>
                             </ComboBox>
                             <TextBlock Style="{StaticResource KoKHintText}" Margin="26,5,0,4"
-                                       Text="开启后，转写文字将发送到当前提问引擎，可能消耗额度。超时或检测到数字变化时保留原文。"/>
+                                       Text="简单短句可直接插入。需要整理时转写会发送至提问引擎，可能消耗额度。超时或校验失败时保留原文。"/>
                             <CheckBox x:Name="KeepDictationsBox"
                                       Content="在本机保留最近 100 条听写文字（不含提问和动作口述）" Margin="0,10,0,0"/>
                             <TextBlock Style="{StaticResource KoKHintText}" Margin="26,3,0,0"

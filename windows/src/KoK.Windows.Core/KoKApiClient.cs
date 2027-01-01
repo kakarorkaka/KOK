@@ -241,10 +241,21 @@ public sealed class KoKApiClient : IDisposable
     }
 
     /// <summary>Non-streaming completion, also used as the fallback for servers without SSE.</summary>
-    public async Task<string> CompleteAsync(
+    public Task<string> CompleteAsync(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CompleteCoreAsync(messages, config, cancellationToken, dictation: false);
+
+    internal Task<string> CompleteDictationAsync(
+        IReadOnlyList<ChatMessage> messages,
+        EngineConfig config,
+        CancellationToken cancellationToken) =>
+        CompleteCoreAsync(messages, config, cancellationToken, dictation: true);
+
+    private async Task<string> CompleteCoreAsync(
+        IReadOnlyList<ChatMessage> messages, EngineConfig config,
+        CancellationToken cancellationToken, bool dictation)
     {
         if (config.Type == EngineType.DeepL)
         {
@@ -255,9 +266,9 @@ public sealed class KoKApiClient : IDisposable
             throw KoKServiceException.MissingApiKey(config.Name);
         }
 
-        using var request = BuildRequest(messages, config, stream: false);
+        using var request = BuildRequest(messages, config, stream: false, dictation: dictation);
         var body = await SendAndReadAsync(request, config.Name, cancellationToken).ConfigureAwait(false);
-        var text = KoKStreamParser.ExtractCompleteText(body, config.Type);
+        var text = KoKStreamParser.ExtractCompleteText(body, config.Type, rejectTruncation: dictation);
         if (string.IsNullOrEmpty(text))
         {
             throw KoKServiceException.EmptyResponse(config.Name);
@@ -370,12 +381,12 @@ public sealed class KoKApiClient : IDisposable
     private HttpRequestMessage BuildRequest(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
-        bool stream)
+        bool stream, bool dictation = false)
     {
         return config.Type switch
         {
-            EngineType.OpenAICompatible => BuildOpenAIRequest(messages, config, stream),
-            EngineType.Gemini => BuildGeminiRequest(messages, config, stream),
+            EngineType.OpenAICompatible => BuildOpenAIRequest(messages, config, stream, dictation),
+            EngineType.Gemini => BuildGeminiRequest(messages, config, stream, dictation),
             _ => throw KoKServiceException.UnsupportedEngine(config.Name)
         };
     }
@@ -383,7 +394,7 @@ public sealed class KoKApiClient : IDisposable
     private static HttpRequestMessage BuildOpenAIRequest(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
-        bool stream)
+        bool stream, bool dictation)
     {
         if (!Uri.TryCreate(config.ApiUrl, UriKind.Absolute, out var uri))
         {
@@ -402,6 +413,15 @@ public sealed class KoKApiClient : IDisposable
                     : message.Content
             }).ToArray()
         };
+        if (dictation && (uri.Host.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase) ||
+            (config.Id == KoKBuiltinService.ModelId && config.ApiUrl == KoKBuiltinService.Endpoint)))
+        {
+            // Understands the same options as macOS. Do not send provider-specific
+            // fields to arbitrary OpenAI-compatible gateways or reasoning models.
+            payload["thinking"] = new { type = "disabled" };
+            payload["temperature"] = 0.2;
+            payload["top_p"] = 0.9;
+        }
         if (stream)
         {
             payload["stream"] = true;
@@ -420,7 +440,7 @@ public sealed class KoKApiClient : IDisposable
     private static HttpRequestMessage BuildGeminiRequest(
         IReadOnlyList<ChatMessage> messages,
         EngineConfig config,
-        bool stream)
+        bool stream, bool dictation)
     {
         var url = config.ApiUrl.Replace("{{MODEL}}", config.ModelName, StringComparison.Ordinal);
         url = stream
@@ -447,7 +467,7 @@ public sealed class KoKApiClient : IDisposable
             else if (message.Role == ChatRole.User)
             {
                 var parts = new List<object>();
-                if (!string.IsNullOrEmpty(systemText))
+                if (!dictation && !string.IsNullOrEmpty(systemText))
                 {
                     parts.Add(new Dictionary<string, object?> { ["text"] = systemText });
                     systemText = null;
@@ -471,6 +491,11 @@ public sealed class KoKApiClient : IDisposable
         }
 
         var payload = new Dictionary<string, object?> { ["contents"] = contents };
+        if (dictation && !string.IsNullOrEmpty(systemText))
+        {
+            payload["systemInstruction"] = new { parts = new[] { new { text = systemText } } };
+            payload["generationConfig"] = new { temperature = 0.2, topP = 0.9 };
+        }
         var request = new HttpRequestMessage(HttpMethod.Post, uri)
         {
             Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")

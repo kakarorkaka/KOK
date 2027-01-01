@@ -23,7 +23,7 @@ if (!$Compiler) {
 if (!(Test-Path -LiteralPath $Compiler)) { throw 'Install Inno Setup 6.3 or later and provide -Compiler.' }
 & $Compiler "/DPublishDir=$source" "/DPackageDir=$output" (Join-Path $PSScriptRoot '..\installer\KoK.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)." }
-$exe = Join-Path $output 'KoK-7.0-Setup-x64.exe'
+$exe = Join-Path $output 'KoK-7.1-Setup-x64.exe'
 $hash = Get-FileHash -LiteralPath $exe -Algorithm SHA256
 $hash.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($exe) | Set-Content -Encoding Ascii -LiteralPath ($exe + '.sha256')
 Write-Output $exe

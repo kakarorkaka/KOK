@@ -103,6 +103,13 @@ final class VoiceDictionaryStore: ObservableObject {
         return Glossary.matchingTerms(in: text, terms: terms, limit: Self.promptTermLimit)
     }
 
+    /// 仅听写允许识别器在英文单词中插入空格。和其它文本处理一样，
+    /// 本地先匹配，再把命中的词条放入本次请求。
+    func dictationTerms(matching text: String) -> [String] {
+        guard appliesToText else { return [] }
+        return Glossary.matchingDictationTerms(in: text, terms: terms, limit: Self.promptTermLimit)
+    }
+
     /// 仅在原文包含相关词条时才增加提示词。
     func promptBlock(matching text: String) -> String? {
         let selected = polishTerms(matching: text)
@@ -154,5 +161,28 @@ final class VoiceDictionaryStore: ObservableObject {
 
     private func save() {
         defaults.set(terms, forKey: Self.storageKey)
+    }
+}
+
+extension Glossary {
+    static func matchingDictationTerms(in text: String, terms: [String], limit: Int) -> [String] {
+        var selected = matchingTerms(in: text, terms: terms, limit: limit)
+        guard selected.count < limit, text.contains(" ") else { return selected }
+
+        // Load user profile → loadUserProfile。只合并 ASCII 空格，不越过换行、
+        // 标点或标识符边界，不推断同音词。精确命中的术语优先。
+        let lower = text.lowercased()
+        let compact = lower.replacingOccurrences(of: " ", with: "")
+        for term in terms where !selected.contains(term) {
+            guard (2...64).contains(term.count), term.allSatisfy({ $0.isASCII && $0.isLetter }),
+                  compact.contains(term.lowercased()) else { continue }
+            let spelling = term.lowercased().map(String.init).joined(separator: " *")
+            let pattern = #"(?<![a-z0-9_])"# + spelling + #"(?![a-z0-9_])"#
+            if lower.range(of: pattern, options: .regularExpression) != nil {
+                selected.append(term)
+                if selected.count == limit { break }
+            }
+        }
+        return selected
     }
 }

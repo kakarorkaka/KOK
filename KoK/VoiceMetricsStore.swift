@@ -19,6 +19,31 @@ enum VoiceDictationOutcome: String, Codable {
     case failed
 }
 
+/// 实时听写和文件评测共用同一口径。只保留固定标签，不把失败详情或转写传给账本。
+struct VoicePolishMetrics {
+    let route: String
+    let status: String
+    let repairAttempted: Bool?
+    let latency: TimeInterval
+    let usedAI: Bool
+    let aiApplied: Bool
+    var llmLatency: TimeInterval? { usedAI ? latency : nil }
+
+    init(
+        outcome: VoicePolishOutcome?,
+        resolution: VoiceRecoveryPolicy.Resolution,
+        direct: Bool,
+        latency: TimeInterval
+    ) {
+        usedAI = outcome?.localOnly != true
+        aiApplied = usedAI && resolution.aiApplied
+        route = usedAI ? (direct ? "direct" : "model") : "local"
+        status = resolution.fallback.map { VoiceRecoveryPolicy.fallbackLabel($0) } ?? "success"
+        repairAttempted = outcome?.repairAttempted
+        self.latency = latency
+    }
+}
+
 struct VoiceDictationMetric: Codable, Identifiable {
     let id: UUID
     let createdAt: Date
@@ -52,6 +77,11 @@ struct VoiceDictationMetric: Codable, Identifiable {
     var hudRequestLatency: TimeInterval?
     var recorderReadyLatency: TimeInterval?
     var finishFeedbackLatency: TimeInterval?
+    /// 本地整理也计时，但不计入 llmLatency。旧版本日志及未触发整理的记录没有这些字段。
+    var polishLatency: TimeInterval?
+    var polishRoute: String?
+    var polishStatus: String?
+    var polishRepairAttempted: Bool?
 }
 
 struct VoiceMetricsSummary {
@@ -70,6 +100,7 @@ struct VoiceMetricsSummary {
     let llmLatencyP50: TimeInterval?
     let totalLatencyP50: TimeInterval?
     let totalLatencyP95: TimeInterval?
+    let lastPolish: VoiceDictationMetric?
 }
 
 @MainActor
@@ -150,7 +181,8 @@ final class VoiceMetricsStore {
             sttLatencyP50: percentile(stt, 50),
             llmLatencyP50: percentile(llm, 50),
             totalLatencyP50: percentile(total, 50),
-            totalLatencyP95: percentile(total, 95)
+            totalLatencyP95: percentile(total, 95),
+            lastPolish: events.last { $0.polishRoute != nil && $0.polishLatency != nil }
         )
     }
 

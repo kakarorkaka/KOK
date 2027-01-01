@@ -34,6 +34,9 @@ private struct VoiceEvalRecord: Codable {
     let cleanupOutcome: String
     let cleanupError: String?
     let polishLevel: String?
+    let polishLatency: TimeInterval?
+    let polishRoute: String?
+    let polishStatus: String?
     let polishRepairAttempted: Bool?
     let rawGuardViolations: [String]?
     let finalGuardViolations: [String]?
@@ -41,6 +44,8 @@ private struct VoiceEvalRecord: Codable {
     let modelName: String?
     let disableThinking: Bool?
     let aiEnabled: Bool
+    let usedAI: Bool?
+    let aiApplied: Bool?
     let appToneEnabled: Bool
     let locale: String
     let sttBackend: String
@@ -161,7 +166,7 @@ enum VoiceEvaluationRunner {
             let audioURL = URL(fileURLWithPath: filePath)
             let audioDuration = Self.duration(of: audioURL)
 
-            let start = Date()
+            let start = ProcessInfo.processInfo.systemUptime
             var raw = ""
             var sttError: String?
             var recordSTTBackend = sttBackend
@@ -195,20 +200,19 @@ enum VoiceEvaluationRunner {
                 } catch {
                     sttError = error.localizedDescription
                 }
-                sttLatency = Date().timeIntervalSince(start)
+                sttLatency = ProcessInfo.processInfo.systemUptime - start
             }
 
             var finalText = raw
             var cleanupOutcome = "disabled"
             var cleanupError: String?
-            var llmLatency: TimeInterval?
+            var polish: VoicePolishMetrics?
             var promptChars: Int?
             var usage: LLMUsage?
             var modelName: String?
             var effectiveDisableThinking: Bool?
             var rawGuardViolations: [String]?
             var finalGuardViolations: [String]?
-            var repairAttempted: Bool?
 
             if let sttError {
                 cleanupOutcome = "sttError"
@@ -228,10 +232,9 @@ enum VoiceEvaluationRunner {
                         aiEnabled: aiEnabled, appToneEnabled: appToneEnabled,
                         locale: locale, sttBackend: recordSTTBackend,
                         audioDuration: audioDuration,
-                        sttLatency: sttLatency, llmLatency: nil,
+                        sttLatency: sttLatency, polish: nil,
                         promptChars: nil, usage: nil,
                         polishLevel: polishLevel.rawValue,
-                        repairAttempted: nil,
                         rawGuardViolations: nil,
                         finalGuardViolations: nil,
                         outputHandle: outputHandle, encoder: encoder
@@ -240,18 +243,9 @@ enum VoiceEvaluationRunner {
                     continue
                 }
 
-                modelName = config.modelName
-                effectiveDisableThinking = disableThinking
-                let terms = VoiceDictionaryStore.shared.polishTerms(matching: raw)
-                promptChars = VoicePolishPrompt.systemPrompt(
-                    appName: entry.targetApp,
-                    bundleIdentifier: nil,
-                    terms: terms,
-                    appToneEnabled: appToneEnabled,
-                    level: polishLevel
-                ).count
-
-                let llmStart = Date()
+                let terms = VoiceDictionaryStore.shared.dictationTerms(matching: raw)
+                let direct = VoicePolishRoute.isDirect(config: config)
+                let polishStart = ProcessInfo.processInfo.systemUptime
                 let outcome = await VoicePolishFlow.run(
                     raw: raw,
                     context: VoicePolishContext(
@@ -265,18 +259,32 @@ enum VoiceEvaluationRunner {
                     disableThinking: disableThinking,
                     timeout: timeout
                 )
-                llmLatency = Date().timeIntervalSince(llmStart)
-                usage = outcome.usage
+                let latency = ProcessInfo.processInfo.systemUptime - polishStart
+                let resolution = VoiceRecoveryPolicy.resolve(raw: raw, outcome: outcome)
+                let metrics = VoicePolishMetrics(
+                    outcome: outcome, resolution: resolution, direct: direct, latency: latency
+                )
+                polish = metrics
+                if metrics.usedAI {
+                    modelName = config.modelName
+                    effectiveDisableThinking = disableThinking
+                    usage = outcome.usage
+                    promptChars = VoicePolishPrompt.systemPrompt(
+                        appName: entry.targetApp,
+                        bundleIdentifier: nil,
+                        terms: terms,
+                        appToneEnabled: appToneEnabled,
+                        level: polishLevel
+                    ).count
+                }
                 rawGuardViolations = outcome.initialViolations.map(\.repairDescription)
                 finalGuardViolations = outcome.finalViolations.map(\.repairDescription)
-                repairAttempted = outcome.repairAttempted
 
-                if let polished = outcome.text, !polished.isEmpty {
-                    finalText = polished
+                finalText = resolution.text
+                if resolution.usedPolishedText {
                     cleanupOutcome = "success"
                     cleanupError = nil
                 } else {
-                    finalText = raw
                     switch outcome.failure {
                     case .timeout:
                         cleanupOutcome = "timeout"
@@ -309,15 +317,14 @@ enum VoiceEvaluationRunner {
                 aiEnabled: aiEnabled, appToneEnabled: appToneEnabled,
                 locale: locale, sttBackend: recordSTTBackend,
                 audioDuration: audioDuration,
-                sttLatency: sttLatency, llmLatency: llmLatency,
+                sttLatency: sttLatency, polish: polish,
                 promptChars: promptChars, usage: usage,
                 polishLevel: polishLevel.rawValue,
-                repairAttempted: repairAttempted,
                 rawGuardViolations: rawGuardViolations,
                 finalGuardViolations: finalGuardViolations,
                 outputHandle: outputHandle, encoder: encoder
             )
-            print("\(entry.id): duration=\(String(format: "%.1f", audioDuration ?? 0))s rawChars=\(raw.count) cleanup=\(cleanupOutcome) finalChars=\(finalText.count) level=\(polishLevel.rawValue) stt=\(String(format: "%.2f", sttLatency))s llm=\(llmLatency.map { String(format: "%.2f", $0) } ?? "-")s")
+            print("\(entry.id): duration=\(String(format: "%.1f", audioDuration ?? 0))s rawChars=\(raw.count) cleanup=\(cleanupOutcome) finalChars=\(finalText.count) level=\(polishLevel.rawValue) stt=\(String(format: "%.2f", sttLatency))s route=\(polish?.route ?? "-") llm=\(polish?.llmLatency.map { String(format: "%.2fs", $0) } ?? "-")")
         }
 
         print("eval done, output=\(outputURL.path)")
@@ -341,11 +348,10 @@ enum VoiceEvaluationRunner {
         sttBackend: String,
         audioDuration: TimeInterval?,
         sttLatency: TimeInterval,
-        llmLatency: TimeInterval?,
+        polish: VoicePolishMetrics?,
         promptChars: Int?,
         usage: LLMUsage?,
         polishLevel: String?,
-        repairAttempted: Bool?,
         rawGuardViolations: [String]?,
         finalGuardViolations: [String]?,
         outputHandle: FileHandle,
@@ -361,19 +367,24 @@ enum VoiceEvaluationRunner {
             cleanupOutcome: outcome,
             cleanupError: error,
             polishLevel: polishLevel,
-            polishRepairAttempted: repairAttempted,
+            polishLatency: polish?.latency,
+            polishRoute: polish?.route,
+            polishStatus: polish?.status,
+            polishRepairAttempted: polish?.repairAttempted,
             rawGuardViolations: rawGuardViolations,
             finalGuardViolations: finalGuardViolations,
             modelName: modelName,
             disableThinking: disableThinking,
             aiEnabled: aiEnabled,
+            usedAI: polish?.usedAI ?? false,
+            aiApplied: polish?.aiApplied ?? false,
             appToneEnabled: appToneEnabled,
             locale: locale,
             sttBackend: sttBackend,
             audioDuration: audioDuration,
             sttLatency: sttLatency,
-            llmLatency: llmLatency,
-            totalLatency: sttLatency + (llmLatency ?? 0),
+            llmLatency: polish?.llmLatency,
+            totalLatency: sttLatency + (polish?.latency ?? 0),
             promptChars: promptChars,
             inputTokens: usage?.inputTokens,
             outputTokens: usage?.outputTokens,

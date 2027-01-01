@@ -34,6 +34,7 @@ struct VoicePolishOutcome {
     let finalViolations: [VoicePolishViolation]
     let repairAttempted: Bool
     let failure: VoicePolishFailure?
+    var localOnly = false
 }
 
 @MainActor
@@ -58,7 +59,8 @@ struct LiveVoicePolishClient: VoicePolishCompleting {
             using: config,
             disableThinking: disableThinking,
             temperature: VoicePolishFlow.temperature,
-            topP: VoicePolishFlow.topP
+            topP: VoicePolishFlow.topP,
+            forVoicePolish: true
         )
     }
 }
@@ -69,7 +71,7 @@ enum VoicePolishFlow {
     static let temperature: Double = 0.2
     static let topP: Double = 0.9
 
-    /// 一次重写至少需要这么多剩余预算；否则直接退回原文，避免拖到超时。
+    /// 预留至少一次首稿的耗时给重写，剩余时间不足就保留原文。
     private static let minimumRepairBudget: TimeInterval = 1.0
 
     static func run(
@@ -80,7 +82,15 @@ enum VoicePolishFlow {
         timeout: TimeInterval,
         client: VoicePolishCompleting? = nil
     ) async -> VoicePolishOutcome {
-        let started = Date()
+        guard !Task.isCancelled else {
+            return VoicePolishOutcome(text: nil, usage: nil, initialViolations: [], finalViolations: [],
+                                      repairAttempted: false, failure: .error("cancelled"))
+        }
+        if let reply = VoicePolishSource.localReply(raw, context: context) {
+            return VoicePolishOutcome(text: reply, usage: nil, initialViolations: [], finalViolations: [],
+                                      repairAttempted: false, failure: nil, localOnly: true)
+        }
+        let started = ProcessInfo.processInfo.systemUptime
         let resolvedClient = client ?? LiveVoicePolishClient()
 
         let primaryMessages = VoicePolishPrompt.messages(
@@ -119,7 +129,7 @@ enum VoicePolishFlow {
                 failure: .error(message)
             )
         case .success(let completion):
-            let draft = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draft = VoicePolishSource.draft(completion.text, raw: raw)
             guard !draft.isEmpty else {
                 return VoicePolishOutcome(
                     text: nil,
@@ -148,9 +158,9 @@ enum VoicePolishFlow {
                 )
             }
 
-            let elapsed = Date().timeIntervalSince(started)
+            let elapsed = ProcessInfo.processInfo.systemUptime - started
             let remaining = timeout - elapsed
-            guard remaining >= minimumRepairBudget else {
+            guard !Task.isCancelled, remaining >= max(minimumRepairBudget, elapsed) else {
                 return VoicePolishOutcome(
                     text: nil,
                     usage: completion.usage,
@@ -181,8 +191,7 @@ enum VoicePolishFlow {
 
             switch repair {
             case .success(let repairedCompletion):
-                let repairedText = repairedCompletion.text
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let repairedText = VoicePolishSource.draft(repairedCompletion.text, raw: raw)
                 let usage = addUsage(completion.usage, repairedCompletion.usage)
                 guard !repairedText.isEmpty else {
                     return VoicePolishOutcome(
@@ -252,6 +261,7 @@ enum VoicePolishFlow {
         return await withTaskGroup(of: Attempt.self) { group in
             group.addTask { @MainActor in
                 do {
+                    try Task.checkCancellation()
                     let completion = try await client.complete(
                         messages: messages,
                         using: config,

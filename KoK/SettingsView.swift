@@ -147,8 +147,8 @@ private struct SettingsSidebar: View {
     @FocusState private var focusedEntry: SettingsSidebarEntry?
 
     private var version: String {
-        guard !KoKStorage.isTesting else { return "7.0" }
-        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "7.0"
+        guard !KoKStorage.isTesting else { return "7.1" }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "7.1"
     }
 
     private var entries: [SettingsSidebarEntry] {

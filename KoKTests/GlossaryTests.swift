@@ -86,6 +86,24 @@ final class GlossaryTests: XCTestCase {
         XCTAssertEqual(store.polishTerms(matching: "C++ 和 C++"), ["C++"])
     }
 
+    func testOnlyDictationCanMatchSeparatedEnglishWords() async {
+        store.replaceAll(["DeepSeek", "loadUserProfile", "Fn", "InternalOnly", "张三"])
+        let transcript = "用 deep  Seek 处理 Load User profile，再试 FN。"
+        XCTAssertEqual(store.polishTerms(matching: transcript), ["Fn"])
+        XCTAssertEqual(store.dictationTerms(matching: transcript), ["Fn", "DeepSeek", "loadUserProfile"])
+        for text in ["Deep, Seek", "Deep\nSeek", "Deep. Seek", "xDeep Seek", "_deep seek",
+                     "Deep SeekX", "Deep Seek_v2", "Deep Seek1", "Deep Sea", "张 三"] {
+            XCTAssertTrue(store.dictationTerms(matching: text).isEmpty, text)
+        }
+        store.appliesToText = false
+        XCTAssertTrue(store.dictationTerms(matching: transcript).isEmpty)
+    }
+
+    func testDictationTermLimitGivesPriorityToExactSpellings() async {
+        XCTAssertEqual(Glossary.matchingDictationTerms(in: "deep seek, load user profile, JSON",
+            terms: ["DeepSeek", "loadUserProfile", "JSON"], limit: 2), ["JSON", "DeepSeek"])
+    }
+
     func testSpeechHintsRequireIndependentConsentAndAreBounded() async {
         store.replaceAll((0..<40).map { "Hint\($0)" })
         XCTAssertTrue(store.contextualStrings().isEmpty)

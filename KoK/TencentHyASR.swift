@@ -14,6 +14,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import Synchronization
 
 // MARK: - 设置
 
@@ -349,24 +350,97 @@ struct TencentHyASRTranscriptAccumulator: Equatable {
     }
 }
 
+// MARK: - 有序发送
+
+/// tap 收到的音频必须先入队，不能把每帧各自派发到主线程，松手时队尾可能还没执行。
+/// 只在本地转换、入队和封口时同步。分包与网络等待由唯一的发送任务负责。
+nonisolated final class TencentHyASRAudioQueue: Sendable {
+    enum Packet: Equatable, Sendable {
+        case audio(Data)
+        case end
+    }
+
+    private enum State { case recording, finished, cancelled }
+    private let state = Mutex(State.recording)
+    private let pcm = AsyncStream<Data>.makeStream()
+
+    func append(_ convert: () -> Data?) {
+        state.withLock { state in
+            guard state == .recording, let data = convert(), !data.isEmpty else { return }
+            pcm.continuation.yield(data)
+        }
+    }
+
+    func finish() {
+        state.withLock { state in
+            guard state == .recording else { return }
+            state = .finished
+            pcm.continuation.finish()
+        }
+    }
+
+    func cancel() {
+        state.withLock { state in
+            state = .cancelled
+            pcm.continuation.finish()
+        }
+    }
+
+    private var canSend: Bool {
+        !Task.isCancelled && state.withLock { $0 != .cancelled }
+    }
+
+    func drain(_ send: (Packet) async throws -> Void) async rethrows {
+        let packetBytes = 6400 // 200 ms × 16 kHz × 16 bit，单声道
+        var pending = Data()
+        for await data in pcm.stream {
+            guard canSend else { return }
+            pending.append(data)
+            while pending.count >= packetBytes {
+                guard canSend else { return }
+                try await send(.audio(pending.prefix(packetBytes)))
+                pending.removeFirst(packetBytes)
+            }
+        }
+        guard canSend else { return }
+        if !pending.isEmpty { try await send(.audio(pending)) }
+        guard canSend else { return }
+        try await send(.end)
+    }
+}
+
+/// final 可能早于 finish 到达。已经完成的流可直接返回，等待中的流由服务端消息即时唤醒。
+@MainActor
+final class TencentHyASRCompletion {
+    private let signal = AsyncStream<Void>.makeStream()
+    private(set) var isDone = false
+
+    func complete() {
+        isDone = true
+        signal.continuation.finish()
+    }
+
+    func wait(seconds: TimeInterval) async {
+        guard !isDone else { return }
+        _ = await VoiceRecoveryPolicy.runWithDeadline(seconds: seconds) { [stream = signal.stream] in
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+    }
+}
+
 // MARK: - 实时会话
 
 @MainActor
 final class TencentHyASRLiveSession {
-    private struct Outbound: Sendable {
-        let data: Data?
-        let text: String?
-    }
-
     private let engine = AVAudioEngine()
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var outboundTask: Task<Void, Never>?
-    private var outboundContinuation: AsyncStream<Outbound>.Continuation?
+    private var audio = TencentHyASRAudioQueue()
+    private var completion = TencentHyASRCompletion()
     private var isTapInstalled = false
     private var isFinishing = false
-    private var finalReceived = false
-    private var pendingPCM = Data()
     private var accumulator = TencentHyASRTranscriptAccumulator()
     private var transcript = ""
     private var lastLevelPublish = Date.distantPast
@@ -389,8 +463,8 @@ final class TencentHyASRLiveSession {
         self.onError = onError
         accumulator.reset()
         transcript = ""
-        pendingPCM = Data()
-        finalReceived = false
+        audio = TencentHyASRAudioQueue()
+        completion = TencentHyASRCompletion()
         isFinishing = false
         handshakeTimedOut = false
         currentLevel = 0
@@ -429,15 +503,12 @@ final class TencentHyASRLiveSession {
             cleanup()
             throw TencentHyASRError.noInputDevice
         }
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: currentFormat) { [weak self] buffer, _ in
-            if let pcm = converter.convert(buffer) {
-                Task { @MainActor [weak self] in
-                    self?.accept(pcm: pcm)
-                }
-            }
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: currentFormat) { @Sendable [weak self, audio] buffer, _ in
+            audio.append { converter.convert(buffer) }
             let level = VoiceInputService.level(from: buffer)
             Task { @MainActor [weak self] in
-                self?.publishLevel(level)
+                guard let self, self.isTapInstalled, self.audio === audio else { return }
+                self.publishLevel(level)
             }
         }
         isTapInstalled = true
@@ -456,22 +527,14 @@ final class TencentHyASRLiveSession {
 
     /// 松手：把不足 200ms 的尾巴也发掉，发 end，等 final。最多等 3 秒。
     func finish() async -> String {
+        guard !Task.isCancelled else { cancel(); return "" }
         guard !isFinishing else { return transcript }
         isFinishing = true
         stopAudio()
-        if !pendingPCM.isEmpty {
-            outboundContinuation?.yield(Outbound(data: pendingPCM, text: nil))
-            pendingPCM = Data()
-        }
-        outboundContinuation?.yield(Outbound(data: nil, text: "{\"type\":\"end\"}"))
-        outboundContinuation?.finish()
-
-        let deadline = Date().addingTimeInterval(3)
-        while !finalReceived, !Task.isCancelled, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        audio.finish()
+        await completion.wait(seconds: 3)
         guard !Task.isCancelled else { cancel(); return "" }
-        if !finalReceived {
+        if !completion.isDone {
             onError?("腾讯云语音识别收尾超时，已使用已经收到的文字")
         }
 
@@ -483,28 +546,16 @@ final class TencentHyASRLiveSession {
 
     func cancel() {
         isFinishing = true
-        finalReceived = true
+        completion.complete()
+        transcript = ""
         onTranscript = nil
         onAudioLevel = nil
         onError = nil
-        stopAudio()
-        outboundContinuation?.finish()
-        outboundTask?.cancel()
-        receiveTask?.cancel()
         close()
+        stopAudio()
     }
 
     // MARK: 音频
-
-    private func accept(pcm: Data) {
-        guard !isFinishing else { return }
-        pendingPCM.append(pcm)
-        while pendingPCM.count >= 6400 {
-            let chunk = pendingPCM.prefix(6400)
-            pendingPCM.removeFirst(6400)
-            outboundContinuation?.yield(Outbound(data: Data(chunk), text: nil))
-        }
-    }
 
     private func publishLevel(_ level: CGFloat) {
         let now = Date()
@@ -529,20 +580,17 @@ final class TencentHyASRLiveSession {
     // MARK: 网络
 
     private func startOutbound(_ socket: URLSessionWebSocketTask) {
-        let (stream, continuation) = AsyncStream<Outbound>.makeStream()
-        outboundContinuation = continuation
-        outboundTask = Task { @MainActor [weak self] in
-            for await item in stream {
-                do {
-                    if let data = item.data {
-                        try await socket.send(.data(data))
-                    } else if let text = item.text {
-                        try await socket.send(.string(text))
+        outboundTask = Task.detached(priority: .userInitiated) { [weak self, audio] in
+            do {
+                try await audio.drain { packet in
+                    switch packet {
+                    case .audio(let data): try await socket.send(.data(data))
+                    case .end: try await socket.send(.string("{\"type\":\"end\"}"))
                     }
-                } catch {
-                    self?.fail("发送音频到腾讯云失败：\(error.localizedDescription)")
-                    break
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await self?.fail("发送音频到腾讯云失败：\(error.localizedDescription)")
             }
         }
     }
@@ -569,17 +617,18 @@ final class TencentHyASRLiveSession {
     }
 
     private func receiveLoop() async {
-        while !Task.isCancelled, !finalReceived {
+        while !Task.isCancelled, !completion.isDone {
             guard let socket else { return }
             let message: URLSessionWebSocketTask.Message
             do {
                 message = try await socket.receive()
             } catch {
-                if !Task.isCancelled, !finalReceived {
+                if !Task.isCancelled, !completion.isDone {
                     fail("腾讯云语音识别连接中断：\(error.localizedDescription)")
                 }
                 return
             }
+            guard !Task.isCancelled else { return }
             guard case .string(let text) = message else { continue }
             handleServerMessage(text)
         }
@@ -608,46 +657,39 @@ final class TencentHyASRLiveSession {
         }
 
         if (object["final"] as? NSNumber)?.intValue == 1 {
-            finalReceived = true
+            completion.complete()
         }
     }
 
     private func fail(_ message: String) {
-        guard !finalReceived else { return }
-        finalReceived = true
+        guard !Task.isCancelled, !completion.isDone else { return }
+        completion.complete()
         onError?(message)
         // 已经无法拿到后续识别结果，及时释放麦克风并保留此前的转写。
         stopAudio()
         close()
     }
 
-    private func close() {
+    private func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure) {
         receiveTask?.cancel()
         receiveTask = nil
         outboundTask?.cancel()
         outboundTask = nil
-        outboundContinuation = nil
-        socket?.cancel(with: .normalClosure, reason: nil)
+        audio.cancel()
+        socket?.cancel(with: code, reason: nil)
         socket = nil
     }
 
     private func cleanup() {
+        close(code: .goingAway)
         stopAudio()
-        outboundContinuation?.finish()
-        outboundTask?.cancel()
-        outboundTask = nil
-        receiveTask?.cancel()
-        receiveTask = nil
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-        outboundContinuation = nil
     }
 }
 
 // MARK: - PCM 转换
 
 /// 输入：麦克风的任意采样率 PCM；输出：腾讯云要求的 16k、16bit、单声道、小端。
-final class TencentHyASRPCM16Converter: @unchecked Sendable {
+nonisolated final class TencentHyASRPCM16Converter: @unchecked Sendable {
     private let targetFormat: AVAudioFormat?
     private var converter: AVAudioConverter?
     private var converterInputFormat: AVAudioFormat?
@@ -676,16 +718,18 @@ final class TencentHyASRPCM16Converter: @unchecked Sendable {
 
         var nsError: NSError?
         var offset: AVAudioFrameCount = 0
+        // AVAudioConverter 同步回调取样；输入只在本次 tap 内只读，不跨任务持有。
+        nonisolated(unsafe) let source = buffer
         let status = converter.convert(to: output, error: &nsError) { requested, statusPointer in
             // AVAudioConverter 不会一次吃完整块（实测 48k→16k 会先要 4096 帧，
             // 再要 752 帧）；必须按它要的帧数切一块给它，否则尾部的帧会被丢掉。
-            let remaining = buffer.frameLength - offset
+            let remaining = source.frameLength - offset
             if remaining <= 0 {
                 statusPointer.pointee = .noDataNow
                 return nil
             }
             let count = min(requested, remaining)
-            guard let chunk = Self.copySlice(from: buffer, offset: offset, count: count) else {
+            guard let chunk = Self.copySlice(from: source, offset: offset, count: count) else {
                 statusPointer.pointee = .noDataNow
                 return nil
             }

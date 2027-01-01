@@ -209,8 +209,11 @@ nonisolated final class ModelSessionPool {
     }
 }
 
-class LLMClient {
-    
+final class LLMClient {
+    // 实例没有需要在主线程释放的资源。避免 Swift 6.3 在同步上下文中
+    // 为隐式 isolated deinit 调用 swift_task_deinitOnExecutor 导致释放崩溃。
+    nonisolated deinit {}
+
     /// 专用会话，给请求加上明确的超时。
     ///
     /// 之前用 `URLSession.shared`（默认 `timeoutIntervalForRequest = 60`）：
@@ -221,6 +224,7 @@ class LLMClient {
     /// 重置时才能一次把死连接清干净（看门狗中止后必须这样做，
     /// 否则下一次请求还会复用那条已经死掉的连接，永远「不返回结果」）。
     private static let pool = ModelSessionPool(make: LLMClient.makeSession)
+    private static let polishPool = ModelSessionPool(make: VoicePolishRoute.makeSession)
 
     #if DEBUG
     /// 合成响应的端到端测试专用；发布版始终使用原连接池。
@@ -351,24 +355,25 @@ class LLMClient {
     }
 
     /// 语音整理用：保留 provider 返回的 usage，便于本地核算 token 成本。
-    /// `disableThinking` 只对 DeepSeek 官方接口生效；其他 provider 不会被塞不认识字段。
+    /// `disableThinking` 只对内置与 DeepSeek 官方接口生效；其他 provider 不会被塞不认识字段。
     func completeWithUsage(
         messages: [ChatMessage],
         using config: EngineConfig,
         disableThinking: Bool = false,
         temperature: Double? = nil,
-        topP: Double? = nil
+        topP: Double? = nil,
+        forVoicePolish: Bool = false
     ) async throws -> LLMCompletion {
         try await ServiceRequest.tracked(using: config) {
             try await self.requestCompletion(messages: messages, using: config, disableThinking: disableThinking,
-                                             temperature: temperature, topP: topP)
+                                             temperature: temperature, topP: topP, forVoicePolish: forVoicePolish)
         }
     }
 
     private func requestCompletion(
         messages: [ChatMessage], using config: EngineConfig,
         disableThinking: Bool = false, temperature: Double? = nil, topP: Double? = nil,
-        strict: Bool = false
+        strict: Bool = false, forVoicePolish: Bool = false
     ) async throws -> LLMCompletion {
         let apiKey = config.resolvedAPIKey
         guard !apiKey.isEmpty else { throw ServiceError.missingAPIKey(config.name) }
@@ -384,11 +389,12 @@ class LLMClient {
                 temperature: temperature,
                 topP: topP
             )
-            let data = try await send(request, engine: config.name)
+            let direct = forVoicePolish && VoicePolishRoute.isDirect(config: config)
+            let data = try await send(request, engine: config.name, directPolish: direct)
             if strict {
                 return LLMCompletion(text: try Self.actionCompletionText(data, type: .openAICompatible, engine: config.name), usage: nil)
             }
-            return try parseOpenAI(data, engine: config.name)
+            return try parseOpenAI(data, engine: config.name, forVoicePolish: forVoicePolish)
             
         case .gemini:
             let request = try makeGeminiRequest(
@@ -403,7 +409,7 @@ class LLMClient {
             if strict {
                 return LLMCompletion(text: try Self.actionCompletionText(data, type: .gemini, engine: config.name), usage: nil)
             }
-            return try parseGemini(data, engine: config.name)
+            return try parseGemini(data, engine: config.name, forVoicePolish: forVoicePolish)
             
         case .deepL:
             throw ServiceError.unsupportedEngine(config.name)
@@ -989,17 +995,24 @@ class LLMClient {
         }
     }
     
-    private func send(_ request: URLRequest, engine: String) async throws -> Data {
+    private func send(_ request: URLRequest, engine: String, directPolish: Bool = false) async throws -> Data {
+        func transport() -> URLSession {
+            #if DEBUG
+            if let testTransport { return testTransport }
+            #endif
+            return directPolish ? Self.polishPool.current : session
+        }
+        try Task.checkCancellation()
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await transport().data(for: request)
         } catch {
             // 死连接：换新会话重试一次
             try Task.checkCancellation()
             guard Self.isStaleConnectionError(error) else { throw error }
-            resetSession()
-            (data, response) = try await session.data(for: request)
+            if directPolish { Self.polishPool.rotate() } else { resetSession() }
+            (data, response) = try await transport().data(for: request)
         }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             let body = String(data: data, encoding: .utf8) ?? ""
@@ -1009,11 +1022,15 @@ class LLMClient {
         return data
     }
     
-    private func parseOpenAI(_ data: Data, engine: String) throws -> LLMCompletion {
+    func parseOpenAI(_ data: Data, engine: String, forVoicePolish: Bool = false) throws -> LLMCompletion {
         struct Response: Decodable {
             struct Choice: Decodable {
-                struct Message: Decodable { let content: String? }
+                struct Message: Decodable {
+                    let content: String?
+                    let refusal: String?
+                }
                 let message: Message?
+                let finish_reason: String?
             }
             struct Usage: Decodable {
                 struct PromptDetails: Decodable {
@@ -1032,6 +1049,10 @@ class LLMClient {
             let usage: Usage?
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
+        if forVoicePolish, let choice = decoded.choices?.first {
+            if let reason = choice.finish_reason { try Self.validateOpenAIFinishReason(reason, engine: engine) }
+            if choice.message?.refusal?.isEmpty == false { throw Self.actionStreamFiltered(engine) }
+        }
         guard let text = decoded.choices?.first?.message?.content, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ServiceError.emptyResponse(engine)
         }
@@ -1053,14 +1074,14 @@ class LLMClient {
         return LLMCompletion(text: text, usage: usage)
     }
     
-    private func parseGemini(_ data: Data, engine: String) throws -> LLMCompletion {
+    func parseGemini(_ data: Data, engine: String, forVoicePolish: Bool = false) throws -> LLMCompletion {
         struct Response: Decodable {
             struct Candidate: Decodable {
                 struct Content: Decodable {
-                    struct Part: Decodable { let text: String? }
-                    let parts: [Part]?
+                    let parts: [ActionTextPart]?
                 }
                 let content: Content?
+                let finishReason: String?
             }
             struct UsageMetadata: Decodable {
                 let promptTokenCount: Int?
@@ -1068,11 +1089,20 @@ class LLMClient {
                 let cachedContentTokenCount: Int?
                 let thoughtsTokenCount: Int?
             }
+            struct Feedback: Decodable { let blockReason: String? }
+            let promptFeedback: Feedback?
             let candidates: [Candidate]?
             let usageMetadata: UsageMetadata?
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
-        guard let text = decoded.candidates?.first?.content?.parts?.first?.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let first = decoded.candidates?.first
+        if forVoicePolish {
+            if decoded.promptFeedback?.blockReason?.isEmpty == false { throw Self.actionStreamFiltered(engine) }
+            if let reason = first?.finishReason { try Self.validateGeminiFinishReason(reason, engine: engine) }
+        }
+        let parts = first?.content?.parts
+        let answer = forVoicePolish ? parts?.map(\.answer).joined() : parts?.first?.text
+        guard let text = answer, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ServiceError.emptyResponse(engine)
         }
 

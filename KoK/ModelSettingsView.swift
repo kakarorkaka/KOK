@@ -264,6 +264,7 @@ struct VoiceBehaviorCard: View {
     @AppStorage("voice_typing_polish") private var voiceTypingPolish = true
     @AppStorage("voice_typing_app_tone") private var voiceTypingAppTone = true
     @AppStorage("voice_typing_disable_thinking") private var disableThinking = true
+    @AppStorage(VoicePolishRoute.defaultsKey) private var directPolish = false
     @AppStorage(VoicePolishLevel.defaultsKey) private var polishLevelRaw = VoicePolishLevel.standard.rawValue
 
     @ObservedObject private var voiceShortcuts = VoiceShortcutManager.shared
@@ -336,8 +337,14 @@ struct VoiceBehaviorCard: View {
                     DisclosureGroup("更多整理选项") {
                         SettingsToggleRow(
                             "整理时关闭思考模式",
-                            subtitle: "仅限 DeepSeek 官方接口",
+                            subtitle: "仅限 KoK 内置与 DeepSeek 官方接口",
                             isOn: $disableThinking
+                        )
+                        SettingsRowDivider()
+                        SettingsToggleRow(
+                            "内置语音整理直连",
+                            subtitle: "仅整理文字时直连 KoK 官方服务，跳过系统代理。若网络要求使用代理，请关闭。",
+                            isOn: $directPolish
                         )
                     }
                     .font(KOKType.label).padding(.horizontal, KOKSettings.rowPaddingH).padding(.vertical, 10)

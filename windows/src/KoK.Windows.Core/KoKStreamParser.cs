@@ -155,7 +155,7 @@ public static class KoKStreamParser
         }
     }
 
-    private static string? ExtractGeminiText(JsonElement root)
+    private static string? ExtractGeminiText(JsonElement root, bool omitThoughts = false)
     {
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("candidates", out var candidates)
@@ -176,6 +176,7 @@ public static class KoKStreamParser
 
         var text = string.Concat(parts.EnumerateArray()
             .Where(part => part.ValueKind == JsonValueKind.Object
+                           && !(omitThoughts && part.TryGetProperty("thought", out var thought) && thought.ValueKind == JsonValueKind.True)
                            && part.TryGetProperty("text", out var value)
                            && value.ValueKind == JsonValueKind.String)
             .Select(part => part.GetProperty("text").GetString() ?? ""));
@@ -183,12 +184,23 @@ public static class KoKStreamParser
     }
 
     /// <summary>Extract the final answer from a non-streaming response.</summary>
-    public static string? ExtractCompleteText(string body, EngineType type)
+    public static string? ExtractCompleteText(string body, EngineType type, bool rejectTruncation = false)
     {
         try
         {
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
+            if (rejectTruncation)
+            {
+                var gemini = type == EngineType.Gemini;
+                if (root.ValueKind != JsonValueKind.Object || HasTopLevelError(root) ||
+                    !root.TryGetProperty(gemini ? "candidates" : "choices", out var rows) ||
+                    rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() == 0 ||
+                    rows[0].ValueKind != JsonValueKind.Object) return null;
+                if (rows[0].TryGetProperty(gemini ? "finishReason" : "finish_reason", out var reason) &&
+                    (reason.ValueKind != JsonValueKind.String ||
+                     !string.Equals(reason.GetString(), "stop", StringComparison.OrdinalIgnoreCase))) return null;
+            }
             if (type == EngineType.OpenAICompatible)
             {
                 if (!root.TryGetProperty("choices", out var choices)
@@ -209,7 +221,7 @@ public static class KoKStreamParser
 
             if (type == EngineType.Gemini)
             {
-                return ExtractGeminiText(root);
+                return ExtractGeminiText(root, omitThoughts: rejectTruncation);
             }
             return null;
         }

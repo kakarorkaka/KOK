@@ -97,7 +97,7 @@ struct VoiceInputSettingsPage: View {
                         .lineLimit(2...4).textFieldStyle(.plain).font(KOKType.control)
                         .padding(14).accessibilityLabel("听写练习区")
                 }
-                SettingsNote("练习不写入历史或剪贴板。" + (polish ? "识别结果会发送给整理服务。" : "") + "云端识别需发送音频。")
+                SettingsNote("练习不写入历史或剪贴板。" + (polish ? "除本地处理的简单短句外，识别结果会发送给整理服务。" : "") + "云端识别需发送音频。")
             }
             SettingsSectionHeader("按键与指令")
             VoiceBehaviorCard()

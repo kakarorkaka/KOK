@@ -216,6 +216,93 @@ final class VoicePolishTests: XCTestCase {
         XCTAssertEqual(outcome.usage?.inputTokens, 30)
     }
 
+    func testLocalAcknowledgementSkipsClientWithoutBlockingQuestionsOrCustomTerms() async {
+        let client = ScriptedPolishClient([])
+        let outcome = await VoicePolishFlow.run(raw: "嗯，那个，就是，好的。", context: context,
+                                                config: testConfig, disableThinking: true, timeout: 2, client: client)
+        XCTAssertEqual(outcome.text, "好的。")
+        XCTAssertTrue(outcome.localOnly)
+        XCTAssertNil(outcome.usage)
+        XCTAssertFalse(outcome.repairAttempted)
+        XCTAssertEqual(client.calls, 0)
+        for raw in ["好的？", "可以吗", "好的，先别发", "晚安是产品名", "“好的”"] {
+            XCTAssertNil(VoicePolishSource.localReply(raw, context: context))
+        }
+        for ctx in [
+            VoicePolishContext(level: .formal, appName: nil, bundleIdentifier: nil, terms: [], appToneEnabled: true),
+            VoicePolishContext(level: .standard, appName: nil, bundleIdentifier: nil, terms: ["好的"], appToneEnabled: true)
+        ] {
+            XCTAssertNil(VoicePolishSource.localReply("好的", context: ctx))
+        }
+    }
+
+    func testExplicitCorrectionPassesOnFirstTry() async {
+        let raw = "那个，周五下午3点，不对，4点开会，先别发邀请。"
+        let result = "周五下午4点开会，先别发邀请。"
+        let client = ScriptedPolishClient([completion("整理结果：" + result, input: 17, output: 8)])
+        let outcome = await VoicePolishFlow.run(raw: raw, context: context, config: testConfig,
+                                                disableThinking: true, timeout: 2, client: client)
+        XCTAssertEqual(outcome.text, result)
+        XCTAssertFalse(outcome.localOnly)
+        XCTAssertFalse(outcome.repairAttempted)
+        XCTAssertEqual(client.calls, 1)
+        XCTAssertFalse(VoicePolishGuard.inspect(raw: raw, polished: "周五下午3点开会，先别发邀请。", level: .standard).passed)
+        XCTAssertFalse(VoicePolishGuard.inspect(raw: raw, polished: "周五下午4点开会，发邀请。", level: .standard).passed)
+    }
+
+    func testOnlyUnambiguousRetractionsChangeVerificationReference() {
+        for (raw, expected) in [
+            ("明天上午9点，说错了，下午3点开会。", "明天下午3点开会。"),
+            ("明天上午9点，不对，10点半。", "明天上午10点半。"),
+            ("周三，不对，周四", "周四"),
+            ("下周三，不对，下周四开会", "下周四开会"),
+            ("下周三，不对，周四开会", "下周四开会"),
+            ("本周三，口误，是下周四", "下周四"),
+            ("订20份，不对，应该是12份。", "订12份。"),
+            ("总计15万元，口误，16万元。", "总计16万元。")
+        ] {
+            XCTAssertEqual(VoicePolishSource.baseline(raw, level: .standard, terms: []), expected, raw)
+            XCTAssertEqual(VoicePolishSource.baseline(raw, level: .light, terms: []), raw)
+        }
+        for raw in ["把3点改成4点", "10台，不对，12个。", "他说“周三，不对，周四”。", "从20元降到16元", "A20份，不对，12份。"] {
+            XCTAssertEqual(VoicePolishSource.baseline(raw, level: .standard, terms: []), raw)
+        }
+        let protected = "周三，不对，周四"
+        XCTAssertEqual(VoicePolishSource.baseline(protected, level: .standard, terms: ["周三"]), protected)
+        XCTAssertEqual(VoicePolishSource.draft("整理结果：待定", raw: "整理结果：待定"), "整理结果：待定")
+    }
+
+    func testPromptStaysConciseAndRespectsDisabledTone() {
+        let neutral = VoicePolishPrompt.systemPrompt(appName: "邮件", bundleIdentifier: nil, terms: [], appToneEnabled: false)
+        let code = VoicePolishPrompt.systemPrompt(appName: "Xcode", bundleIdentifier: nil, terms: [], appToneEnabled: false)
+        XCTAssertEqual(neutral, code)
+        XCTAssertFalse(neutral.contains("邮件"))
+        XCTAssertLessThan(neutral.count, 420)
+        XCTAssertTrue(neutral.contains("不要回答"))
+    }
+
+    // 固化虚构口述的首稿，用最终校验规则离线重放，无需访问云端。
+    func testRepresentativeFirstDraftsPassWithoutRepair() {
+        let pairs = [
+            ("呃，那个，帮我回复一下客户，周五只能给测试版，先别承诺正式上线日期。",
+             "帮我回复一下客户，周五只能给测试版，先别承诺正式上线日期。"),
+            ("那个，周五下午3点，不对，4点开会，先别发邀请。",
+             "周五下午4点开会，先别发邀请。"),
+            ("先用 SwiftUI 做一个预览，然后跑一下 build --dry-run，先别改配置，那个，把日志留给我。",
+             "先用 SwiftUI 做一个预览，然后跑一下 build --dry-run，先别改配置，把日志留给我。"),
+            ("这个迭代啊有三件事，第一先确认交互，第二把导出的问题修一下，第三周五之前再约一次评审。",
+             "这个迭代有三件事：\n1. 先确认交互\n2. 把导出的问题修一下\n3. 周五之前再约一次评审"),
+            ("你觉得这个方案合适吗？我，我有点担心，如果周三之前还没拿到对方的确认，我们是不是就先别发公告，等他们确认好了再发？",
+             "你觉得这个方案合适吗？我有点担心，如果周三之前还没拿到对方的确认，我们是不是就先别发公告，等他们确认好了再发？"),
+            ("王老师您好，那个，昨天讨论的报名表我已经看过了，上午那版里面有两处需要改，一处是活动时间，另一处是联系人。报名费还是每人80元，学生不用交。麻烦您明天下午把修改后的表格发给我，我确认以后再通知大家，谢谢。",
+             "王老师您好，昨天讨论的报名表我已经看过了，上午那版里面有两处需要改：一处是活动时间，另一处是联系人。报名费还是每人80元，学生不用交。麻烦您明天下午把修改后的表格发给我，我确认以后再通知大家，谢谢。"),
+        ]
+        for (raw, result) in pairs {
+            let check = VoicePolishGuard.inspect(raw: raw, polished: result, level: .standard)
+            XCTAssertTrue(check.passed, raw + " " + check.summary)
+        }
+    }
+
     private var context: VoicePolishContext {
         VoicePolishContext(
             level: .standard,

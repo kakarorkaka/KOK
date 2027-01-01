@@ -70,7 +70,7 @@ final class VoiceTypingController {
         return mouse.map { CGEventSource.counterForEventType(.combinedSessionState, eventType: $0) }
             + [keys &- FunctionKeyMonitor.shared.fnKeyDownCount]
     }
-    private var recordingStartedAt: Date?
+    private var recordingStartedAt: TimeInterval?
     private var pressedAt: TimeInterval = 0
     private var hudRequestLatency: TimeInterval?
     private var recorderReadyLatency: TimeInterval?
@@ -248,7 +248,7 @@ final class VoiceTypingController {
                 guard !Task.isCancelled else { return }
                 self.cancelPreparingHUDTask()
                 self.recorderReadyLatency = ProcessInfo.processInfo.systemUptime - self.pressedAt
-                self.recordingStartedAt = Date()
+                self.recordingStartedAt = ProcessInfo.processInfo.systemUptime
                 self.model.phase = .listening
                 if !self.hud.isVisible { self.showHUD() }
                 self.startMaxDurationTimer()
@@ -344,7 +344,7 @@ final class VoiceTypingController {
     // MARK: - 结束 → 转写 → 整理 → 插入
 
     private func finish() {
-        let finishAt = ProcessInfo.processInfo.systemUptime
+        let releaseAt = ProcessInfo.processInfo.systemUptime
         guard model.phase == .listening else { return }
         stopMaxDurationTimer()
 
@@ -352,11 +352,10 @@ final class VoiceTypingController {
         let practice = practiceID
         let caret = caretTask
         let start = startTask
-        let releaseAt = Date()
         let recordingStart = recordingStartedAt
         model.phase = .transcribing
         model.finishHint = "再按 \(triggerName) 取消"
-        finishFeedbackLatency = ProcessInfo.processInfo.systemUptime - finishAt
+        finishFeedbackLatency = ProcessInfo.processInfo.systemUptime - releaseAt
 
         finalizeTask?.cancel()
         let taskId = UUID()
@@ -380,12 +379,12 @@ final class VoiceTypingController {
                 return
             }
 
-            let sttStart = Date()
+            let sttStart = ProcessInfo.processInfo.systemUptime
             let transcription = await VoiceRecoveryPolicy.runWithDeadline(seconds: Self.transcriptionTimeoutSeconds) { [weak self] in
                 guard let self else { return "" }
                 return await self.voice.finish()
             }
-            let sttEnd = Date()
+            let sttEnd = ProcessInfo.processInfo.systemUptime
             guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
 
             let raw: String
@@ -452,12 +451,13 @@ final class VoiceTypingController {
             var disabledThinking: Bool?
             var usedAI = false
             var aiApplied = false
+            var polishMetrics: VoicePolishMetrics?
             /// 整理没有产出可用稿时的原因；此时 finalText 一定还是原始转写。
             var polishFallback: VoiceRecoveryPolicy.PolishFallback?
 
             if let binding = self.activeAction {
                 let config = self.engineManager.selectedChatEngine
-                let started = Date()
+                let started = ProcessInfo.processInfo.systemUptime
                 if binding.plan.requiresModel {
                     self.model.phase = .polishing
                     usedAI = true
@@ -469,7 +469,7 @@ final class VoiceTypingController {
                     finalText = try await VoiceActionRuntime().process(cleaned, plan: binding.plan, config: config)
                     guard !Task.isCancelled, self.finalizeTaskId == taskId else { return }
                     if binding.plan.requiresModel {
-                        llmLatency = Date().timeIntervalSince(started)
+                        llmLatency = ProcessInfo.processInfo.systemUptime - started
                         aiApplied = true
                     }
                     guard VoiceActionStore.shared.items.contains(binding) else { self.cancel(); return }
@@ -498,19 +498,17 @@ final class VoiceTypingController {
                     return
                 }
             } else if self.shouldPolish, let config = self.engineManager.voiceCleanupEngine {
-                usedAI = true
-                modelName = config.modelName
                 let disableThinking = self.cleanupDisableThinking
-                disabledThinking = disableThinking
                 self.model.phase = .polishing
                 let context = VoicePolishContext(
                     level: VoicePolishLevel.current(),
                     appName: target?.localizedName,
                     bundleIdentifier: target?.bundleIdentifier,
-                    terms: VoiceDictionaryStore.shared.polishTerms(matching: cleaned),
+                    terms: VoiceDictionaryStore.shared.dictationTerms(matching: cleaned),
                     appToneEnabled: self.appToneEnabled
                 )
-                let llmStart = Date()
+                let direct = VoicePolishRoute.isDirect(config: config)
+                let polishStart = ProcessInfo.processInfo.systemUptime
                 // 整理流程自己的超时依赖 Task 组取消；底层请求不按时退出时它不会按时返回。
                 // 这里再套一层硬截止：到点直接拿原文继续，绝不无限停在「正在整理」。
                 let result = await VoiceRecoveryPolicy.runWithDeadline(seconds: Self.polishTimeoutSeconds) {
@@ -522,19 +520,29 @@ final class VoiceTypingController {
                         timeout: Self.polishRequestBudgetSeconds
                     )
                 }
-                llmLatency = Date().timeIntervalSince(llmStart)
+                let polishLatency = ProcessInfo.processInfo.systemUptime - polishStart
                 let outcome: VoicePolishOutcome?
                 switch result {
                 case .value(let value):
                     outcome = value
-                    usage = value.usage
                 case .expired, .cancelled:
                     outcome = nil
                 }
                 // 只有通过保真校验的整理稿才会替换原文；其余情况一律保留原始转写。
                 let resolution = VoiceRecoveryPolicy.resolve(raw: cleaned, outcome: outcome)
                 finalText = resolution.text
-                aiApplied = resolution.aiApplied
+                let metrics = VoicePolishMetrics(
+                    outcome: outcome, resolution: resolution, direct: direct, latency: polishLatency
+                )
+                polishMetrics = metrics
+                usedAI = metrics.usedAI
+                aiApplied = metrics.aiApplied
+                llmLatency = metrics.llmLatency
+                if usedAI {
+                    usage = outcome?.usage
+                    modelName = config.modelName
+                    disabledThinking = disableThinking
+                }
                 polishFallback = resolution.fallback
                 if let outcome, outcome.failure != nil || outcome.repairAttempted {
                     Diagnostics.log(
@@ -577,23 +585,24 @@ final class VoiceTypingController {
 
             self.escapeMonitor.stop()
             self.model.phase = .inserting
-            let insertStart = Date()
+            let insertStart = ProcessInfo.processInfo.systemUptime
             let result = await self.insert(finalText, into: target, origin: origin)
-            let insertLatency = Date().timeIntervalSince(insertStart)
-            let finishLatency = ProcessInfo.processInfo.systemUptime - finishAt
+            let insertedAt = ProcessInfo.processInfo.systemUptime
+            let insertLatency = insertedAt - insertStart
+            let finishLatency = insertedAt - releaseAt
 
             // 使用数据只记「插进去了 / 没插进去」和耗时，不记任何文字。
             switch result {
             case .inserted:
                 UsageMetricsStore.shared.record(
                     .dictationInserted,
-                    duration: Date().timeIntervalSince(releaseAt),
+                    duration: finishLatency,
                     app: target
                 )
             case .noTarget, .needsAccessibility, .secureInput:
                 UsageMetricsStore.shared.record(
                     .dictationFallback,
-                    duration: Date().timeIntervalSince(releaseAt),
+                    duration: finishLatency,
                     app: target
                 )
             }
@@ -636,7 +645,9 @@ final class VoiceTypingController {
                 disabledThinking: disabledThinking,
                 usedAI: usedAI,
                 aiApplied: aiApplied,
-                outcome: outcome
+                outcome: outcome,
+                polish: polishMetrics,
+                totalLatency: finishLatency
             )
 
             switch result {
@@ -668,10 +679,10 @@ final class VoiceTypingController {
 
     private func recordMetric(
         target: NSRunningApplication?,
-        recordingStart: Date?,
-        releaseAt: Date,
-        sttStart: Date,
-        sttEnd: Date,
+        recordingStart: TimeInterval?,
+        releaseAt: TimeInterval,
+        sttStart: TimeInterval,
+        sttEnd: TimeInterval,
         llmLatency: TimeInterval?,
         insertLatency: TimeInterval?,
         usage: LLMUsage?,
@@ -681,10 +692,13 @@ final class VoiceTypingController {
         disabledThinking: Bool?,
         usedAI: Bool,
         aiApplied: Bool,
-        outcome: VoiceDictationOutcome
+        outcome: VoiceDictationOutcome,
+        polish: VoicePolishMetrics? = nil,
+        totalLatency: TimeInterval? = nil
     ) {
+        let elapsed = totalLatency ?? (sttEnd - releaseAt)
         if outcome == .failed || outcome == .emptyTranscript {
-            SessionDiagnostics.shared.recordVoice(outcome, seconds: sttEnd.timeIntervalSince(releaseAt))
+            SessionDiagnostics.shared.recordVoice(outcome, seconds: elapsed)
         }
         let metric = VoiceDictationMetric(
             id: UUID(),
@@ -697,18 +711,22 @@ final class VoiceTypingController {
             reasoningTokens: usage?.reasoningTokens,
             rawChars: rawChars,
             finalChars: finalChars,
-            speechDuration: recordingStart.map { releaseAt.timeIntervalSince($0) },
-            sttLatency: sttEnd.timeIntervalSince(sttStart),
+            speechDuration: recordingStart.map { max(0, releaseAt - $0) },
+            sttLatency: sttEnd - sttStart,
             llmLatency: llmLatency,
             insertLatency: insertLatency,
-            totalLatency: Date().timeIntervalSince(releaseAt),
+            totalLatency: elapsed,
             outcome: outcome,
             usedAI: usedAI,
             aiApplied: aiApplied,
             disabledThinking: disabledThinking,
             hudRequestLatency: hudRequestLatency,
             recorderReadyLatency: recorderReadyLatency,
-            finishFeedbackLatency: finishFeedbackLatency
+            finishFeedbackLatency: finishFeedbackLatency,
+            polishLatency: polish?.latency,
+            polishRoute: polish?.route,
+            polishStatus: polish?.status,
+            polishRepairAttempted: polish?.repairAttempted
         )
         VoiceMetricsStore.shared.record(metric)
     }

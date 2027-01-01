@@ -1,6 +1,6 @@
 name: Windows CI
 
-# Windows 7.0包含 WPF 客户端、核心测试、窗口和安装升级检查，
+# Windows 7.1 包含 WPF 客户端、核心测试、窗口和安装升级检查，
 # 并产出可直接运行的 win-x64 构建。macOS 的 CI 仍由 ci.yml 单独负责。
 on:
   push:
@@ -98,5 +98,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: KoK-7-Setup-x64
-          path: windows-dist/KoK-7.0-Setup-x64.exe*
+          path: windows-dist/KoK-7.1-Setup-x64.exe*
           if-no-files-found: error

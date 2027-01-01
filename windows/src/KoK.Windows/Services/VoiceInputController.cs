@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using KoK.Windows.Core;
@@ -254,9 +255,11 @@ public sealed class VoiceInputController : IDisposable
                 mode == VoiceMode.Input ? "正在识别并插入文字…" : "正在整理转写…",
                 canCancel: false);
 
+            var finish = Stopwatch.StartNew();
             var text = service is null
                 ? ""
                 : (await service.StopAsync()).Trim();
+            var asrMs = finish.ElapsedMilliseconds;
             var finalized = service?.Finalized == true;
             var connectionProblem = (service as TencentHyASRRecognitionService)?.LastError;
             service?.Dispose();
@@ -275,16 +278,15 @@ public sealed class VoiceInputController : IDisposable
             if (mode == VoiceMode.Input && text.Length > 0 && _host.Settings.VoicePolish &&
                 _host.SettingsStore.ChatEngine is { } engine)
             {
-                _hud?.SetStatus("正在整理听写", "保留原意与数字，超时使用原文。", false);
-                try
-                {
-                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-                    limit.CancelAfter(TimeSpan.FromSeconds(5));
-                    var cleaned = await _host.ApiClient.CompleteAsync(
-                        VoiceInteraction.PolishRequest(text, _host.Settings.VoicePolishStrength), engine, limit.Token);
-                    text = VoiceInteraction.CheckedPolish(text, cleaned);
-                }
-                catch (Exception) { /* The transcript remains available offline. */ }
+                var polishStarted = finish.ElapsedMilliseconds;
+                var level = _host.Settings.VoicePolishStrength;
+                var polish = VoiceInteraction.PolishAsync(text, level, _host.Settings.VoiceTerms,
+                    _host.ApiClient, engine, _shutdown.Token);
+                if (!polish.IsCompleted)
+                    _hud?.SetStatus("正在整理听写", "保留原意与数字，超时使用原文。", false);
+                var result = await polish;
+                text = result.Text;
+                AppLog.Info($"voice: finalAsrMs={asrMs}, polishMs={finish.ElapsedMilliseconds - polishStarted}, polish={result.Status}");
             }
             CloseHud();
 
@@ -323,6 +325,7 @@ public sealed class VoiceInputController : IDisposable
                 if (!_disposed) _host.OpenQuestion(context, text, mode == VoiceMode.Command);
             }
         }
+        catch (OperationCanceledException) when (_disposed) { }
         catch (Exception error)
         {
             AppLog.Error("voice: finishing failed", error);

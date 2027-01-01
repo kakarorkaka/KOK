@@ -542,7 +542,7 @@ final class VoiceInputService: ObservableObject {
     #endif
     
     /// 把一小段 PCM 的 RMS 映射到 0...1，用来驱动音量条。
-    static func level(from buffer: AVAudioPCMBuffer) -> CGFloat {
+    nonisolated static func level(from buffer: AVAudioPCMBuffer) -> CGFloat {
         guard let channel = buffer.floatChannelData?[0] else { return 0 }
         let count = Int(buffer.frameLength)
         guard count > 0 else { return 0 }

@@ -158,6 +158,9 @@ public sealed class VoiceRecognitionService : IVoiceRecognitionSession
         string text;
         lock (_gate)
         {
+            // A hypothesis without the final recognition event is a draft,
+            // even when the engine itself shut down without reporting an error.
+            if (_hypothesis.Length != 0) Finalized = false;
             text = BuildTranscriptLocked().Trim();
             _engine = null;
         }
@@ -233,7 +236,9 @@ public sealed class VoiceRecognitionService : IVoiceRecognitionSession
         string transcript;
         lock (_gate)
         {
-            if (_stopping || _engine is null)
+            // RecognizeAsyncStop can still replace the hypothesis with the
+            // final utterance before RecognizeCompleted. Ignore stale sessions.
+            if (_engine is null || !ReferenceEquals(sender, _engine))
             {
                 return;
             }

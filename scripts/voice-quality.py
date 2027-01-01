@@ -30,10 +30,10 @@ def score(samples, records):
             'term_matches': correct, 'terms': terms}
 
 
-def latency(records):
+def latency(records, fields=('hudRequestLatency', 'recorderReadyLatency', 'finishFeedbackLatency',
+                             'sttLatency', 'polishLatency', 'llmLatency', 'insertLatency', 'totalLatency')):
     summary = {}
-    for field in ('hudRequestLatency', 'recorderReadyLatency', 'finishFeedbackLatency',
-                  'sttLatency', 'totalLatency'):
+    for field in fields:
         values = sorted(r[field] * 1000 for r in records if r.get(field) is not None)
         if not values:
             continue
@@ -45,6 +45,28 @@ def latency(records):
     return summary
 
 
+def polish_by_route(records):
+    """Report fixed diagnostic labels only. Older rows still count in overall timings."""
+    breakdown = {}
+    for route in ('local', 'direct', 'model'):
+        rows = [r for r in records if r.get('polishRoute') == route]
+        if not rows:
+            continue
+        stats = {'n': len(rows), **latency(rows, ('polishLatency', 'llmLatency', 'totalLatency'))}
+        statuses = {}
+        for status in ('success', 'timeout', 'deadline', 'error', 'empty', 'guardRejected'):
+            count = sum(r.get('polishStatus') == status for r in rows)
+            if count:
+                statuses[status] = count
+        if statuses:
+            stats['status'] = statuses
+        repairs = [r['polishRepairAttempted'] for r in rows if isinstance(r.get('polishRepairAttempted'), bool)]
+        if repairs:
+            stats['repairAttempted'] = {'n': len(repairs), 'yes': sum(repairs)}
+        breakdown[route] = stats
+    return breakdown
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('jsonl', type=Path)
@@ -54,6 +76,9 @@ if __name__ == '__main__':
         with args.jsonl.open(encoding='utf-8') as source:
             records = [json.loads(line) for line in source if line.strip()]
         result = latency(records)
+        breakdown = polish_by_route(records)
+        if breakdown:
+            result['polishByRoute'] = breakdown
         if args.samples:
             samples = json.loads(args.samples.read_text(encoding='utf-8'))
             result['recognition'] = score(samples, records)

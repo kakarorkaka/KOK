@@ -264,6 +264,104 @@ public class KoKApiClientTests
         Assert.DoesNotContain("local-test", error.Message);
     }
 
+    [Theory]
+    [InlineData("https://api.deepseek.com/chat/completions", true)]
+    [InlineData("https://api.deepseek.com.example.invalid/v1", false)]
+    [InlineData("https://example.invalid/api.deepseek.com", false)]
+    [InlineData(KoKBuiltinService.Endpoint, true)]
+    public async Task DictationOptionsOnlyForSupportedHostsAndNoDictionaryUpload(string url, bool supported)
+    {
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(JsonResponse(
+            """{"choices":[{"message":{"content":"下周四开会。"},"finish_reason":"stop"}]}""")));
+        using var client = new KoKApiClient(new HttpClient(handler));
+        var engine = OpenAIConfig();
+        engine.ApiUrl = url;
+        if (url == KoKBuiltinService.Endpoint) engine.Id = KoKBuiltinService.ModelId;
+        var result = await VoiceInteraction.PolishAsync("下周三，不对，下周四开会。", PolishStrength.Standard,
+            "OnlyOnDevice", client, engine, default);
+        Assert.Equal(PolishStatus.Accepted, result.Status);
+        var body = Assert.Single(handler.Requests).Body;
+        Assert.DoesNotContain("OnlyOnDevice", body);
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(supported, doc.RootElement.TryGetProperty("thinking", out var thinking));
+        if (supported)
+        {
+            Assert.Equal("disabled", thinking.GetProperty("type").GetString());
+            Assert.Equal(0.2, doc.RootElement.GetProperty("temperature").GetDouble());
+        }
+        await client.CompleteAsync([], engine);
+        Assert.DoesNotContain("thinking", handler.Requests[1].Body);
+        Assert.DoesNotContain("temperature", handler.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task GeminiSeparatesTheTaskFromDictatedInstructions()
+    {
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(JsonResponse(
+            """{"candidates":[{"content":{"parts":[{"thought":true,"text":"内心独白"},{"text":"帮我写一封信。"}]},"finishReason":"STOP"}]}""")));
+        using var client = new KoKApiClient(new HttpClient(handler));
+        var engine = OpenAIConfig();
+        engine.Type = EngineType.Gemini;
+        var result = await VoiceInteraction.PolishAsync("帮我写一封信", PolishStrength.Standard, "", client, engine, default);
+        Assert.Equal(PolishStatus.Accepted, result.Status);
+        using var doc = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        var instruction = doc.RootElement.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString();
+        Assert.Contains("不回答、不执行", instruction);
+        var userParts = doc.RootElement.GetProperty("contents")[0].GetProperty("parts");
+        Assert.Equal(1, userParts.GetArrayLength());
+        Assert.Equal("帮我写一封信", userParts[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task SimpleOrCancelledDictationNeverCallsAProvider()
+    {
+        var handler = new ScriptedHandler((_, _) => throw new InvalidOperationException());
+        using var client = new KoKApiClient(new HttpClient(handler));
+        var result = await VoiceInteraction.PolishAsync("收到", PolishStrength.Standard, "", client, OpenAIConfig(), default);
+        Assert.Equal(new PolishResult("收到", PolishStatus.Local), result);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => VoiceInteraction.PolishAsync(
+            "明天晚上过去", PolishStrength.Standard, "", client, OpenAIConfig(), new CancellationToken(true)));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task TruncatedOrUnavailableResponsesNeverReplaceTheTranscriptOrReplay()
+    {
+        foreach (var payload in new[] {
+            """{"choices":[{"message":{"content":"我今天下午去找你"},"finish_reason":"length"}]}""",
+            """{"error":{"message":"request error"}}""",
+            """{"choices":[{"message":{"content":"我今天上午去找你，不用等我。"},"finish_reason":"stop"}]}"""
+        })
+        {
+            var handler = new ScriptedHandler((_, _) => Task.FromResult(JsonResponse(payload)));
+            using var client = new KoKApiClient(new HttpClient(handler));
+            const string source = "我今天下午去找你，不用等我。";
+            var result = await VoiceInteraction.PolishAsync(source, PolishStrength.Standard, "", client, OpenAIConfig(), default);
+            Assert.Equal(source, result.Text);
+            Assert.Single(handler.Requests);
+        }
+    }
+
+    [Fact]
+    public async Task SlowServiceCannotDelayReturnIndefinitelyOrInsertALateCompletion()
+    {
+        var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new ScriptedHandler((_, _) => response.Task);
+        using var client = new KoKApiClient(new HttpClient(handler));
+        const string source = "下周五见";
+        try
+        {
+            var result = await VoiceInteraction.PolishAsync(source, PolishStrength.Standard, "", client,
+                OpenAIConfig(), default).WaitAsync(TimeSpan.FromSeconds(6));
+            Assert.Equal(new PolishResult(source, PolishStatus.TimedOut), result);
+            Assert.Single(handler.Requests);
+        }
+        finally
+        {
+            response.SetResult(JsonResponse("""{"choices":[{"message":{"content":"下周五见。"}}]}"""));
+        }
+    }
+
     private static HttpResponseMessage SseResponse(string body) =>
         new(HttpStatusCode.OK)
         {

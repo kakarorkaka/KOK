@@ -131,6 +131,122 @@ final class TencentHyASRTests: XCTestCase {
         XCTAssertTrue(KOKBuiltinService.usageEndpoint.hasSuffix("/v1/usage"))
     }
 
+    // MARK: - 音频帧与收尾（离线）
+
+    func testFinishingBeforeSenderRunsPreservesFirstFramePacketOrderAndTail() async {
+        let audio = TencentHyASRAudioQueue()
+        let source = Data((0..<13_002).map { UInt8(truncatingIfNeeded: $0) })
+        audio.append { source.prefix(2) }
+        audio.append { source[2..<12_800] }
+        audio.append { source.suffix(202) }
+        audio.finish()
+        audio.finish()
+        audio.append { XCTFail("收尾后不应再读音频"); return nil }
+
+        var packets: [TencentHyASRAudioQueue.Packet] = []
+        await audio.drain { packets.append($0) }
+        XCTAssertEqual(packets, [
+            .audio(source.prefix(6400)), .audio(source[6400..<12_800]),
+            .audio(source.suffix(202)), .end
+        ])
+    }
+
+    func testShortUtteranceKeepsBothConvertedBuffersInOnePacket() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false
+        ))
+        let audio = TencentHyASRAudioQueue()
+        let converter = TencentHyASRPCM16Converter()
+        for value: Float in [0.25, -0.25] {
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2400))
+            buffer.frameLength = 2400
+            let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+            for index in 0..<2400 { samples[index] = value }
+            audio.append { converter.convert(buffer) }
+        }
+        audio.finish()
+        var packets: [TencentHyASRAudioQueue.Packet] = []
+        await audio.drain { packets.append($0) }
+        XCTAssertEqual(packets.count, 2)
+        XCTAssertEqual(packets.last, .end)
+        guard case .audio(let data) = packets.first else { return XCTFail("缺少音频") }
+        XCTAssertEqual(Double(data.count), 3200, accuracy: 64)
+        guard data.count >= 2402 else { return }
+        data.withUnsafeBytes { bytes in
+            XCTAssertGreaterThan(bytes.loadUnaligned(fromByteOffset: 800, as: Int16.self), 0)
+            XCTAssertLessThan(bytes.loadUnaligned(fromByteOffset: 2400, as: Int16.self), 0)
+        }
+    }
+
+    func testFinishingWhileLastBufferIsConvertingIncludesItBeforeEnd() async {
+        let audio = TencentHyASRAudioQueue()
+        let entered = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+        let tail = Data([0x11, 0x22])
+        DispatchQueue.global().async {
+            audio.append {
+                entered.continuation.finish()
+                _ = resume.wait(timeout: .now() + 2)
+                return tail
+            }
+        }
+        var iterator = entered.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { resume.signal() }
+        audio.finish()
+        var packets: [TencentHyASRAudioQueue.Packet] = []
+        await audio.drain { packets.append($0) }
+        XCTAssertEqual(packets, [.audio(tail), .end])
+    }
+
+    func testCancellingDiscardsBacklogAndDoesNotSendEnd() async {
+        let audio = TencentHyASRAudioQueue()
+        audio.append { Data(repeating: 5, count: 12_804) }
+        audio.finish()
+        var sent: [TencentHyASRAudioQueue.Packet] = []
+        await audio.drain { packet in
+            sent.append(packet)
+            audio.cancel()
+        }
+        XCTAssertEqual(sent, [.audio(Data(repeating: 5, count: 6400))])
+    }
+
+    func testCancellingSenderDuringLastPartialPacketSkipsEnd() async {
+        let audio = TencentHyASRAudioQueue()
+        audio.append { Data([1, 2]) }
+        audio.finish()
+        let sender = Task {
+            var sent: [TencentHyASRAudioQueue.Packet] = []
+            await audio.drain { packet in
+                sent.append(packet)
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+            return sent
+        }
+        let sent = await sender.value
+        XCTAssertEqual(sent, [.audio(Data([1, 2]))])
+    }
+
+    func testFinalSignalBeforeAndDuringWaitAndAfterTimeout() async {
+        let early = TencentHyASRCompletion()
+        early.complete()
+        await early.wait(seconds: 1)
+        XCTAssertTrue(early.isDone)
+
+        let normal = TencentHyASRCompletion()
+        let waiting = Task { await normal.wait(seconds: 1) }
+        await Task.yield()
+        normal.complete()
+        await waiting.value
+        XCTAssertTrue(normal.isDone)
+
+        let timeout = TencentHyASRCompletion()
+        await timeout.wait(seconds: 0.005)
+        XCTAssertFalse(timeout.isDone)
+        timeout.complete()
+        XCTAssertTrue(timeout.isDone)
+    }
+
     func testConverterTurns48kFloatStereoInto16kMonoInt16() async throws {
         let inputFormat = try XCTUnwrap(AVAudioFormat(
             commonFormat: .pcmFormatFloat32,

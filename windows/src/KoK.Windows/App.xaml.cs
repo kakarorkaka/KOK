@@ -173,9 +173,18 @@ public partial class App : Application
                     settings.Sections.SelectedItem = settings.ServicesSection;
                     settings.UpdateLayout();
                     var selector = settings.TranslationEngineBox;
+                    // UpdateLayout alone does not dispatch Loaded after a tab change.
+                    // WPF coerces IsDropDownOpen to false until the control has loaded.
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    selector.BringIntoView();
+                    selector.Focus();
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (!selector.IsLoaded || !selector.IsVisible || selector.Items.Count == 0)
+                        throw new InvalidOperationException("No visible engine selector with choices on the services tab.");
                     selector.IsDropDownOpen = true;
-                    selector.UpdateLayout();
-                    if (selector.Template.FindName("PART_Popup", selector) is not System.Windows.Controls.Primitives.Popup { IsOpen: true })
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (!selector.IsDropDownOpen ||
+                        selector.Template.FindName("PART_Popup", selector) is not System.Windows.Controls.Primitives.Popup { IsOpen: true, Child.IsVisible: true })
                         throw new InvalidOperationException("Engine selector did not open");
                     selector.IsDropDownOpen = false;
                 }

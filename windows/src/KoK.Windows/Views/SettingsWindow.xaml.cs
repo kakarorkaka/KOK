@@ -17,7 +17,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         ShortcutRecorder.Attach(MenuKeyBox, TranslateHotkeyBox, AskHotkeyBox, VoiceInputHotkeyBox, VoiceAskHotkeyBox, ScreenshotHotkeyBox);
         _host = AppHost.Current ?? throw new InvalidOperationException("AppHost is not initialized");
-        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "7.0.0"} Preview 2";
+        AboutVersionText.Text = $"KoK for Windows · {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "7.0.0"}";
         LoadFromSettings();
     }
 

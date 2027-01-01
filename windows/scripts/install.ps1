@@ -1,4 +1,4 @@
-# Install the extracted self-contained preview for this Windows user only.
+# Install the extracted self-contained package for this Windows user only.
 [CmdletBinding()]
 param([switch]$NoLaunch)
 $ErrorActionPreference = 'Stop'
@@ -16,7 +16,7 @@ if ([Threading.Mutex]::TryOpenExisting('Local\KoK.Windows.SingleInstance', [ref]
     throw 'Please quit KoK using the tray icon, then run the installer again.'
 }
 $programs = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
-$target = Join-Path $programs 'KoK ZIP Preview'
+$target = Join-Path $programs 'KoK ZIP'
 $marker = '.kok-zip-install-v1'
 if ($PSScriptRoot -eq $target -or $PSScriptRoot.StartsWith($target + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Extract the new ZIP outside the existing installation.'
@@ -38,7 +38,7 @@ try {
     }
     if ((Get-FileHash -LiteralPath (Join-Path $stage 'KoK.exe')).Hash -ne
         (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'KoK.exe')).Hash) { throw 'Copy verification failed.' }
-    'KoK ZIP preview' | Set-Content -Encoding Ascii -LiteralPath (Join-Path $stage $marker)
+    'KoK ZIP' | Set-Content -Encoding Ascii -LiteralPath (Join-Path $stage $marker)
     if (Test-Path -LiteralPath $target) { [IO.Directory]::Move($target, $backup) }
     try { [IO.Directory]::Move($stage, $target) }
     catch {
@@ -48,7 +48,7 @@ try {
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'KoK ZIP Preview.lnk'
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'KoK ZIP.lnk'
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 $shortcut.TargetPath = $exe
 $shortcut.WorkingDirectory = $target

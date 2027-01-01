@@ -81,10 +81,12 @@ def check(name, files, download_url):
         if page.downloads != [download_url] * expected:
             yield f'{name}: expected {expected} direct downloads of {download_url}'
     if name == 'website/index.html':
-        if len(page.windows_downloads) != 1 or not re.fullmatch(
-                r'https://github\.com/kakarorkaka/KOK/releases/download/v\d+\.\d+\.\d+-windows-preview\.\d+/KoK-Windows-x64\.zip',
-                page.windows_downloads[0]):
-            yield f'{name}: expected one Windows x64 preview ZIP from GitHub Releases'
+        version = '7.0'  # Windows and macOS may ship separately.
+        assets = f'https://github.com/kakarorkaka/KOK/releases/download/v{version}'
+        if page.windows_downloads != [f'{assets}/KoK-{version}-Setup-x64.exe']:
+            yield f'{name}: expected the Windows x64 installer for the stable release'
+        if f'{assets}/KoK-Windows-x64.zip' not in [url for _, url in page.links]:
+            yield f'{name}: missing portable Windows ZIP for the stable release'
         if len(page.action_packs) != 1:
             yield f'{name}: expected one starter pack download'
         else:

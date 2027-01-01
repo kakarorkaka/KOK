@@ -1,6 +1,6 @@
 # 开始使用 KoK
 
-本页介绍 Mac 的[7.0 开发预览](7.0-preview.md)。公开下载仍为 6.0 系列，安装步骤和旧版默认键见下文。Windows 开发预览可在首次引导启用右 Ctrl，详见 [Windows 说明](../windows/README.md)。
+本页介绍 Mac 版 7.0 的[三项基础操作](7.0-preview.md)。Windows 版可在首次引导启用右 Ctrl，详见 [Windows 说明](../windows/README.md)。
 
 | 三项基础操作 | 先做什么 | 接下来 |
 | --- | --- | --- |
@@ -42,14 +42,14 @@
 - Mac 版的「朗读选中文字」在「发现」按需启用。
 - 7.0 新用户默认不占用 **⌥C**。升级保留已有截图快捷键，可在「设置 → 高级」管理。Windows 新用户同样不占用 **Alt+C**，管理入口在「设置 → 快捷键与启动 → 高级」。
 
-## 安装公开版，试试第一次翻译
+## 安装 Mac 版，试试第一次翻译
 
-1. [下载 macOS 安装包](https://api.openvoice.top/updates/downloads/KoK-6.0.dmg)（[GitHub 备用](https://github.com/kakarorkaka/KOK/releases/tag/v6.0)）。将 KoK 拖到「应用程序」，再打开它。它常驻菜单栏。
+1. [下载 macOS 安装包](https://api.openvoice.top/updates/downloads/KoK-7.0.dmg)（[GitHub 备用](https://github.com/kakarorkaka/KOK/releases/tag/v7.0)）。将 KoK 拖到「应用程序」，再打开它。它常驻菜单栏。
 2. 在备忘录里写下 `Can we move the meeting up to Friday?`，选中这句话，按 **⌘2**。
 3. 如果系统询问权限，打开「系统设置 → 隐私与安全性 → 辅助功能」，允许 KoK 读取选区和粘贴。回到备忘录重新选中并按 **⌘2**。
 4. 从译文卡片追问「move up 是提前还是推迟？」。如果只需要译文，在卡片上复制即可。[查看翻译演示（12 秒，无声）](../website/assets/demo.mp4)
 
-6.0 系列 Mac 版默认用 Fn 听写、⌘3 提问、⌥C 截图和 ⌥L 朗读。上面的长按 Fn 指令和自动带图属于 7.0 开发预览。
+从 6.0 升级时保留原快捷键。如果同时装过 Creator Preview，请先退出预览版，避免快捷键冲突。
 
 ## 设置与权限
 

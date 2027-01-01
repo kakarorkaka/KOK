@@ -1,14 +1,16 @@
 # KoK
 
-Translate selected text and dictate into Mac apps. Select a sentence, press **⌘2**, then ask a follow-up without copying the original.
+**AI where you work.** Select text, point to an image, or copy a screenshot. Hold **Fn** on Mac or enable **Right Ctrl** on Windows to tell KoK what to do with it.
 
-[Download KoK 6.0 · DMG 8.6 MB](https://api.openvoice.top/updates/downloads/KoK-6.0.dmg) · [GitHub mirror](https://github.com/kakarorkaka/KOK/releases/tag/v6.0) · [简体中文](README.md)
+[Download KoK 7.0 · DMG 11.0 MB](https://api.openvoice.top/updates/downloads/KoK-7.0.dmg) · [GitHub mirror](https://github.com/kakarorkaka/KOK/releases/tag/v7.0) · [Windows x64 installer](https://github.com/kakarorkaka/KOK/releases/download/v7.0/KoK-7.0-Setup-x64.exe) · [简体中文](README.md)
 
 <img src="website/assets/translation.png" width="480" alt="Selected text and its translation in KoK">
 
-[Watch the development build in action (12s, silent)](website/assets/demo.mp4) · [Windows preview](windows/README.md)
+[Watch image questions (8s, silent)](website/assets/point-70.mp4) · [Windows guide](windows/README.md)
 
 ## Get started
+
+On Windows 10 version 2004 or later (x64), download the installer or extract the [portable ZIP](https://github.com/kakarorkaka/KOK/releases/download/v7.0/KoK-Windows-x64.zip). Windows packages are unsigned. Verify the SHA-256 checksums on the release page before opening them. Press **Ctrl+2** to translate or **Ctrl+3** to ask a question.
 
 On macOS 15.7 or later (Intel or Apple silicon), open the DMG and drag KoK to Applications. Launch it from there. The interface is in Chinese.
 
@@ -16,7 +18,7 @@ Select text in Notes and press **⌘2**. Allow Accessibility access when prompte
 
 - **⌘3** opens a question. Hold to speak with selected text as context.
 - **Fn** starts dictation. Press again to insert the transcript.
-- **⌥C** captures part of the screen. **⌥L** reads a selection aloud.
+- Copy a screenshot and press **⌘3** to attach it once. You can also select a region directly in the question panel. Existing screenshot shortcuts remain available under Advanced.
 
 The built-in service includes a daily allowance. To use a different provider, open Settings (设置) from the menu bar. Requests may include selected text, glossary terms, attached images and conversation context. Speech recognition is configured separately. [Data handling (Chinese)](docs/privacy.md)
 

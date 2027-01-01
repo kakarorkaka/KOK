@@ -2,11 +2,9 @@
 
 **AI where you work.** 在手边的应用里选中内容，说出想做的事。KoK 可以把想法写回光标处，也可以参考你选的文字或图片起草回复。
 
-[下载 KoK 6.0 · DMG 8.6 MB](https://api.openvoice.top/updates/downloads/KoK-6.0.dmg) · [GitHub 备用下载](https://github.com/kakarorkaka/KOK/releases/tag/v6.0) · [Windows 6.0 Preview 2](https://github.com/kakarorkaka/KOK/releases/download/v6.0.0-windows-preview.2/KoK-Windows-x64.zip) · [English](README.en.md)
+[下载 KoK 7.0 · DMG 11.0 MB](https://api.openvoice.top/updates/downloads/KoK-7.0.dmg) · [GitHub 备用下载](https://github.com/kakarorkaka/KOK/releases/tag/v7.0) · [Windows 7.0 安装包](https://github.com/kakarorkaka/KOK/releases/download/v7.0/KoK-7.0-Setup-x64.exe) · [English](README.en.md)
 
-## 7.0 开发预览
-
-以下是源码中的新交互。上方公开下载仍为 6.0 系列。
+## 三项基础操作
 
 | 基础操作 | Mac | Windows |
 | --- | --- | --- |
@@ -18,9 +16,9 @@
 
 7.0 新用户默认不占用 ⌥C 或 Alt+C。升级保留已经配置的截图快捷键，可在高级设置中调整。Mac 上的朗读可从「发现」按需启用。反复使用的要求可以保存为自己的动作，再决定是否绑定快捷键。
 
-[听写演示](website/assets/dictate-70.mp4) · [带图提问演示](website/assets/point-70.mp4) · [自定义动作演示](website/assets/action-70.mp4) · [预览体验说明](docs/7.0-preview.md) · [动作指南](docs/actions.md)
+[听写演示](website/assets/dictate-70.mp4) · [带图提问演示](website/assets/point-70.mp4) · [自定义动作演示](website/assets/action-70.mp4) · [使用示例](docs/7.0-preview.md) · [动作指南](docs/actions.md)
 
-## 首次使用已发布的 Mac 版
+## 首次使用 Mac 版
 
 需要 macOS 15.7 或更新版本，支持 Apple 芯片和 Intel。打开 DMG，将 KoK 拖到「应用程序」，启动后在菜单栏找到它。
 
@@ -28,14 +26,14 @@
 
 <img src="website/assets/translation.png" width="480" alt="KoK 翻译面板中的原文和译文">
 
-6.0 的 Mac 默认快捷键包括 ⌘2 翻译、⌘3 提问、Fn 听写、⌥C 截图和 ⌥L 朗读。翻译和提问会将相关内容发给所选服务。处理敏感内容前，请先查看[数据去向](docs/privacy.md)。
+翻译和提问会将相关内容发给所选服务。处理敏感内容前，请先查看[数据去向](docs/privacy.md)。
 
 [翻译与追问演示 · 12 秒，无声](website/assets/demo.mp4) · [使用指南](docs/getting-started.md)
 
 ## 项目
 
 - [从源码运行与贡献](CONTRIBUTING.md) · [架构](docs/architecture.md) · [发布记录](CHANGELOG.md)
-- [Windows 开发预览说明](windows/README.md) · [Windows 已发布版本](https://github.com/kakarorkaka/KOK/releases?q=windows)
+- [Windows 使用说明](windows/README.md) · [Windows 免安装 ZIP](https://github.com/kakarorkaka/KOK/releases/download/v7.0/KoK-Windows-x64.zip)
 - [反馈问题](https://github.com/kakarorkaka/KOK/issues/new/choose) · [私下报告安全问题](SECURITY.md)
 
 [MIT License](LICENSE)

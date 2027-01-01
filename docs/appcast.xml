@@ -3,6 +3,18 @@
   <channel>
     <title>KoK</title>
     <item>
+      <title>KoK 7.0</title>
+      <pubDate>Fri, 01 Jan 2027 16:44:47 GMT</pubDate>
+      <sparkle:version>77</sparkle:version>
+      <sparkle:shortVersionString>7.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
+      <enclosure url="https://api.openvoice.top/updates/downloads/KoK-7.0.dmg"
+                 sparkle:version="77"
+                 sparkle:shortVersionString="7.0"
+                 type="application/octet-stream"
+                 sparkle:edSignature="jnguf4f2hsPGcC7C3+YUySGvc2k0LhDo0jyir9DI9eRm9M1z1Bz2MAjpUvkF0mNls/J+WVNoUX5G0CICCJMeDw==" length="11013394" />
+    </item>
+<item>
       <title>KoK 6.0</title>
       <pubDate>Wed, 30 Dec 2026 06:39:00 GMT</pubDate>
       <sparkle:version>75</sparkle:version>

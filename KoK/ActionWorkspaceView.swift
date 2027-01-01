@@ -28,15 +28,21 @@ struct ActionWorkspaceView: View {
                 }
                 Text(model.chosen?.name ?? "动作").font(KOKType.title).lineLimit(1)
                 Spacer()
-                if run.phase == .idle && !speech.active && (model.input.origin == nil || model.chosen == nil) { speechMenu }
+                if model.chosen?.tool == nil && run.phase == .idle && !speech.active && (model.input.origin == nil || model.chosen == nil) { speechMenu }
                 Button { settings(nil) } label: { Image(systemName: "slider.horizontal.3").frame(width: 26, height: 26) }
                     .help("管理动作").accessibilityLabel("管理动作")
                 Button(action: close) { Image(systemName: "xmark").frame(width: 26, height: 26) }
                     .help("关闭（Esc）").accessibilityLabel("关闭")
             }
             .buttonStyle(IconButtonStyle())
-            if run.phase == .idle && model.input.origin == nil {
-                TextField("输入或粘贴要处理的文字", text: Binding(get: { model.input.text }, set: {
+            if let action = model.chosen, action.tool?.needsImage == true {
+                ActionImagePicker(image: run.imageInput) { source in
+                    model.execute(action, image: source)
+                }.frame(height: 86).disabled(run.busy)
+            } else if (run.phase == .idle && model.input.origin == nil) || model.chosen?.tool != nil {
+                TextField(model.chosen?.tool == nil ? "输入或粘贴要处理的文字" : "粘贴一个网址", text: Binding(get: { model.input.text }, set: {
+                    guard $0 != model.input.text else { return }
+                    if model.chosen?.tool != nil { run.reset(); model.copied = false }
                     model.input = ActionInput(text: $0); model.notice = nil
                 }), axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(2...5).font(KOKType.body)
@@ -124,6 +130,9 @@ struct ActionWorkspaceView: View {
     private var disclosure: some View {
         let rows = model.choices
         let current = model.chosen ?? (rows.indices.contains(model.highlight) ? rows[model.highlight] : model.temporary)
+        if current?.tool?.needsImage == true {
+            return Text("本机识别剪贴板图片，也可选文件").font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary).lineLimit(2)
+        }
         return Text(current?.isLocal == true ? "在本机处理 · 不发送原文" : (engines.selectedChatEngine.map { "原文和要求将发给「\($0.name)」" } ?? "AI 动作需先选择提问服务"))
             .font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary).lineLimit(2)
     }
@@ -203,7 +212,7 @@ struct ActionWorkspaceView: View {
             ScrollView { Text(action.recipe).font(KOKType.body).frame(maxWidth: .infinity, alignment: .leading) }
             disclosure
         } else {
-            ActionOutputView(run: run, resize: resize)
+            ActionOutputView(run: run, resize: action.tool == nil ? resize : { _ in })
         }
         HStack {
             if model.isTemporary {
@@ -215,7 +224,7 @@ struct ActionWorkspaceView: View {
                     .buttonStyle(KOKTonalButtonStyle()).disabled(run.busy)
                     .help("只保存处理方法，不带入原文和结果")
             }
-            if run.complete, run.output.count <= SelectionProvider.maxTextLength {
+            if run.complete, run.imageOutput == nil, run.output.count <= SelectionProvider.maxTextLength {
                 Button("继续处理") { model.continueWithResult() }
                     .buttonStyle(KOKLinkButtonStyle()).help("把结果作为下一次输入，不改动原选区")
             }
@@ -223,11 +232,11 @@ struct ActionWorkspaceView: View {
             if run.busy {
                 Button("停止") { run.stop() }
             } else if run.complete {
-                Button(model.copied ? "已复制" : "复制") { model.copyResult() }.help("复制结果（⌘C）")
+                Button(model.copied ? "已复制" : (run.imageOutput == nil ? "复制" : "复制二维码")) { model.copyResult() }.help("复制结果（⌘C）")
                 if model.input.replacement(for: action, complete: true) != nil && store.actions.contains(action) {
                     Button("替换原处", action: replace).buttonStyle(KOKTonalButtonStyle()).help("核对原选区后替换（⌘↩）")
                 }
-            } else {
+            } else if action.tool?.needsImage != true {
                 Button(run.phase == .idle ? "运行" : "重试") { model.execute(action, adHoc: model.isTemporary) }
                     .buttonStyle(KOKPrimaryButtonStyle(height: 30))
                     .keyboardShortcut(.return, modifiers: [.command])
@@ -237,7 +246,7 @@ struct ActionWorkspaceView: View {
     }
 }
 
-private struct ActionOutputView: View {
+struct ActionOutputView: View {
     @ObservedObject var run: ActionRun
     var resize: (CGFloat?) -> Void = { _ in }
     var body: some View {
@@ -251,18 +260,24 @@ private struct ActionOutputView: View {
                 Text(run.output.isEmpty ? failure : "结果不完整。\(failure)")
                     .foregroundStyle(KOKColor.danger).font(KOKType.control).lineLimit(3)
             }
-            ScrollView {
-                Text(verbatim: run.output).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        if run.complete { resize(height + 226) }
-                    }
-                    .background {
-                        if run.complete {
-                            GeometryReader { proxy in Color.clear.onAppear { resize(proxy.size.height + 226) } }
+            if let image = run.imageOutput {
+                Image(decorative: image, scale: 1).resizable().interpolation(.none).scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("生成的二维码")
+            } else {
+                ScrollView {
+                    Text(verbatim: run.output).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if run.complete { resize(height + 226) }
                         }
-                    }
-            }.id(run.serviceName)
+                        .background {
+                            if run.complete {
+                                GeometryReader { proxy in Color.clear.onAppear { resize(proxy.size.height + 226) } }
+                            }
+                        }
+                }.id(run.serviceName)
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -274,6 +289,13 @@ struct ActionTrialView: View {
     @State private var example = ""
     @Environment(\.dismiss) private var dismiss
     var body: some View {
+        if let tool = action.tool {
+            ActionToolTrial(action: action, tool: tool)
+        } else {
+            textTrial
+        }
+    }
+    private var textTrial: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("试运行 · \(action.name)").font(KOKType.title).lineLimit(1)

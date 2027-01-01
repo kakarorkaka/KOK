@@ -8,9 +8,9 @@ struct ActionLabel: View {
     let icon: String
     private var accent: Color {
         switch icon {
-        case "mic", "waveform", "checklist": return Color(nsColor: .systemTeal)
-        case "character.book.closed", "book", "speaker.wave.2": return Color(nsColor: .systemIndigo)
-        case "viewfinder", "square.stack.3d.up": return KOKColor.warning
+        case "mic", "waveform", "checklist", "text.viewfinder", "qrcode.viewfinder": return Color(nsColor: .systemTeal)
+        case "character.book.closed", "book", "speaker.wave.2", "link", "qrcode": return Color(nsColor: .systemIndigo)
+        case "viewfinder", "square.stack.3d.up", "list.bullet": return KOKColor.warning
         default: return KOKAccent.strong
         }
     }
@@ -29,14 +29,14 @@ struct ActionLabel: View {
 }
 
 struct ActionIdea: Identifiable {
-    enum Content { case voice(VoiceActionPlan), text(KoKAction) }
+    enum Content { case voice(VoiceActionPlan), action(KoKAction) }
     let name: String
     let description: String
     let icon: String
     let content: Content
     var shared = false
     var id: String {
-        if case .text(let action) = content { return action.id.uuidString }
+        if case .action(let action) = content { return action.id.uuidString }
         return "voice-" + name
     }
     init(_ name: String, _ description: String, _ icon: String, _ plan: VoiceActionPlan) {
@@ -50,19 +50,49 @@ struct ActionIdea: Identifiable {
         case "学英文短语": icon = "book"
         default: icon = action.symbol
         }
-        content = .text(action)
+        content = .action(action)
         self.shared = shared
     }
     static let todo = ActionIdea("口述待办", "把随口说的几件事整理成待办清单", "checklist", .init(steps: [.speech, .todo]))
     static let english = ActionIdea("说中文，输入英文", "按住说中文，松开后在光标处输入英文", "mic", .init(delivery: .insert))
-    static let tidy = ActionIdea(.local([.removeEmptyLines, .uniqueLines, .numbered], name: "清单去重编号"), description: "去掉空行和重复项，再按原顺序编号 · 本机")
+    static let tidy = ActionIdea(.local([.removeEmptyLines, .uniqueLines, .numbered], name: "清单去重编号"), description: "去掉空行和重复项，再按原顺序编号")
     static let reply = ActionIdea(KoKAction(name: "英文邮件回复", instruction: "根据选中的邮件，用自然、简洁的英文起草一封回复。不要编造承诺、时间或个人信息。只输出正文。"), description: "选中邮件，拟一段简短的英文回复")
+    enum Category: String, CaseIterable {
+        case image = "图片", link = "链接", text = "文本"
+    }
+
+    var category: Category {
+        if case .action(let action) = content, let tool = action.tool {
+            return tool.needsImage ? .image : .link
+        }
+        return .text
+    }
+
+    var source: String {
+        if shared { return "社区分享" }
+        if case .action(let action) = content, action.isLocal { return "本机" }
+        return "AI"
+    }
+
+    func matches(_ query: String) -> Bool {
+        var fields = [name, description, category.rawValue, source]
+        if category == .link { fields += ["网址", "URL"] }
+        if category == .text { fields.append("文字") }
+        if case .action(let action) = content {
+            if action.tool == .readText { fields.append("OCR") }
+            if action.tool == .readQR || action.tool == .makeQR { fields.append("QR") }
+        }
+        if Category.allCases.contains(where: { $0.rawValue == query }) { return category.rawValue == query }
+        if query == "网址" || query == "URL" { return category == .link }
+        return PersonalSearch.matches(query: query, fields: fields)
+    }
+
     static let catalog: [ActionIdea] = [
-        english, todo, tidy, reply,
-        ActionIdea(KoKAction(name: "学英文短语", instruction: "从选中的英文中找出实用短语，逐条给出中文释义和一个简短例句。"), description: "选中英文，查看短语释义和例句"),
-        ActionIdea("中文听写", "只转写，松开后先预览原文", "waveform", .init(steps: [.speech])),
-        ActionIdea(.local([.trimLines, .removeEmptyLines], name: "清理空白"))
-    ] + ActionStore.templates.map { ActionIdea($0) }
+        ActionIdea(.local(.readText)), ActionIdea(.local(.readQR)),
+        ActionIdea(.local(.cleanLink)), ActionIdea(.local(.makeQR)),
+        ActionIdea(ActionStore.summaryTemplate, description: "把长文整理成要点，保留关键数字、结论和待办"),
+        tidy
+    ]
 
     static func usesVoice(_ query: String) -> Bool {
         ["口述", "我说", "说中文", "说话", "语音", "听写", "录音", "按住说", "麦克风"].contains { query.contains($0) }
@@ -91,7 +121,7 @@ struct ActionDiscoveryPage: View {
     private var asksForVoice: Bool { ActionIdea.usesVoice(clean) }
     private var filtered: [ActionIdea] {
         let ideas = (scope == 2 ? [] : ActionIdea.catalog) + (scope == 1 ? [] : shared)
-        return ideas.filter { PersonalSearch.matches(query: search, fields: [$0.name, $0.description]) }
+        return ideas.filter { $0.matches(search) }
     }
 
     var body: some View {
@@ -103,9 +133,13 @@ struct ActionDiscoveryPage: View {
         .sheet(item: $chosen) { item in
             switch item.content {
             case .voice(let plan):
-                VoiceActionCreator(initial: plan, suggestedName: voiceName(item.name), onSaved: saved)
-            case .text(let action):
-                DiscoverTextPreview(action: action, shared: item.shared, saved: saved)
+                VoiceActionCreator(initial: plan, suggestedName: voiceName(item.name), onSaved: { saved() })
+            case .action(let action):
+                if let tool = action.tool {
+                    ActionToolTrial(action: action, tool: tool, shared: item.shared, saved: installed(item) ? nil : { saved(action) })
+                } else {
+                    DiscoverTextPreview(action: action, shared: item.shared, saved: { saved(action) })
+                }
             }
         }
         .onDisappear { stop() }
@@ -133,23 +167,33 @@ struct ActionDiscoveryPage: View {
                 }.padding(.vertical, 8)
             }
             if let issue { Text(issue).font(KOKType.caption).foregroundStyle(KOKColor.danger) }
-            VStack(spacing: 0) {
-                ForEach(filtered) { item in
-                    Divider()
-                    HStack(spacing: 14) {
-                        Button { chosen = item } label: {
-                            ActionLabel(title: item.name, subtitle: item.description, icon: item.icon)
-                        }.buttonStyle(.plain)
-                        Text(item.shared ? "社区分享" : "KoK 官方").font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
-                        Button("试用") { chosen = item }.buttonStyle(KOKLinkButtonStyle())
-                        if installed(item) {
-                            Button("已添加") { SettingsRouter.shared.task = .actions }.buttonStyle(KOKLinkButtonStyle()).frame(width: 64)
-                        } else {
-                            Button("添加") { add(item) }.buttonStyle(KOKSubtleButtonStyle()).frame(width: 64)
+            let results = filtered
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(ActionIdea.Category.allCases, id: \.self) { category in
+                    let items = results.filter { $0.category == category }
+                    if !items.isEmpty {
+                        HStack(spacing: 12) {
+                            Text(category.rawValue).font(KOKType.control).foregroundStyle(KOKColor.inkSecondary)
+                                .accessibilityAddTraits(.isHeader)
+                            Rectangle().fill(KOKColor.hairline).frame(height: 1)
+                        }.frame(height: 30)
+                        ForEach(items) { item in
+                            HStack(spacing: 14) {
+                                Button { chosen = item } label: {
+                                    ActionLabel(title: item.name, subtitle: item.description, icon: item.icon)
+                                }.buttonStyle(.plain)
+                                Text(item.source).font(KOKType.caption).foregroundStyle(KOKColor.inkSecondary)
+                                Button("试用") { chosen = item }.buttonStyle(KOKLinkButtonStyle())
+                                if installed(item) {
+                                    Button("已添加") { SettingsRouter.shared.task = .actions }.buttonStyle(KOKLinkButtonStyle()).frame(width: 64)
+                                } else {
+                                    Button("添加") { add(item) }.buttonStyle(KOKSubtleButtonStyle()).frame(width: 64)
+                                }
+                            }.frame(minHeight: 61)
                         }
-                    }.frame(minHeight: 65)
+                    }
                 }
-                if filtered.isEmpty && (scope != 2 || !shared.isEmpty) {
+                if results.isEmpty && (scope != 2 || !shared.isEmpty) {
                     Text("没有匹配的动作。").foregroundStyle(.secondary).padding(.vertical, 24)
                 }
             }
@@ -193,8 +237,12 @@ struct ActionDiscoveryPage: View {
         guard work == nil, !clean.isEmpty else { return }
         issue = nil
         let request = clean
+        if let idea = ActionIdea.catalog.first(where: { $0.name == request }) {
+            chosen = idea
+            return
+        }
         if ["截图", "框选屏幕", "自动点击", "打开应用", "发送邮件"].contains(where: request.contains) {
-            issue = "这里可以处理选中文字和语音。截图请用「我的动作」中的截图，暂不支持自动操作其他应用。"
+            issue = "图片识别请到「发现 → 图片」选择动作。自定义支持选中文字和语音，暂不支持自动操作其他应用。"
             return
         }
         guard asksForVoice else {
@@ -213,11 +261,13 @@ struct ActionDiscoveryPage: View {
         }
     }
     private func stop() { work?.cancel(); work = nil }
-    private func saved() {
+    private func saved(_ action: KoKAction? = nil) {
         if case .voice = chosen?.content {
             SettingsRouter.shared.actionNotice = "语音动作已保存。设置快捷键后，按住说话即可使用。"
         } else if chosen?.shared == true {
             SettingsRouter.shared.actionNotice = "已保存分享动作，请核对后手动启用。"
+        } else if let tool = action?.tool {
+            SettingsRouter.shared.actionNotice = "已添加「\(tool.name)」。" + tool.guide + " 可从「动作菜单」运行。"
         } else {
             SettingsRouter.shared.actionNotice = "已保存文字动作。选中文字后，从菜单栏的「动作菜单」运行。"
         }
@@ -227,7 +277,10 @@ struct ActionDiscoveryPage: View {
     private func installed(_ item: ActionIdea) -> Bool {
         switch item.content {
         case .voice(let plan): return voices.items.contains { $0.plan == plan }
-        case .text(let text): return store.actions.contains { $0.recipe == text.recipe && $0.isLocal == text.isLocal }
+        case .action(let action):
+            return store.actions.contains {
+                $0.tool == action.tool && $0.localSteps == action.localSteps && $0.instruction == action.instruction
+            }
         }
     }
     private func voiceName(_ name: String) -> String {
@@ -236,10 +289,10 @@ struct ActionDiscoveryPage: View {
         return value
     }
     private func add(_ idea: ActionIdea) {
-        guard !idea.shared, case .text(var action) = idea.content else { chosen = idea; return }
+        guard !idea.shared, case .action(var action) = idea.content else { chosen = idea; return }
         action.id = UUID()
         action.name = availableActionName(action.name)
-        do { try store.save(action); saved() } catch { issue = error.localizedDescription }
+        do { try store.save(action); saved(action) } catch { issue = error.localizedDescription }
     }
     private func browseShared() {
         let panel = NSOpenPanel()
@@ -274,7 +327,10 @@ private struct DiscoverTextPreview: View {
         next.id = UUID()
         next.name = availableActionName(action.name)
         _draft = State(initialValue: next)
-        _sample = State(initialValue: action.isLocal ? "确认设计稿\n\n整理素材\n确认设计稿\n发出邀请" : "Could we move our Friday meeting to Monday morning?")
+        let message = action.instruction == ActionStore.summaryTemplate.instruction
+            ? "设计评审定在周五上午十点。首轮邀请 20 位用户体验，大家一致决定先优化设置页。小林周三前整理反馈，周四发出新版。"
+            : "Could we move our Friday meeting to Monday morning?"
+        _sample = State(initialValue: action.isLocal ? "确认设计稿\n\n整理素材\n确认设计稿\n发出邀请" : message)
         self.shared = shared
         self.saved = saved
     }

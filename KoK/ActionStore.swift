@@ -19,8 +19,16 @@ struct KoKAction: Identifiable, Codable, Equatable {
     var allowsReplacement: Bool
     var localSteps: [ActionTextStep]?
 
-    var isLocal: Bool { localSteps != nil }
-    var recipe: String { localSteps?.map(\.title).joined(separator: " → ") ?? instruction }
+    var tool: ActionTool?
+
+    static func local(_ tool: ActionTool) -> Self {
+        var action = KoKAction(name: tool.name, instruction: "")
+        action.tool = tool
+        return action
+    }
+
+    var isLocal: Bool { localSteps != nil || tool != nil }
+    var recipe: String { tool?.summary ?? localSteps?.map(\.title).joined(separator: " → ") ?? instruction }
 
     static func local(_ steps: [ActionTextStep], name: String) -> Self {
         var action = KoKAction(name: name, instruction: "")
@@ -30,6 +38,7 @@ struct KoKAction: Identifiable, Codable, Equatable {
 
     var symbol: String {
         if isPinned { return "pin" }
+        if let tool { return tool.symbol }
         if isLocal { return "square.stack.3d.up" }
         switch name {
         case "润色表达", "去 AI 味": return "pencil.line"
@@ -69,12 +78,23 @@ final class ActionStore: ObservableObject {
     /// 本机资料固定使用这一个键；版本号写在资料内部，便于以后迁移。
     static let storageKey = "kok.actions.store"
 
-    private static let schemaVersion = 1
+    // 无新能力的存档继续按原格式写出，旧客户端遇到新格式时明确拒绝。
+    private static func version(for actions: [KoKAction]) -> Int {
+        if actions.contains(where: { $0.tool != nil }) { return 3 }
+        return actions.contains(where: \.isLocal) ? 2 : 1
+    }
     private static let maxNameLength = 32
     private static let maxInstructionLength = 4000
     private static let maxActions = 200
     private static let maxImportBytes = 5 * 1024 * 1024
     private static let nameLocale = Locale(identifier: "en_US_POSIX")
+
+    static var summaryTemplate: KoKAction {
+        KoKAction(
+            name: "提取重点",
+            instruction: "请从下面这段内容中提取最重要的信息，按要点简洁列出，不遗漏关键数字、结论和待办事项。只输出要点。"
+        )
+    }
 
     /// 模板每次访问都生成新的标识，避免不同实例、不同资料库共用标识。
     static var templates: [KoKAction] {
@@ -95,10 +115,7 @@ final class ActionStore: ObservableObject {
                 name: "解释一下",
                 instruction: "请用通俗、清晰的语言解释下面这段内容，保留关键术语，必要时给出一个简单例子。直接给出解释，不要重复原文。"
             ),
-            KoKAction(
-                name: "提取重点",
-                instruction: "请从下面这段内容中提取最重要的信息，按要点简洁列出，不遗漏关键数字、结论和待办事项。只输出要点。"
-            ),
+            summaryTemplate,
             KoKAction(
                 name: "列出行动项",
                 instruction: "请从下面这段内容中整理出可执行的行动项，写清谁需要做什么、何时完成（原文没有的信息不要编造）。用清单输出。"
@@ -266,7 +283,7 @@ final class ActionStore: ObservableObject {
         let selected = actions.filter { id == nil || id == $0.id }
         if id != nil && selected.isEmpty { throw StoreError.exportFailed }
         let export = PortableArchive(
-            version: selected.contains(where: \.isLocal) ? 2 : Self.schemaVersion,
+            version: Self.version(for: selected),
             actions: selected.map { action in
                 PortableAction(
                     id: action.id,
@@ -275,7 +292,8 @@ final class ActionStore: ObservableObject {
                     isEnabled: action.isEnabled,
                     isPinned: action.isPinned,
                     allowsReplacement: action.allowsReplacement,
-                    localSteps: action.localSteps
+                    localSteps: action.localSteps,
+                    tool: action.tool
                 )
             }
         )
@@ -298,13 +316,10 @@ final class ActionStore: ObservableObject {
         do {
             let decoder = JSONDecoder()
             let probe = try decoder.decode(VersionProbe.self, from: data)
-            guard probe.version == Self.schemaVersion || probe.version == 2 else {
+            guard (1...3).contains(probe.version) else {
                 throw StoreError.unsupportedVersion(probe.version)
             }
             incoming = try decoder.decode(PortableArchive.self, from: data)
-            guard (probe.version == 2) == incoming.actions.contains(where: { $0.localSteps != nil }) else {
-                throw StoreError.invalidImport
-            }
         } catch let error as StoreError {
             throw error
         } catch {
@@ -317,7 +332,7 @@ final class ActionStore: ObservableObject {
 
 
         var incomingIDs = Set<UUID>()
-        for item in incoming.actions {
+        let verified = try incoming.actions.map { item -> KoKAction in
             guard incomingIDs.insert(item.id).inserted else {
                 throw StoreError.duplicateID
             }
@@ -331,26 +346,19 @@ final class ActionStore: ObservableObject {
                 allowsReplacement: item.allowsReplacement
             )
             candidate.localSteps = item.localSteps
+            candidate.tool = item.tool
             try Self.validate(candidate)
+            return candidate
         }
 
-        guard !incoming.actions.isEmpty else { return [] }
-
+        guard incoming.version == Self.version(for: verified) else { throw StoreError.invalidImport }
         var takenNames = Set(actions.map { Self.nameKey($0.name) })
-        let additions = incoming.actions.map { item -> KoKAction in
-            let name = Self.availableImportedName(item.name, taken: &takenNames)
-            var copy = KoKAction(
-                name: name,
-                instruction: item.instruction,
-                shortcut: nil,
-                isEnabled: false,
-                isPinned: item.isPinned,
-                allowsReplacement: item.allowsReplacement
-            )
-            copy.localSteps = item.localSteps
+        return verified.map { item in
+            var copy = item
+            copy.id = UUID()
+            copy.name = Self.availableImportedName(item.name, taken: &takenNames)
             return copy
         }
-        return additions
     }
 
     func importData(_ data: Data) throws -> Int {
@@ -375,7 +383,11 @@ final class ActionStore: ObservableObject {
         guard action.name.count <= maxNameLength, action.name.utf8.count <= 512 else {
             throw StoreError.nameTooLong
         }
-        if let steps = action.localSteps {
+        if action.tool != nil {
+            guard action.instruction.isEmpty, action.localSteps == nil, !action.allowsReplacement else {
+                throw StoreError.invalidImport
+            }
+        } else if let steps = action.localSteps {
             guard (1...8).contains(steps.count), action.instruction.isEmpty else { throw StoreError.invalidImport }
         } else if action.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw StoreError.emptyInstruction
@@ -460,7 +472,7 @@ final class ActionStore: ObservableObject {
         do {
             let decoder = JSONDecoder()
             let probe = try decoder.decode(VersionProbe.self, from: data)
-            guard probe.version == Self.schemaVersion || probe.version == 2 else {
+            guard (1...3).contains(probe.version) else {
                 throw StoreError.unsupportedVersion(probe.version)
             }
             let archive = try decoder.decode(Archive.self, from: data)
@@ -479,7 +491,7 @@ final class ActionStore: ObservableObject {
 
     private static func validated(_ archive: Archive) throws
         -> (actions: [KoKAction], palette: ActionShortcut?, usage: [UUID: UsageRecord]) {
-        guard archive.version == (archive.actions.contains(where: \.isLocal) ? 2 : schemaVersion) else {
+        guard archive.version == version(for: archive.actions) else {
             throw StoreError.unsupportedVersion(archive.version)
         }
         guard archive.actions.count <= maxActions else {
@@ -550,7 +562,7 @@ final class ActionStore: ObservableObject {
         let data: Data
         do {
             let archive = Archive(
-                version: newActions.contains(where: \.isLocal) ? 2 : Self.schemaVersion,
+                version: Self.version(for: newActions),
                 actions: newActions,
                 paletteShortcut: newPalette,
                 usage: newUsage.values.sorted { $0.sequence < $1.sequence }
@@ -612,6 +624,7 @@ final class ActionStore: ObservableObject {
         let isPinned: Bool
         let allowsReplacement: Bool
         let localSteps: [ActionTextStep]?
+        let tool: ActionTool?
     }
 
     private enum StoreError: LocalizedError {

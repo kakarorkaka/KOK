@@ -128,6 +128,11 @@ final class ActionPanelController: PanelController {
         guard capture == nil else { return }
         let action = ActionStore.shared.actions.first { $0.id == id && $0.isEnabled }
         guard id == nil || action != nil else { return }
+        // 图片快捷键明确读取已复制的位图，不模拟 ⌘C，也不尝试获取文字选区。
+        if let action, action.tool?.needsImage == true {
+            present(input: ActionInput(), action: action, hint: nil, direct: true)
+            return
+        }
         let source = NSWorkspace.shared.frontmostApplication
         let expectedService = action?.isLocal == true ? nil : EngineManager.shared.selectedChatEngine
         let token = UUID()
@@ -138,7 +143,7 @@ final class ActionPanelController: PanelController {
             do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
             guard self.canPresent, let source, NSWorkspace.shared.frontmostApplication == source else { return }
             if source.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-                self.present(input: ActionInput(), action: action, hint: "请粘贴文字，或在其他应用选中文字后使用快捷键。")
+                self.present(input: ActionInput(), action: action, hint: action?.tool?.guide ?? "粘贴文字或网址，或选择图片动作处理已复制的图片。")
                 return
             }
             let selection = await SelectionProvider.capture(textOnly: true)
@@ -152,7 +157,7 @@ final class ActionPanelController: PanelController {
             else if selection.failure == .permission { hint = "读取选区需要辅助功能权限，也可以手动粘贴。" }
             else if selection.sourceApp != source || selection.failure == .focusChanged {
                 input = ActionInput(); hint = "来源已变化，未处理。请重新选择或粘贴。"
-            } else if input.text.isEmpty { hint = "没有读到选中文字。可以直接粘贴或输入。" }
+            } else if input.text.isEmpty { hint = action?.tool?.guide ?? "没有读到选中文字。可以粘贴文字或网址，或选择图片动作。" }
             let verified = action != nil && hint == nil && (action?.isLocal == true || expectedService == EngineManager.shared.selectedChatEngine)
                 && WriteBackTarget.verifiesSelection(input.text, in: source)
             guard NSWorkspace.shared.frontmostApplication == source else { return }
@@ -168,7 +173,7 @@ final class ActionPanelController: PanelController {
         setPanelHeight(preferredHeight)
         model.prepare(input: input, action: action, hint: hint)
         showWindow()
-        // 直接发送需要明确的动作快捷键和再次核实的选区；能读不代表能写。
+        // 图片快捷键只处理本机剪贴板。直接发送文字还需要再次核实选区。
         if let action, direct, hint == nil { model.execute(action) }
     }
 
@@ -268,24 +273,29 @@ final class ActionWorkspace: ObservableObject {
         run.reset(); chosen = nil; isTemporary = false; notice = nil; copied = false; highlight = 0; focusToken = UUID()
     }
     func continueWithResult() {
-        guard run.complete else { return }
+        guard run.complete, run.imageOutput == nil else { return }
         let next = run.output
         prepare(input: ActionInput(text: next), action: nil, hint: "上一步的结果 · 选择下一个动作")
     }
-    func execute(_ action: KoKAction, adHoc: Bool = false) {
+    func execute(_ action: KoKAction, adHoc: Bool = false, image: ActionImage.Source? = nil) {
         guard !run.busy, !speech.active else { return }
         guard adHoc || (action.isEnabled && store.actions.contains(action)) else {
             back(); notice = "动作已变更，请重新选择"; return
         }
         chosen = action; isTemporary = adHoc; copied = false; notice = nil
+        if action.tool?.needsImage == true {
+            let source = image ?? ActionImage.clipboardSource()
+            if run.run(action: action, text: "", config: nil, image: source), !adHoc { store.recordUse(id: action.id) }
+            return
+        }
         if input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            notice = "先输入需要处理的文字"; focusToken = UUID(); return
+            notice = action.tool == nil ? "先输入需要处理的文字" : "请粘贴要处理的网址"; focusToken = UUID(); return
         }
         if run.run(action: action, text: input.text, config: action.isLocal ? nil : engine()), !adHoc { store.recordUse(id: action.id) }
     }
     func copyResult() {
         guard run.complete else { return }
-        guard KOKClipboard.copy(run.output) else { notice = "复制失败，请选中结果手动复制"; return }
+        guard run.copyOutput() else { notice = "复制失败，请重试"; return }
         copied = true
         KOKAccessibility.announce("已复制结果")
         feedback?.cancel()

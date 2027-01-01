@@ -480,6 +480,27 @@ final class DesignContrastTests: XCTestCase {
         }
     }
 
+    func testLocalToolTrialsRenderWithSyntheticSamples() async throws {
+        for tool in ActionTool.allCases {
+            let size = CGSize(width: 530, height: 515)
+            let view = ActionToolTrial(action: .local(tool), tool: tool, saved: {})
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, .light)
+            let host = NSHostingView(rootView: view)
+            host.frame = CGRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
+            Self.retainedHosts.append(host)
+            XCTAssertLessThanOrEqual(host.fittingSize.height, size.height)
+            guard let dir = ProcessInfo.processInfo.environment["KOK_PREVIEW_DIR"] else { continue }
+            try await Task.sleep(for: .milliseconds(tool.needsImage ? 850 : 100))
+            host.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("trial-\(tool.rawValue).png"))
+        }
+    }
+
     func testActionSurfacesWithSyntheticText() async throws {
         let suite = "KoKActions.Layout.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

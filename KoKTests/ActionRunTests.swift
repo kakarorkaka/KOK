@@ -147,6 +147,24 @@ final class ActionRunTests: XCTestCase {
         return app
     }
 
+    func testTryingLinkAndGoingBackPreservesUnmodifiedSelection() async throws {
+        let app = try externalApp()
+        let source = ActionTool.cleanLink.sampleURL
+        let target = WriteBackTarget.preview(source: source, app: app)
+        let input = ActionInput(capture: .init(text: source, sourceApp: app, writeBackTarget: target))
+        let link = KoKAction.local(.cleanLink)
+        var text = KoKAction.local([.lowercase], name: "小写")
+        text.allowsReplacement = true
+        let workspace = ActionWorkspace(store: try makeStore([link, text]), run: ActionRun(), engine: { nil })
+        workspace.prepare(input: input, action: nil, hint: nil)
+        workspace.execute(link)
+        XCTAssertTrue(workspace.run.complete)
+        XCTAssertNil(workspace.input.replacement(for: link, complete: true))
+        workspace.back()
+        workspace.execute(text)
+        XCTAssertEqual(workspace.input.replacement(for: text, complete: workspace.run.complete), target)
+    }
+
     // MARK: - 请求构造：系统要求与原文分离
 
     func testRequestSeparatesInstructionFromSourceText() throws {

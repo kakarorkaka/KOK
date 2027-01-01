@@ -36,8 +36,8 @@ struct ActionSettingsPage: View {
                 Spacer()
                 TextField("搜索我的动作", text: $search).textFieldStyle(.roundedBorder).frame(width: 175)
                 Menu {
-                    Button("导入文字动作…") { importActions() }
-                    Button("导出文字动作…") { exportActions() }.disabled(store.actions.isEmpty)
+                    Button("导入动作…") { importActions() }
+                    Button("导出动作…") { exportActions() }.disabled(store.actions.isEmpty)
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("导入与导出")
             }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 12).padding(.bottom, 6)
@@ -57,7 +57,7 @@ struct ActionSettingsPage: View {
                 Button("动作菜单设置") { expanded.toggle() }.buttonStyle(KOKLinkButtonStyle())
             }.padding(.horizontal, KOKSettings.rowPaddingH).padding(.top, 16)
             if expanded {
-                SettingsRow("动作菜单", subtitle: "选中文字后按快捷键，或右键点菜单栏的 KoK。") {
+                SettingsRow("动作菜单", subtitle: "复制图片或选中文字、网址后，按快捷键或右键点菜单栏的 KoK。") {
                     ActionShortcutPicker(shortcut: paletteShortcutBinding)
                 }
                 if let issue = hotKeys.paletteIssue { ActionInlineIssue(issue) }
@@ -629,7 +629,7 @@ struct ActionEditorSheet: View {
                     .padding(.top, 1)
                     .accessibilityHidden(true)
 
-                Text(local ? "文字选区 → 本机处理 → 预览结果" : "文字选区 → 当前提问服务 → 预览结果")
+                Text(context.action.tool?.guide ?? (local ? "文字选区 → 本机处理 → 预览结果" : "文字选区 → 当前提问服务 → 预览结果"))
                     .font(KOKType.caption)
                     .foregroundStyle(KOKColor.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -649,40 +649,46 @@ struct ActionEditorSheet: View {
 
             SettingsRowDivider()
 
-            SettingsFieldRow("处理方式") {
-                Picker("处理方式", selection: $local) {
-                    Text("AI 要求").tag(false)
-                    Text("本机步骤").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 192)
-            }
-            SettingsRowDivider()
-            if local {
-                SettingsFieldRow("按顺序处理") { LocalRecipeEditor(steps: $steps) }
+            if let tool = context.action.tool {
+                SettingsRow("本机处理", subtitle: tool.summary) { Image(systemName: tool.symbol) }
             } else {
-                SettingsFieldRow("要求") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SettingsTextEditor(text: $instruction, height: 118)
-                            .accessibilityLabel("动作要求")
-                        if let suggestion = ActionTextStep.suggest(instruction) {
-                            Button("改用本机步骤：" + suggestion.map(\.title).joined(separator: " → ")) {
-                                steps = suggestion; local = true
-                            }.buttonStyle(KOKLinkButtonStyle())
-                        } else {
-                            Text("例如：把这段话改成一封简短、礼貌的邮件，只返回正文。")
-                                .font(KOKType.caption).foregroundStyle(KOKColor.inkMuted)
-                                .fixedSize(horizontal: false, vertical: true)
+                SettingsFieldRow("处理方式") {
+                    Picker("处理方式", selection: $local) {
+                        Text("AI 要求").tag(false)
+                        Text("本机步骤").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 192)
+                }
+                SettingsRowDivider()
+                if local {
+                    SettingsFieldRow("按顺序处理") { LocalRecipeEditor(steps: $steps) }
+                } else {
+                    SettingsFieldRow("要求") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            SettingsTextEditor(text: $instruction, height: 118)
+                                .accessibilityLabel("动作要求")
+                            if let suggestion = ActionTextStep.suggest(instruction) {
+                                Button("改用本机步骤：" + suggestion.map(\.title).joined(separator: " → ")) {
+                                    steps = suggestion; local = true
+                                }.buttonStyle(KOKLinkButtonStyle())
+                            } else {
+                                Text("例如：把这段话改成一封简短、礼貌的邮件，只返回正文。")
+                                    .font(KOKType.caption).foregroundStyle(KOKColor.inkMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }
             }
-
             SettingsRowDivider()
 
             SettingsFieldRow("快捷键") {
                 ActionShortcutPicker(shortcut: $shortcut)
             }
 
-            if shortcut != nil {
+            if shortcut != nil, context.action.tool?.needsImage == true {
+                SettingsNote("按下快捷键后在本机读取剪贴板上的图片。")
+                    .padding(.horizontal, 12).padding(.bottom, 10)
+            } else if shortcut != nil {
                 SettingsNote(local ? "按下快捷键后直接在本机处理已核实的选中文字。" : "按下快捷键时，已核实的选中文字和动作要求会直接发给当前提问服务。只想手动确认？请清除快捷键，改用动作菜单。")
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }
@@ -695,13 +701,14 @@ struct ActionEditorSheet: View {
                 isOn: $isEnabled
             )
 
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                "允许替换原文",
-                subtitle: "仅在可编辑的原选区显示「替换原处」，由你确认后写回。",
-                isOn: $allowsReplacement
-            )
+            if context.action.tool == nil {
+                SettingsRowDivider()
+                SettingsToggleRow(
+                    "允许替换原文",
+                    subtitle: "仅在可编辑的原选区显示「替换原处」，由你确认后写回。",
+                    isOn: $allowsReplacement
+                )
+            }
         }
     }
 
@@ -728,7 +735,7 @@ struct ActionEditorSheet: View {
             }
             .buttonStyle(KOKPrimaryButtonStyle())
             .keyboardShortcut(.defaultAction)
-            .disabled(draft.name.isEmpty || (local ? steps.isEmpty : draft.instruction.isEmpty))
+            .disabled(draft.name.isEmpty || (draft.tool == nil && (local ? steps.isEmpty : draft.instruction.isEmpty)))
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
@@ -749,7 +756,8 @@ struct ActionEditorSheet: View {
             isPinned: isPinned,
             allowsReplacement: allowsReplacement
         )
-        action.localSteps = local ? steps : nil
+        action.tool = context.action.tool
+        action.localSteps = local && action.tool == nil ? steps : nil
         return action
     }
 

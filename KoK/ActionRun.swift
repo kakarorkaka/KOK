@@ -9,6 +9,8 @@ final class ActionRun: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var output = ""
     @Published private(set) var serviceName = ""
+    @Published private(set) var imageOutput: CGImage?
+    @Published private(set) var imageInput: CGImage?
     private var generation = UUID()
     private var task: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
@@ -39,7 +41,7 @@ final class ActionRun: ObservableObject {
     }
 
     var busy: Bool { phase == .running }
-    var complete: Bool { phase == .complete && !output.isEmpty }
+    var complete: Bool { phase == .complete && (!output.isEmpty || imageOutput != nil) }
 
     func reset() {
         generation = UUID()
@@ -47,6 +49,8 @@ final class ActionRun: ObservableObject {
         watchdog?.cancel(); watchdog = nil
         buffer = ""
         output = ""
+        imageOutput = nil
+        imageInput = nil
         serviceName = ""
         phase = .idle
     }
@@ -64,9 +68,63 @@ final class ActionRun: ObservableObject {
         phase = final
     }
 
+    func copyOutput(to board: NSPasteboard = .general) -> Bool {
+        guard complete else { return false }
+        guard let imageOutput else { return KOKClipboard.copy(output, to: board) }
+        guard let data = NSBitmapImageRep(cgImage: imageOutput).representation(using: .png, properties: [:]) else { return false }
+        board.clearContents()
+        return board.setData(data, forType: .png)
+    }
+
+    private func recognize(_ tool: ActionTool, source: ActionImage.Source) {
+        phase = .running
+        let token = generation
+        task = Task { [weak self] in
+            do {
+                let image = try await source.decoded()
+                guard self?.generation == token, !Task.isCancelled else { return }
+                self?.imageInput = image
+                let text = try await ActionImage.recognize(tool, in: image)
+                guard let self, self.generation == token, !Task.isCancelled else { return }
+                guard text.utf8.count <= Self.outputLimit else {
+                    self.finish(.failed("识别结果过长，请分成几张图片再试。"))
+                    return
+                }
+                self.output = text
+                self.finish(.complete)
+            } catch {
+                guard self?.generation == token, !Task.isCancelled else { return }
+                self?.finish(.failed(error.localizedDescription))
+            }
+        }
+    }
+
     @discardableResult
-    func run(action: KoKAction, text: String, config: EngineConfig?) -> Bool {
+    func run(action: KoKAction, text: String, config: EngineConfig?, image: ActionImage.Source? = nil) -> Bool {
         reset()
+        if let tool = action.tool {
+            do {
+                try ActionStore.validate(action)
+                serviceName = "本机 · " + tool.name
+                switch tool {
+                case .readText, .readQR:
+                    guard let image else { throw ActionProblem("请先复制图片，或选择图片文件。") }
+                    recognize(tool, source: image)
+                case .cleanLink, .makeQR:
+                    guard text.count <= SelectionProvider.maxTextLength else { throw ActionProblem("网址过长，请缩短后再试。") }
+                    if tool == .makeQR {
+                        imageOutput = try ActionImage.qrCode(ActionLink.validated(text))
+                    } else {
+                        output = try ActionLink.cleaned(text)
+                        if output == text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                            serviceName = "本机 · 未发现常见跟踪参数"
+                        }
+                    }
+                    phase = .complete
+                }
+                return true
+            } catch { phase = .failed(error.localizedDescription); return false }
+        }
         if let steps = action.localSteps {
             do {
                 try ActionStore.validate(action)
@@ -149,7 +207,7 @@ struct ActionInput {
            !target.app.isTerminated, target.matches(source: text) { origin = target }
     }
     func replacement(for action: KoKAction, complete: Bool) -> WriteBackTarget? {
-        guard complete, action.isEnabled, action.allowsReplacement, let origin,
+        guard complete, action.tool == nil, action.isEnabled, action.allowsReplacement, let origin,
               origin.matches(source: text), !origin.app.isTerminated else { return nil }
         return origin
     }
